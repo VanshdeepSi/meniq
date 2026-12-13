@@ -2462,6 +2462,40 @@ IslandTabsRenderer.ComputeCurrentIslandGeometry(state, 520, out float dl, out fl
             if (!Shot("11c-controls-input", true, PanelId.Controls, true)) ++failed;
             state.ShowControlsAudioInput = false;
 
+            // Phase 3 Taskbar & Hover Preview & Battery Popover snapshots
+            try
+            {
+                WindowsSystemHooks.RefreshBatteryState(state, allowToast: false);
+                bool prevShowPct = s.ShowBatteryPercentOnTaskbar;
+                string prevDateFmt = s.TaskbarDateFormat;
+                s.ShowBatteryPercentOnTaskbar = true;
+                s.TaskbarDateFormat = "short";
+                using (var tb = new BottomTaskbarForm(state))
+                {
+                    tb.Show();
+                    tb.RenderNow();
+                    tb.SaveSnapshotPng(Path.Combine(dir, "15-taskbar.png"));
+                    tb.Hide();
+                }
+                using (var hp = new TaskbarHoverPopupForm(state))
+                {
+                    var items = TaskbarApps.All(24);
+                    var runningApp = items.Find(a => a.Running && a.Window != IntPtr.Zero);
+                    if (runningApp != null)
+                    {
+                        hp.ShowFor(runningApp.Label, runningApp, 480, 960, 1.0f);
+                        hp.SaveSnapshotPng(Path.Combine(dir, "16-taskbar-hover-preview.png"));
+                        hp.HidePopup();
+                    }
+                    hp.ShowBattery(state, 960, 960, 1.0f);
+                    hp.SaveSnapshotPng(Path.Combine(dir, "17-taskbar-hover-battery.png"));
+                    hp.HidePopup();
+                }
+                s.ShowBatteryPercentOnTaskbar = prevShowPct;
+                s.TaskbarDateFormat = prevDateFmt;
+            }
+            catch { }
+
             Console.WriteLine($"HUD_FONT geist={OpenPixel.Rendering.UiFonts.IsGeist} scale={OpenPixel.Rendering.UiFonts.SizeScaleFactor} mono={OpenPixel.Rendering.UiFonts.MonoFamilyName}");
             Console.WriteLine($"HUD_TEST dir={Path.GetFullPath(dir)} shots={4 + panels.Length - failed} failed={failed}");
             return failed == 0 ? 0 : 1;
@@ -3294,7 +3328,19 @@ IslandTabsRenderer.ComputeCurrentIslandGeometry(state, 520, out float dl, out fl
                   (audioOuts.Count > 0 || audioIns.Count > 0) && outSwitchOk && inSwitchOk);
 
             // Custom taskbar + Start menu mirror the real Windows taskbar.
+            TaskbarApps.InvalidatePinned();
             TaskbarApps.Refresh();
+            var pinnedApps = TaskbarApps.Pinned();
+            bool hasUwpOrLnkPinned = pinnedApps.Count > 0 && pinnedApps.Any(a => !string.IsNullOrEmpty(a.AppUserModelId) || !string.IsNullOrEmpty(a.LaunchPath));
+            bool iconsResolveOk = pinnedApps.Count == 0 || pinnedApps.All(a => AppIcons.ForTaskbarApp(a) != null);
+            Check($"Taskbar Pinned Enumeration (Win32 + UWP Taskband Favorites): Found {pinnedApps.Count} pinned apps with crisp icons",
+                  hasUwpOrLnkPinned && iconsResolveOk);
+
+            WindowsSystemHooks.RefreshBatteryState(state, allowToast: false);
+            WindowsSystemHooks.FormatBatteryStatus(state.Telemetry, out string battSt, out _);
+            Check($"Battery & Power Telemetry: {state.Telemetry.BatteryPercent}% ({battSt})",
+                  state.Telemetry.BatteryPercent >= 0 && state.Telemetry.BatteryPercent <= 100 && !string.IsNullOrEmpty(battSt));
+
             using (var taskbarProbe = new BottomTaskbarForm(state))
             {
                 bool taskbarOk = true;
@@ -3306,6 +3352,23 @@ IslandTabsRenderer.ComputeCurrentIslandGeometry(state, 520, out float dl, out fl
                 catch { taskbarOk = false; }
                 taskbarProbe.Hide();
                 Check("Custom bottom taskbar renders the synced pinned + running app list without crashing", taskbarOk);
+            }
+            using (var hoverProbe = new TaskbarHoverPopupForm(state))
+            {
+                bool hoverOk = true;
+                bool cleanZeroLeak = false;
+                try
+                {
+                    var runApp = TaskbarApps.All(24).Find(a => a.Running && a.Window != IntPtr.Zero);
+                    if (runApp != null)
+                        hoverProbe.ShowFor(runApp.Label, runApp, 480, 900, 1.0f);
+                    else
+                        hoverProbe.ShowBattery(state, 480, 900, 1.0f);
+                    hoverProbe.HidePopup();
+                    cleanZeroLeak = hoverProbe.RegisteredThumbnailCount == 0;
+                }
+                catch { hoverOk = false; }
+                Check("Taskbar Hover Preview & DWM Thumbnail cleanup (0 leaked thumbnail handles on dismiss)", hoverOk && cleanZeroLeak);
             }
             using (var startProbe = new StartMenuForm(state))
             {

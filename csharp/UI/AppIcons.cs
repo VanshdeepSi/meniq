@@ -11,12 +11,12 @@ using System.Text;
 namespace OpenPixel.UI
 {
     // ========================================================================
-    // Real application icons for the bottom notch taskbar.
+    // High-DPI application icons for the bottom Liquid Glass taskbar & Start Menu.
     //
-    // Pinned entries resolve the icon of the .lnk target through the shell;
-    // running windows ask the window itself (WM_GETICON), then its class, then
-    // its executable. If none of those yield an icon the caller draws a neutral
-    // placeholder - it is never replaced with an invented logo.
+    // Supports Win32 shortcuts (.lnk/.exe), UWP / MSIX / Store AppUserModelIDs
+    // (shell:AppsFolder\<AUMID> via IShellItemImageFactory + AppxManifest fallback),
+    // and live top-level/ApplicationFrameHost windows. Every native HICON and
+    // HBITMAP is deterministically destroyed after Normalise(64x64 ARGB).
     // ========================================================================
     public static class AppIcons
     {
@@ -29,6 +29,36 @@ namespace OpenPixel.UI
         private const int ICON_SMALL2 = 2;
         private const int GCLP_HICON = -14;
         private const int GCLP_HICONSM = -34;
+        private const int SIIGBF_RESIZETOFIT = 0x00;
+        private const int SIIGBF_BIGGERSIZEOK = 0x01;
+        private const int SIIGBF_ICONONLY = 0x04;
+
+        private static readonly Guid IID_IShellItemImageFactory = new("bcc18b79-ba16-442f-80c4-8a59c30c463b");
+
+        [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+        private interface IShellItemImageFactory
+        {
+            [PreserveSig] int GetImage(SIZE size, int flags, out IntPtr phbm);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SIZE
+        {
+            public int cx;
+            public int cy;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAP
+        {
+            public int bmType;
+            public int bmWidth;
+            public int bmHeight;
+            public int bmWidthBytes;
+            public ushort bmPlanes;
+            public ushort bmBitsPixel;
+            public IntPtr bmBits;
+        }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct SHFILEINFO
@@ -41,14 +71,105 @@ namespace OpenPixel.UI
         }
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHCreateItemFromParsingName(string pszPath, IntPtr pbc, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SHGetFileInfoW(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
+
+        [DllImport("gdi32.dll")]
+        private static extern int GetObjectW(IntPtr hObject, int cbBuffer, out BITMAP lpvObject);
+
+        [DllImport("gdi32.dll")]
+        private static extern int GetBitmapBits(IntPtr hbmp, int cbBuffer, byte[] lpvBits);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
 
         [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr hIcon);
         [DllImport("user32.dll")] private static extern IntPtr SendMessageW(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")] private static extern IntPtr GetClassLongPtrW(IntPtr hWnd, int nIndex);
 
+        [DllImport("user32.dll")]
+        private static extern bool EnumChildWindows(IntPtr hWndParent, EnumChildProc lpEnumFunc, IntPtr lParam);
+        private delegate bool EnumChildProc(IntPtr hwnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
         private static readonly Dictionary<string, Bitmap> Cache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<IntPtr, (Bitmap Icon, long CachedMs)> WindowIconCache = new();
+        private static readonly Dictionary<IntPtr, Bitmap> UwpHwndCache = new();
         private static readonly object Sync = new();
+
+        public static Bitmap ForTaskbarApp(TaskbarApp app)
+        {
+            if (app == null) return null;
+            if (!string.IsNullOrWhiteSpace(app.AppUserModelId))
+            {
+                Bitmap byAumid = ForAumid(app.AppUserModelId, app.ExePath);
+                if (byAumid != null) return byAumid;
+            }
+            if (app.Window != IntPtr.Zero)
+            {
+                Bitmap live = ForWindow(app.Window);
+                if (live != null) return live;
+            }
+            if (!string.IsNullOrWhiteSpace(app.LaunchPath))
+            {
+                Bitmap sc = ForShortcut(app.LaunchPath);
+                if (sc != null) return sc;
+            }
+            if (!string.IsNullOrWhiteSpace(app.ExePath))
+                return ForShortcut(app.ExePath);
+            return null;
+        }
+
+        public static Bitmap ForAumid(string aumid, string exePath = "")
+        {
+            if (string.IsNullOrWhiteSpace(aumid)) return null;
+            string cacheKey = "aumid:" + aumid;
+            lock (Sync)
+            {
+                if (Cache.TryGetValue(cacheKey, out Bitmap cached)) return cached;
+            }
+
+            // Try high-DPI shell AppsFolder factory first (resolves Store, MSIX, UWP, PWA plates natively)
+            Bitmap bmp = ExtractViaShellImageFactory("shell:AppsFolder\\" + aumid, iconOnly: false);
+            if (bmp == null && !string.IsNullOrWhiteSpace(exePath))
+            {
+                bmp = TryExtractAppxLogo(Path.GetDirectoryName(exePath)) ?? ExtractFromShell(exePath);
+            }
+            if (bmp == null)
+            {
+                bmp = TryExtractAppxLogoFromAumid(aumid);
+            }
+
+            if (bmp != null)
+            {
+                lock (Sync)
+                {
+                    if (Cache.Count > 128)
+                    {
+                        foreach (Bitmap b in Cache.Values) b?.Dispose();
+                        Cache.Clear();
+                    }
+                    Cache[cacheKey] = bmp;
+                }
+            }
+            return bmp;
+        }
 
         public static Bitmap ForShortcut(string shortcutOrExePath)
         {
@@ -63,25 +184,13 @@ namespace OpenPixel.UI
             {
                 if (Cache.Count > 128)
                 {
-                    foreach (Bitmap b in Cache.Values) b.Dispose();
+                    foreach (Bitmap b in Cache.Values) b?.Dispose();
                     Cache.Clear();
                 }
                 Cache[shortcutOrExePath] = bitmap;
             }
             return bitmap;
         }
-
-        [DllImport("user32.dll")]
-        private static extern bool EnumChildWindows(IntPtr hWndParent, EnumChildProc lpEnumFunc, IntPtr lParam);
-        private delegate bool EnumChildProc(IntPtr hwnd, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern int GetClassNameW(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
-
-        private static readonly Dictionary<IntPtr, (Bitmap Icon, long CachedMs)> WindowIconCache = new();
 
         public static Bitmap ForWindow(IntPtr hwnd)
         {
@@ -108,7 +217,6 @@ namespace OpenPixel.UI
                 }
                 else
                 {
-                    // UWP / ApplicationFrameHost fallback (Windows Settings, Calculator, Store, Photos, etc.)
                     result = TryExtractUwpWindowIcon(hwnd);
                 }
             }
@@ -120,8 +228,6 @@ namespace OpenPixel.UI
             }
             return result;
         }
-
-        private static readonly Dictionary<IntPtr, Bitmap> UwpHwndCache = new();
 
         private static Bitmap TryExtractUwpWindowIcon(IntPtr hwnd)
         {
@@ -135,10 +241,9 @@ namespace OpenPixel.UI
                 GetWindowThreadProcessId(hwnd, out uint hostPid);
                 uint targetPid = hostPid;
 
-                // For ApplicationFrameHost, find the real UWP CoreWindow child process
                 EnumChildWindows(hwnd, (child, _) =>
                 {
-                    var cls = new System.Text.StringBuilder(64);
+                    var cls = new StringBuilder(64);
                     GetClassNameW(child, cls, cls.Capacity);
                     if (cls.ToString().Equals("Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase))
                     {
@@ -152,19 +257,11 @@ namespace OpenPixel.UI
                     return true;
                 }, IntPtr.Zero);
 
-                string exePath = null;
-                try
-                {
-                    using var p = Process.GetProcessById((int)targetPid);
-                    exePath = p.MainModule?.FileName;
-                }
-                catch { }
-
+                string exePath = QueryProcessPathFast(targetPid);
                 Bitmap bmp = null;
                 if (!string.IsNullOrEmpty(exePath))
                 {
-                    bmp = TryExtractAppxLogo(Path.GetDirectoryName(exePath));
-                    if (bmp == null) bmp = ExtractFromShell(exePath);
+                    bmp = TryExtractAppxLogo(Path.GetDirectoryName(exePath)) ?? ExtractFromShell(exePath);
                 }
 
                 if (bmp != null)
@@ -178,6 +275,41 @@ namespace OpenPixel.UI
                 return bmp;
             }
             catch { return null; }
+        }
+
+        private static string QueryProcessPathFast(uint pid)
+        {
+            if (pid == 0) return "";
+            IntPtr hProc = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, (int)pid);
+            if (hProc == IntPtr.Zero) return "";
+            try
+            {
+                var sb = new StringBuilder(512);
+                int len = sb.Capacity;
+                return QueryFullProcessImageNameW(hProc, 0, sb, ref len) ? sb.ToString(0, len) : "";
+            }
+            catch { return ""; }
+            finally { CloseHandle(hProc); }
+        }
+
+        private static Bitmap TryExtractAppxLogoFromAumid(string aumid)
+        {
+            try
+            {
+                int bang = aumid.IndexOf('!');
+                string pfn = bang > 0 ? aumid.Substring(0, bang) : aumid;
+                int under = pfn.IndexOf('_');
+                string pkgPrefix = under > 0 ? pfn.Substring(0, under) : pfn;
+                string winApps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
+                if (!Directory.Exists(winApps)) return null;
+                foreach (string dir in Directory.EnumerateDirectories(winApps, pkgPrefix + "*"))
+                {
+                    Bitmap logo = TryExtractAppxLogo(dir);
+                    if (logo != null) return logo;
+                }
+            }
+            catch { }
+            return null;
         }
 
         private static Bitmap TryExtractAppxLogo(string appDir)
@@ -197,7 +329,6 @@ namespace OpenPixel.UI
                 string ext = Path.GetExtension(basePath);
                 if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
 
-                // Pick best dark-background friendly / high-res scale variant
                 string best = File.Exists(basePath) ? basePath : null;
                 foreach (string f in Directory.EnumerateFiles(dir, stem + "*" + ext))
                 {
@@ -220,9 +351,6 @@ namespace OpenPixel.UI
             catch { return null; }
         }
 
-        // Resolves the executable behind a .lnk through the shell, then takes
-        // its icon. Running processes are preferred because a shortcut's icon
-        // can be stale after an update.
         public static Bitmap ForPinnedShortcut(string shortcutPath, IntPtr runningWindow)
         {
             if (runningWindow != IntPtr.Zero)
@@ -233,8 +361,6 @@ namespace OpenPixel.UI
             return ForShortcut(shortcutPath);
         }
 
-        // Friendly notification sender names (coding agents, shells) mapped to the
-        // process/executable names that actually own their icons.
         private static readonly Dictionary<string, string[]> AppNameAliases = new(StringComparer.OrdinalIgnoreCase)
         {
             ["Claude Code"] = new[] { "claude", "claude-code" },
@@ -246,8 +372,6 @@ namespace OpenPixel.UI
             ["Hermes"] = new[] { "hermes" }
         };
 
-        // A miss is cached briefly and retried: caching it forever meant an agent
-        // that started after the first notification never got its real icon.
         private static readonly Dictionary<string, (Bitmap Icon, long CheckedMs)> AppNameCache = new(StringComparer.OrdinalIgnoreCase);
         private const long AppNameMissRetryMs = 15000;
 
@@ -258,10 +382,11 @@ namespace OpenPixel.UI
                 Bitmap byPid = ForProcessId((uint)processId);
                 if (byPid != null) return byPid;
             }
-            if (string.IsNullOrWhiteSpace(appName)) return null;
 
+            if (string.IsNullOrWhiteSpace(appName)) return null;
             string key = appName.Trim();
             long now = Environment.TickCount64;
+
             lock (Sync)
             {
                 if (AppNameCache.TryGetValue(key, out var cached))
@@ -271,81 +396,94 @@ namespace OpenPixel.UI
                 }
             }
 
-            var names = new List<string> { key };
-            if (AppNameAliases.TryGetValue(key, out string[] aliases)) names.AddRange(aliases);
-
             Bitmap found = null;
+            string[] candidates = AppNameAliases.TryGetValue(key, out string[] mapped)
+                ? mapped
+                : new[] { key, key.Replace(" ", ""), key.Replace(" ", "-") };
 
-            // 1. Check running processes matching the sender app name (or an alias such
-            //    as "Claude Code" -> claude.exe, "Free Buff" -> freebuff.exe)
-            try
+            foreach (string cand in candidates)
             {
-                foreach (Process p in Process.GetProcesses())
+                try
                 {
-                    try
+                    foreach (Process p in Process.GetProcessesByName(cand))
                     {
-                        string pn = (p.ProcessName ?? "").Replace(" ", "").ToLowerInvariant();
-                        string wt = (p.MainWindowTitle ?? "").Replace(" ", "").ToLowerInvariant();
-                        bool matches = false;
-                        foreach (string candidate in names)
+                        using (p)
                         {
-                            string norm = candidate.Replace(" ", "").ToLowerInvariant();
-                            if (norm.Length < 2) continue;
-                            if (pn == norm || pn.Contains(norm) || (norm.Contains(pn) && pn.Length >= 4) ||
-                                (!string.IsNullOrEmpty(wt) && wt.Contains(norm) && norm.Length >= 4))
+                            if (found == null)
                             {
-                                matches = true;
-                                break;
+                                string path = null;
+                                try { path = p.MainModule?.FileName; } catch { }
+                                if (!string.IsNullOrEmpty(path)) found = ForShortcut(path);
                             }
-                        }
-                        if (!matches) continue;
-
-                        string exe = p.MainModule?.FileName;
-                        if (!string.IsNullOrEmpty(exe))
-                        {
-                            found = ForShortcut(exe);
-                            if (found != null) break;
                         }
                     }
-                    catch { }
-                    finally { p.Dispose(); }
+                    if (found != null) break;
                 }
+                catch { }
             }
-            catch { }
 
-            // 2. Fallback: search Start Menu shortcuts for the app name
             if (found == null)
             {
-                string[] roots =
+                foreach (var app in TaskbarApps.All(24))
                 {
-                    Environment.GetFolderPath(Environment.SpecialFolder.Programs),
-                    Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)
+                    if (app.Label.Contains(key, StringComparison.OrdinalIgnoreCase) ||
+                        (!string.IsNullOrEmpty(app.ProcessName) && app.ProcessName.Contains(key, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        found = ForTaskbarApp(app);
+                        if (found != null) break;
+                    }
+                }
+            }
+
+            if (found == null)
+            {
+                string[] menuDirs =
+                {
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\Start Menu\Programs"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Microsoft\Windows\Start Menu\Programs")
                 };
-                foreach (string root in roots)
+                foreach (string dir in menuDirs)
                 {
-                    if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) continue;
+                    if (!Directory.Exists(dir)) continue;
                     try
                     {
-                        foreach (string lnk in Directory.EnumerateFiles(root, "*.lnk", SearchOption.AllDirectories))
+                        foreach (string cand in candidates)
                         {
-                            string fname = Path.GetFileNameWithoutExtension(lnk).Replace(" ", "").ToLowerInvariant();
-                            bool matches = false;
-                            foreach (string candidate in names)
+                            foreach (string lnk in Directory.EnumerateFiles(dir, $"*{cand}*.lnk", SearchOption.AllDirectories))
                             {
-                                string norm = candidate.Replace(" ", "").ToLowerInvariant();
-                                if (norm.Length >= 3 && (fname.Contains(norm) || (norm.Contains(fname) && fname.Length >= 4)))
-                                {
-                                    matches = true;
-                                    break;
-                                }
+                                found = ForShortcut(lnk);
+                                if (found != null) break;
                             }
-                            if (!matches) continue;
-                            found = ForShortcut(lnk);
                             if (found != null) break;
                         }
                     }
                     catch { }
                     if (found != null) break;
+                }
+            }
+
+            if (found == null)
+            {
+                string localApps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
+                if (Directory.Exists(localApps))
+                {
+                    try
+                    {
+                        foreach (string cand in candidates)
+                        {
+                            string sub = Path.Combine(localApps, cand);
+                            if (Directory.Exists(sub))
+                            {
+                                foreach (string exe in Directory.EnumerateFiles(sub, "*.exe", SearchOption.TopDirectoryOnly))
+                                {
+                                    found = ForShortcut(exe);
+                                    if (found != null) break;
+                                }
+                            }
+                            if (found != null) break;
+                        }
+                    }
+                    catch { }
                 }
             }
 
@@ -359,16 +497,8 @@ namespace OpenPixel.UI
         public static Bitmap ForProcessId(uint pid)
         {
             if (pid == 0) return null;
-            try
-            {
-                using Process p = Process.GetProcessById((int)pid);
-                string path = p.MainModule?.FileName;
-                return string.IsNullOrEmpty(path) ? null : ForShortcut(path);
-            }
-            catch
-            {
-                return null;
-            }
+            string path = QueryProcessPathFast(pid);
+            return string.IsNullOrEmpty(path) ? null : ForShortcut(path);
         }
 
         private static string ResolveShortcutTargetForIcon(string path)
@@ -393,17 +523,113 @@ namespace OpenPixel.UI
             return path;
         }
 
+        private static Bitmap ExtractViaShellImageFactory(string parsingName, bool iconOnly)
+        {
+            if (string.IsNullOrWhiteSpace(parsingName)) return null;
+            IShellItemImageFactory factory = null;
+            IntPtr hbm = IntPtr.Zero;
+            try
+            {
+                Guid iid = IID_IShellItemImageFactory;
+                if (SHCreateItemFromParsingName(parsingName, IntPtr.Zero, ref iid, out factory) != 0 || factory == null)
+                    return null;
+
+                int flags = SIIGBF_BIGGERSIZEOK | SIIGBF_RESIZETOFIT | (iconOnly ? SIIGBF_ICONONLY : 0);
+                int hr = factory.GetImage(new SIZE { cx = 64, cy = 64 }, flags, out hbm);
+                if (hr != 0 || hbm == IntPtr.Zero)
+                {
+                    hr = factory.GetImage(new SIZE { cx = 48, cy = 48 }, SIIGBF_BIGGERSIZEOK, out hbm);
+                }
+                if (hr != 0 || hbm == IntPtr.Zero) return null;
+
+                return BitmapFrom32bppHBitmap(hbm);
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (hbm != IntPtr.Zero) DeleteObject(hbm);
+                if (factory != null) Marshal.ReleaseComObject(factory);
+            }
+        }
+
+        private static Bitmap BitmapFrom32bppHBitmap(IntPtr hbm)
+        {
+            if (GetObjectW(hbm, Marshal.SizeOf<BITMAP>(), out BITMAP bm) == 0 || bm.bmWidth <= 0 || bm.bmHeight <= 0)
+                return null;
+
+            if (bm.bmBitsPixel == 32)
+            {
+                int w = bm.bmWidth;
+                int h = Math.Abs(bm.bmHeight);
+                int stride = bm.bmWidthBytes > 0 ? bm.bmWidthBytes : w * 4;
+                byte[] pixels = new byte[stride * h];
+                if (GetBitmapBits(hbm, pixels.Length, pixels) > 0)
+                {
+                    bool anyAlpha = false;
+                    for (int y = 0; y < h && !anyAlpha; ++y)
+                    {
+                        int rowStart = y * stride;
+                        for (int x = 0; x < w; ++x)
+                        {
+                            if (pixels[rowStart + x * 4 + 3] != 0)
+                            {
+                                anyAlpha = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    using var tmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+                    BitmapData bd = tmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                    try
+                    {
+                        byte[] dst = new byte[Math.Abs(bd.Stride) * h];
+                        for (int y = 0; y < h; ++y)
+                        {
+                            int srcRow = y * stride;
+                            int dstRow = y * Math.Abs(bd.Stride);
+                            Buffer.BlockCopy(pixels, srcRow, dst, dstRow, Math.Min(stride, w * 4));
+                            if (!anyAlpha)
+                            {
+                                // 32bpp DIB without alpha channel (e.g., GDI-drawn plate): treat RGB as opaque
+                                for (int x = 0; x < w; ++x)
+                                    dst[dstRow + x * 4 + 3] = 255;
+                            }
+                        }
+                        Marshal.Copy(dst, 0, bd.Scan0, dst.Length);
+                    }
+                    finally
+                    {
+                        tmp.UnlockBits(bd);
+                    }
+                    return Normalise(tmp);
+                }
+            }
+
+            using var raw = Image.FromHbitmap(hbm);
+            return Normalise(raw);
+        }
+
         private static Bitmap ExtractFromShell(string path)
         {
             try
             {
-                // Resolve .lnk shortcuts to their target .exe so Windows never bakes blue shortcut arrows onto icons
+                // Resolve .lnk shortcuts to target .exe (unless custom icon badge or non-exe)
                 string resolved = ResolveShortcutTargetForIcon(path);
                 if (resolved.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 {
                     Bitmap appx = TryExtractAppxLogo(Path.GetDirectoryName(resolved));
                     if (appx != null) return appx;
                 }
+
+                // Prefer IShellItemImageFactory 64x64 high-DPI icon first (preserve custom .lnk icons if target == path)
+                Bitmap hiDpi = ExtractViaShellImageFactory(resolved, iconOnly: true)
+                            ?? ExtractViaShellImageFactory(path, iconOnly: false);
+                if (hiDpi != null) return hiDpi;
+
                 var info = new SHFILEINFO();
                 uint flags = SHGFI_ICON | SHGFI_LARGEICON;
                 IntPtr result = SHGetFileInfoW(resolved, 0, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), flags);
@@ -431,10 +657,10 @@ namespace OpenPixel.UI
             }
         }
 
-        // 32x32 ARGB with a transparent background and clean edges, cached once.
+        // Crisp 64x64 ARGB for sharp rendering across 100/125/150% DPI & macOS dock magnification.
         private static Bitmap Normalise(Bitmap source)
         {
-            const int size = 32;
+            const int size = 64;
             var target = new Bitmap(size, size, PixelFormat.Format32bppArgb);
             using (Graphics g = Graphics.FromImage(target))
             {

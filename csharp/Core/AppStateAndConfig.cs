@@ -205,6 +205,8 @@ namespace OpenPixel.Core
         public bool TaskbarDockMagnification { get; set; } = true;
         public bool TaskbarLiveHoverPreviews { get; set; } = true;
         public bool TaskbarWinNumberHotkeys { get; set; } = true;
+        public bool ShowBatteryPercentOnTaskbar { get; set; } = false;
+        public string TaskbarDateFormat { get; set; } = "short"; // "short", "compact", "hidden"
         public bool LiveVideoWallpaperEnabled { get; set; } = false;
         public string LiveVideoWallpaperPath { get; set; } = "";
         public Dictionary<int, string> MonitorVideoWallpapers { get; set; } = new();

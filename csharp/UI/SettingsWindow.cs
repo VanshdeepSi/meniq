@@ -190,6 +190,7 @@ namespace OpenPixel.UI
             new("OpenPixel bottom taskbar", "Custom Liquid Glass taskbar with Start, pinned apps, tray overflow & clock", SettingsCategory.Taskbar, "taskbar bottom bar dock tray overflow arrow"),
             new("Auto-hide taskbar when maximized", "Hide custom taskbar behind maximized windows", SettingsCategory.Taskbar, "taskbar auto hide maximized"),
             new("Show on every monitor & Window previews", "Multi-monitor taskbar, per-screen apps, hover previews, Win+1-9 shortcuts", SettingsCategory.Taskbar, "taskbar monitor previews win number shortcut"),
+            new("Show battery percentage next to icon", "Display exact battery percentage inline beside the taskbar battery indicator", SettingsCategory.Taskbar, "battery percentage inline taskbar power clock date format"),
 
             // Widgets
             new("Desktop widgets", "Day clock, minimal clock, vinyl player, album card, lyrics, calendar, focus, weather, stats, todo, batteries", SettingsCategory.Widgets, "widgets desktop clock vinyl album lyrics calendar focus weather stats todo world clock photos batteries"),
@@ -1874,6 +1875,32 @@ namespace OpenPixel.UI
                                 s.TaskbarWinNumberHotkeys = !s.TaskbarWinNumberHotkeys;
                                 NotifyChanged();
                             });
+
+                        Section("BATTERY & CLOCK", paneX, ref py, contentTheme);
+                        FlatToggleRow(
+                            "Show battery percentage next to icon",
+                            "Display the exact battery charge percentage beside the taskbar battery icon in addition to the detailed hover popover.",
+                            paneX, ref py, paneW, s.ShowBatteryPercentOnTaskbar, "tb-batt-pct", contentTheme, 74.0f, true,
+                            () =>
+                            {
+                                s.ShowBatteryPercentOnTaskbar = !s.ShowBatteryPercentOnTaskbar;
+                                AuxiliaryWindows.UpdateBottomTaskbar(_state);
+                                NotifyChanged();
+                            });
+
+                        string[] dateIds = { "short", "compact", "hidden" };
+                        string[] dateLabels = { "Full Date", "14 Dec", "Time Only" };
+                        int dateIdx = Array.IndexOf(dateIds, (s.TaskbarDateFormat ?? "short").ToLowerInvariant());
+                        if (dateIdx < 0) dateIdx = 0;
+                        Segmented("Clock date format", "Displayed under time", paneX, ref py, paneW,
+                            dateLabels, dateIdx, "tb-datefmt", contentTheme,
+                            i =>
+                            {
+                                s.TaskbarDateFormat = dateIds[i];
+                                AuxiliaryWindows.UpdateBottomTaskbar(_state);
+                                NotifyChanged();
+                            });
+                        py += 16.0f;
                         break;
                     }
 

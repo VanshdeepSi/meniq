@@ -3567,7 +3567,7 @@ namespace OpenPixel.Services
             float fpsVal = state.Telemetry.Fps;
             bool fpsAvail = state.Telemetry.FpsAvailable;
 
-            // 3. Real RAM, Disk & Battery
+            // 3. Real RAM & Disk
             var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
             GlobalMemoryStatusEx(ref mem);
 
@@ -3588,8 +3588,6 @@ namespace OpenPixel.Services
                 }
                 catch { }
             }
-
-            var pwr = SystemInformation.PowerStatus;
 
             // 4. Real Network Throughput
             float downKbps = state.Telemetry.NetDownKbps;
@@ -3890,27 +3888,6 @@ namespace OpenPixel.Services
                 state.Telemetry.StoragePercent = diskPct;
                 state.Telemetry.NetDownKbps = downKbps;
                 state.Telemetry.NetUpKbps = upKbps;
-                bool prevCharging = state.Telemetry.IsCharging;
-                bool hadBatteryBaseline = _chargingBaselineInitialized;
-                int battPct = Math.Clamp((int)MathF.Round(pwr.BatteryLifePercent * 100.0f), 0, 100);
-                bool nowCharging = pwr.PowerLineStatus == PowerLineStatus.Online;
-                state.Telemetry.BatteryPercent = battPct;
-                state.Telemetry.HasBattery = pwr.BatteryChargeStatus != BatteryChargeStatus.NoSystemBattery;
-                state.Telemetry.IsCharging = nowCharging;
-                _chargingBaselineInitialized = true;
-                if (hadBatteryBaseline && state.Telemetry.HasBattery && !prevCharging && nowCharging)
-                {
-                    state.ToastPopupType = TopPopupType.Charging;
-                    state.ToastTitle = $"{battPct}%";
-                    state.ToastSubtitle = "Charging";
-                    state.ToastProgress01 = battPct / 100.0f;
-                    state.ToastAccent = Color.FromArgb(255, 48, 209, 88);
-                    state.ToastIsReminder = false;
-                    state.ToastStartMs = nowMs;
-                    state.ToastExpireMs = nowMs + 3200;
-                    state.ToastActive = true;
-                    RequestUiWake();
-                }
 
                 state.MicPeakLevel = micPeak;
 
@@ -3924,6 +3901,9 @@ namespace OpenPixel.Services
                 state.IsGameCursorShowing = cursorShowing;
                 state.ActiveFullscreenApp = fgExe;
                 if (fgChanged) RequestUiWake();
+
+                // Real battery status (GetSystemPowerStatus + CallNtPowerInformation)
+                RefreshBatteryStateLocked(state, nowMs, allowToast: true);
 
                 // Live mic detection: trust real CoreAudio active capture sessions (WASAPI AudioSessionStateActive).
                 // Electron/Chromium apps (e.g. Antigravity voice-to-text) often leave CapabilityAccessManager's
@@ -5717,6 +5697,157 @@ namespace OpenPixel.Services
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr handle);
 
         // Power & Quiet Hours WNF
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SYSTEM_POWER_STATUS
+        {
+            public byte ACLineStatus;
+            public byte BatteryFlag;
+            public byte BatteryLifePercent;
+            public byte SystemStatusFlag;
+            public int BatteryLifeTime;
+            public int BatteryFullLifeTime;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SYSTEM_BATTERY_STATE
+        {
+            public byte AcOnLine;
+            public byte BatteryPresent;
+            public byte Charging;
+            public byte Discharging;
+            public byte Spare0, Spare1, Spare2, Tag;
+            public uint MaxCapacity;
+            public uint RemainingCapacity;
+            public int Rate;
+            public uint EstimatedTime;
+            public uint DefaultAlert1;
+            public uint DefaultAlert2;
+        }
+
+        [DllImport("kernel32.dll")] private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
+        [DllImport("powrprof.dll")] private static extern uint CallNtPowerInformation(int InformationLevel, IntPtr InputBuffer, uint InputBufferLength, out SYSTEM_BATTERY_STATE OutputBuffer, uint OutputBufferLength);
+
+        private static bool _batteryActivelyCharging;
+
+        public static void RefreshBatteryState(GlobalAppState state, bool allowToast = false)
+        {
+            if (state == null) return;
+            long nowMs = ConfigManager.GetTickMs();
+            lock (state.SyncRoot)
+            {
+                RefreshBatteryStateLocked(state, nowMs, allowToast);
+            }
+        }
+
+        private static void RefreshBatteryStateLocked(GlobalAppState state, long nowMs, bool allowToast)
+        {
+            bool gotSps = GetSystemPowerStatus(out var sps);
+            bool gotSbs = CallNtPowerInformation(5 /* SystemBatteryState */, IntPtr.Zero, 0,
+                out var sbs, (uint)Marshal.SizeOf<SYSTEM_BATTERY_STATE>()) == 0;
+            if (!gotSps && !gotSbs) return;
+
+            bool hasBatt = gotSps
+                ? (sps.BatteryFlag & 128) == 0 && (sps.BatteryFlag != 255 || (gotSbs && sbs.BatteryPresent != 0))
+                : sbs.BatteryPresent != 0;
+
+            int pct = gotSps && sps.BatteryLifePercent <= 100
+                ? sps.BatteryLifePercent
+                : (gotSbs && sbs.MaxCapacity > 0
+                    ? Math.Clamp((int)MathF.Round(sbs.RemainingCapacity * 100.0f / sbs.MaxCapacity), 0, 100)
+                    : 100);
+
+            bool acOnline = (gotSps && sps.ACLineStatus == 1) || (gotSbs && sbs.AcOnLine != 0);
+            bool activelyCharging = (gotSps && (sps.BatteryFlag & 8) != 0) || (gotSbs && sbs.Charging != 0);
+            bool saverOn = gotSps && (sps.SystemStatusFlag & 1) != 0;
+            bool isFull = hasBatt && acOnline && !activelyCharging && pct >= 99;
+
+            int lifeSec = -1;
+            if (!acOnline)
+            {
+                if (gotSps && sps.BatteryLifeTime > 60 && sps.BatteryLifeTime < 360000)
+                    lifeSec = sps.BatteryLifeTime;
+                else if (gotSbs && sbs.EstimatedTime > 60 && sbs.EstimatedTime < 360000)
+                    lifeSec = (int)sbs.EstimatedTime;
+            }
+
+            int fullSec = -1;
+            if (acOnline && activelyCharging && gotSbs && sbs.Rate > 50 && sbs.MaxCapacity > sbs.RemainingCapacity)
+            {
+                fullSec = (int)Math.Clamp((long)(sbs.MaxCapacity - sbs.RemainingCapacity) * 3600L / sbs.Rate, 60L, 36000L);
+            }
+
+            bool prevCharging = state.Telemetry.IsCharging;
+            bool hadBaseline = _chargingBaselineInitialized;
+            state.Telemetry.HasBattery = hasBatt;
+            state.Telemetry.BatteryPercent = pct;
+            state.Telemetry.IsCharging = acOnline;
+            state.Telemetry.BatteryLifeTimeSec = lifeSec;
+            state.Telemetry.BatteryFullChargeTimeSec = fullSec;
+            state.Telemetry.BatterySaverOn = saverOn;
+            state.Telemetry.IsFullyCharged = isFull;
+            state.Telemetry.BatteryRateMw = gotSbs ? sbs.Rate : 0;
+            _batteryActivelyCharging = activelyCharging;
+            _chargingBaselineInitialized = true;
+
+            if (allowToast && hadBaseline && hasBatt && !prevCharging && acOnline)
+            {
+                state.ToastPopupType = TopPopupType.Charging;
+                state.ToastTitle = $"{pct}%";
+                state.ToastSubtitle = activelyCharging ? "Charging" : "Plugged in";
+                state.ToastProgress01 = pct / 100.0f;
+                state.ToastAccent = Color.FromArgb(255, 48, 209, 88);
+                state.ToastIsReminder = false;
+                state.ToastStartMs = nowMs;
+                state.ToastExpireMs = nowMs + 3200;
+                state.ToastActive = true;
+                RequestUiWake();
+            }
+        }
+
+        public static void FormatBatteryStatus(HardwareTelemetry t, out string statusLine, out string timeLine)
+        {
+            statusLine = "On battery";
+            timeLine = "";
+            if (t == null || !t.HasBattery)
+            {
+                statusLine = "AC Power";
+                return;
+            }
+            if (t.IsCharging)
+            {
+                if (_batteryActivelyCharging)
+                {
+                    statusLine = "Charging";
+                    if (t.BatteryFullChargeTimeSec > 60)
+                        timeLine = FormatDurationShort(t.BatteryFullChargeTimeSec) + " until full";
+                }
+                else if (t.IsFullyCharged || t.BatteryPercent >= 99)
+                {
+                    statusLine = "Plugged in, fully charged";
+                }
+                else
+                {
+                    statusLine = "Plugged in, not charging";
+                }
+            }
+            else
+            {
+                statusLine = t.BatterySaverOn ? "Battery saver" : "On battery";
+                if (t.BatteryLifeTimeSec > 60)
+                    timeLine = FormatDurationShort(t.BatteryLifeTimeSec) + " remaining";
+            }
+        }
+
+        private static string FormatDurationShort(int seconds)
+        {
+            int mins = Math.Max(1, (seconds + 30) / 60);
+            int hrs = mins / 60;
+            int rem = mins % 60;
+            if (hrs > 0 && rem > 0) return $"{hrs} hr {rem} min";
+            if (hrs > 0) return $"{hrs} hr";
+            return $"{rem} min";
+        }
+
         [DllImport("powrprof.dll")] private static extern uint PowerGetEffectiveOverlayScheme(out Guid EffectiveOverlayPolicyGuid);
         [DllImport("powrprof.dll")] private static extern uint PowerSetActiveOverlayScheme(Guid OverlayPolicyGuid);
         [DllImport("powrprof.dll")] private static extern uint PowerSetActiveScheme(IntPtr UserRootPowerKey, ref Guid SchemeGuid);

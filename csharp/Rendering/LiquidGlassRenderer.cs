@@ -38,6 +38,8 @@ namespace OpenPixel.Rendering
         private IntPtr _dibBits = IntPtr.Zero;
         private Bitmap _managedSurface;
         private Graphics _g;
+        private Bitmap _measureBmp;
+        private Graphics _measureG;
         private int _surfaceW = 0;
         private int _surfaceH = 0;
         private float _dpiScale = 1.0f;
@@ -959,9 +961,22 @@ namespace OpenPixel.Rendering
                 SpringPresets.SnapDipToWholePixel(y2, _dpiScale));
         }
 
+        private Graphics EnsureMeasureGraphics()
+        {
+            if (_measureG == null)
+            {
+                _measureBmp = new Bitmap(1, 1, PixelFormat.Format32bppPArgb);
+                _measureG = Graphics.FromImage(_measureBmp);
+                _measureG.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                _measureG.TextContrast = 0;
+            }
+            return _measureG;
+        }
+
         public float MeasureTextWidth(string text, float fontSizeDip, bool bold = false, bool mono = false)
         {
-            if (_g == null || string.IsNullOrEmpty(text)) return 0.0f;
+            if (string.IsNullOrEmpty(text)) return 0.0f;
+            Graphics mg = _g ?? EnsureMeasureGraphics();
             Font font = ResolveMeasuredFont(fontSizeDip, bold, mono);
             var formatKey = (H: StringAlignment.Near, V: StringAlignment.Center, NoWrap: true);
             if (!_formatCache.TryGetValue(formatKey, out StringFormat sf))
@@ -975,7 +990,7 @@ namespace OpenPixel.Rendering
                 };
                 _formatCache[formatKey] = sf;
             }
-            return MathF.Ceiling(_g.MeasureString(text, font, int.MaxValue, sf).Width) + 2.0f;
+            return MathF.Ceiling(mg.MeasureString(text, font, int.MaxValue, sf).Width) + 2.0f;
         }
 
         private Font ResolveMeasuredFont(float fontSizeDip, bool bold, bool mono)
@@ -1867,6 +1882,10 @@ namespace OpenPixel.Rendering
             _fontCache.Clear();
             foreach (StringFormat sf in _formatCache.Values) sf.Dispose();
             _formatCache.Clear();
+            _measureG?.Dispose();
+            _measureG = null;
+            _measureBmp?.Dispose();
+            _measureBmp = null;
             ReleaseSurface();
         }
     }

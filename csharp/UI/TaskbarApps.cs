@@ -5,33 +5,39 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32;
 using OpenPixel.Core;
 using OpenPixel.Rendering;
 using OpenPixel.Services;
 
 namespace OpenPixel.UI
 {
-    // One dock entry: a pinned shortcut, a running window, or both.
     public sealed class TaskbarApp
     {
         public string Label = "";
         public string LaunchPath = "";
+        public string AppUserModelId = "";
+        public string ExePath = "";
         public string ProcessName = "";
+        public string Arguments = "";
         public IntPtr Window = IntPtr.Zero;
         public readonly List<IntPtr> Windows = new();
         public uint ProcessId = 0;
         public bool IsActive = false;
         public int UnreadCount = 0;
+        public int PinnedIndex = -1;
         public Color Accent = Color.FromArgb(255, 78, 179, 255);
 
         public bool Running => Window != IntPtr.Zero;
+        public bool IsPinned => PinnedIndex >= 0 || !string.IsNullOrEmpty(LaunchPath) || !string.IsNullOrEmpty(AppUserModelId);
         public string Initial => string.IsNullOrEmpty(Label) ? "?" : Label.Substring(0, 1).ToUpperInvariant();
     }
 
     // ========================================================================
-    // Mirrors the real Windows taskbar: pinned shortcuts from Explorer's pinned
-    // folder merged with visible top-level app windows. Icons are resolved from
-    // the live window first, then the executable behind the shortcut.
+    // Mirrors the real Windows 11 taskbar: reads HKCU\...\Taskband\Favorites
+    // PIDLs (Win32 .lnk shortcuts + UWP/Store/MSIX/PWA AppUserModelIDs in exact
+    // user-pinned order) merged with all live visible top-level app windows
+    // (including ApplicationFrameHost UWP child CoreWindow ownership).
     // ========================================================================
     public static class TaskbarApps
     {
@@ -46,48 +52,597 @@ namespace OpenPixel.UI
             Color.FromArgb(255, 255, 179, 138)
         };
 
+        private static readonly Guid IID_IShellItem = new("43826d1e-e718-42ee-bc55-a1e261c37bfe");
+        private static readonly Guid IID_IPropertyStore = new("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99");
+        private static PROPERTYKEY PKEY_AppUserModel_ID = new()
+        {
+            fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"),
+            pid = 5
+        };
+
+        [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe")]
+        private interface IShellItem
+        {
+            [PreserveSig] int BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+            [PreserveSig] int GetParent(out IShellItem ppsi);
+            [PreserveSig] int GetDisplayName(uint sigdnName, out IntPtr ppszName);
+            [PreserveSig] int GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+            [PreserveSig] int Compare(IShellItem psi, uint hint, out int piOrder);
+        }
+
+        [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99")]
+        private interface IPropertyStore
+        {
+            [PreserveSig] int GetCount(out uint cProps);
+            [PreserveSig] int GetAt(uint iProp, out PROPERTYKEY pkey);
+            [PreserveSig] int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+            [PreserveSig] int SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
+            [PreserveSig] int Commit();
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        private struct PROPERTYKEY
+        {
+            public Guid fmtid;
+            public uint pid;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROPVARIANT
+        {
+            public ushort vt;
+            public ushort wReserved1;
+            public ushort wReserved2;
+            public ushort wReserved3;
+            public IntPtr p1;
+            public IntPtr p2;
+        }
+
+        [DllImport("shell32.dll")]
+        private static extern int SHCreateItemFromIDList(IntPtr pidl, ref Guid riid, out IShellItem ppv);
+
+        [DllImport("shell32.dll")]
+        private static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid riid, out IPropertyStore ppv);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHGetPropertyStoreFromParsingName(string pszPath, IntPtr pbc, int flags, ref Guid riid, out IPropertyStore ppv);
+
+        [DllImport("ole32.dll")]
+        private static extern int PropVariantClear(ref PROPVARIANT pvar);
+
         [DllImport("user32.dll")]
         private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
 
+        [DllImport("user32.dll")]
+        private static extern bool EnumChildWindows(IntPtr hWndParent, EnumChildProc lpEnumFunc, IntPtr lParam);
+        private delegate bool EnumChildProc(IntPtr hwnd, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        private static extern bool BringWindowToTop(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetApplicationUserModelId(IntPtr hProcess, ref uint applicationUserModelIdLength, StringBuilder applicationUserModelId);
+
+        private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        private const uint SIGDN_NORMALDISPLAY = 0x00000000;
+        private const uint SIGDN_DESKTOPABSOLUTEPARSING = 0x80028000;
+        private const uint SIGDN_FILESYSPATH = 0x80058000;
+
         private static readonly List<TaskbarApp> Cached = new();
+        private static readonly List<TaskbarApp> PinnedCache = new();
+        private static readonly object RefreshLock = new();
         private static long _lastRefreshMs;
+        private static long _lastPinnedCheckMs;
+        private static string _lastFavoritesSig = "";
+
+        public static void Invalidate()
+        {
+            _lastRefreshMs = 0;
+        }
+
+        public static void InvalidatePinned()
+        {
+            _lastPinnedCheckMs = 0;
+            _lastRefreshMs = 0;
+        }
 
         public static IReadOnlyList<TaskbarApp> Pinned()
         {
-            var list = new List<TaskbarApp>();
+            long now = Environment.TickCount64;
+            lock (RefreshLock)
+            {
+                if (PinnedCache.Count > 0 && now - _lastPinnedCheckMs < 3500)
+                    return ClonePinned(PinnedCache);
+
+                _lastPinnedCheckMs = now;
+                var list = new List<TaskbarApp>();
+                var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                try
+                {
+                    using RegistryKey rk = Registry.CurrentUser.OpenSubKey(
+                        @"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband");
+                    byte[] favBytes = rk?.GetValue("Favorites") as byte[];
+                    string dir = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                        @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+
+                    string sig = ComputeFavoritesSignature(favBytes, dir);
+                    if (PinnedCache.Count > 0 && string.Equals(sig, _lastFavoritesSig, StringComparison.Ordinal))
+                        return ClonePinned(PinnedCache);
+                    _lastFavoritesSig = sig;
+
+                    if (favBytes != null && favBytes.Length > 8)
+                    {
+                        ParseTaskbandFavorites(favBytes, list, seenKeys);
+                    }
+
+                    // Supplement with any .lnk on disk that wasn't encoded in Favorites
+                    if (Directory.Exists(dir))
+                    {
+                        foreach (string file in Directory.GetFiles(dir, "*.lnk"))
+                        {
+                            string label = Path.GetFileNameWithoutExtension(file);
+                            if (string.IsNullOrWhiteSpace(label)) continue;
+                            if (seenKeys.Contains("path:" + file)) continue;
+
+                            TryReadShortcutDetails(file, out string exePath, out string args, out string lnkAumid);
+                            if (!string.IsNullOrEmpty(lnkAumid) && seenKeys.Contains("aumid:" + lnkAumid)) continue;
+                            if (!string.IsNullOrEmpty(exePath) && string.IsNullOrEmpty(args) && seenKeys.Contains("exe:" + exePath)) continue;
+
+                            seenKeys.Add("path:" + file);
+                            if (!string.IsNullOrEmpty(lnkAumid)) seenKeys.Add("aumid:" + lnkAumid);
+
+                            list.Add(new TaskbarApp
+                            {
+                                Label = label,
+                                LaunchPath = file,
+                                AppUserModelId = lnkAumid,
+                                ExePath = exePath,
+                                Arguments = args,
+                                ProcessName = !string.IsNullOrEmpty(exePath) ? Path.GetFileNameWithoutExtension(exePath) : "",
+                                PinnedIndex = list.Count,
+                                Accent = AccentFor(label)
+                            });
+                        }
+                    }
+                }
+                catch { }
+
+                PinnedCache.Clear();
+                PinnedCache.AddRange(list);
+                return ClonePinned(PinnedCache);
+            }
+        }
+
+        private static List<TaskbarApp> ClonePinned(List<TaskbarApp> src)
+        {
+            var outList = new List<TaskbarApp>(src.Count);
+            for (int i = 0; i < src.Count; ++i)
+            {
+                var p = src[i];
+                outList.Add(new TaskbarApp
+                {
+                    Label = p.Label,
+                    LaunchPath = p.LaunchPath,
+                    AppUserModelId = p.AppUserModelId,
+                    ExePath = p.ExePath,
+                    Arguments = p.Arguments,
+                    ProcessName = p.ProcessName,
+                    PinnedIndex = p.PinnedIndex,
+                    Accent = p.Accent
+                });
+            }
+            return outList;
+        }
+
+        private static string ComputeFavoritesSignature(byte[] favBytes, string lnkDir)
+        {
+            unchecked
+            {
+                int h = favBytes?.Length ?? 0;
+                if (favBytes != null)
+                {
+                    int step = Math.Max(1, favBytes.Length / 64);
+                    for (int i = 0; i < favBytes.Length; i += step)
+                        h = h * 31 + favBytes[i];
+                }
+                try
+                {
+                    if (Directory.Exists(lnkDir))
+                    {
+                        foreach (string f in Directory.GetFiles(lnkDir, "*.lnk"))
+                            h = h * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode(f);
+                    }
+                }
+                catch { }
+                return h.ToString();
+            }
+        }
+
+        private static void ParseTaskbandFavorites(byte[] b, List<TaskbarApp> list, HashSet<string> seenKeys)
+        {
+            int pos = 0;
+            while (pos < b.Length)
+            {
+                byte tag = b[pos];
+                if (tag == 0xFF) break;
+                pos++;
+                if (pos + 4 > b.Length) break;
+                uint len = BitConverter.ToUInt32(b, pos);
+                pos += 4;
+                if (len == 0 || pos + len > b.Length) break;
+
+                // Tag 0/1 entries wrap valid shell PIDL records
+                if (tag <= 1 && TryDecodePidlRecord(b, pos, (int)len, out TaskbarApp item))
+                {
+                    string keyA = !string.IsNullOrEmpty(item.AppUserModelId) ? "aumid:" + item.AppUserModelId : "";
+                    string keyP = !string.IsNullOrEmpty(item.LaunchPath) ? "path:" + item.LaunchPath : "";
+                    bool dup = (!string.IsNullOrEmpty(keyA) && seenKeys.Contains(keyA)) ||
+                               (!string.IsNullOrEmpty(keyP) && seenKeys.Contains(keyP));
+                    if (!dup)
+                    {
+                        if (!string.IsNullOrEmpty(keyA)) seenKeys.Add(keyA);
+                        if (!string.IsNullOrEmpty(keyP)) seenKeys.Add(keyP);
+                        if (!string.IsNullOrEmpty(item.ExePath) && string.IsNullOrEmpty(item.Arguments))
+                            seenKeys.Add("exe:" + item.ExePath);
+                        item.PinnedIndex = list.Count;
+                        list.Add(item);
+                    }
+                }
+                pos += (int)len;
+            }
+        }
+
+        private static bool TryDecodePidlRecord(byte[] bytes, int offset, int len, out TaskbarApp app)
+        {
+            app = null;
+            IntPtr pidl = Marshal.AllocCoTaskMem(len);
             try
             {
-                string dir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
-                if (!Directory.Exists(dir)) return list;
-                foreach (string file in Directory.GetFiles(dir, "*.lnk"))
+                Marshal.Copy(bytes, offset, pidl, len);
+                Guid iid = IID_IShellItem;
+                if (SHCreateItemFromIDList(pidl, ref iid, out IShellItem si) != 0 || si == null)
+                    return false;
+
+                try
                 {
-                    string label = Path.GetFileNameWithoutExtension(file);
-                    if (string.IsNullOrWhiteSpace(label)) continue;
-                    list.Add(new TaskbarApp { Label = label, LaunchPath = file, Accent = AccentFor(label) });
+                    string disp = GetShellItemName(si, SIGDN_NORMALDISPLAY);
+                    string fsPath = GetShellItemName(si, SIGDN_FILESYSPATH);
+                    string parsePath = GetShellItemName(si, SIGDN_DESKTOPABSOLUTEPARSING);
+
+                    string aumid = "";
+                    string launchPath = "";
+                    string exePath = "";
+                    string args = "";
+
+                    if (!string.IsNullOrWhiteSpace(fsPath) && File.Exists(fsPath))
+                    {
+                        launchPath = fsPath;
+                        if (fsPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                        {
+                            TryReadShortcutDetails(fsPath, out exePath, out args, out aumid);
+                        }
+                        else if (fsPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                        {
+                            exePath = fsPath;
+                        }
+                    }
+
+                    // UWP / MSIX / Store / AppsFolder pinned PIDLs have no filesystem path;
+                    // SIGDN_DESKTOPABSOLUTEPARSING is their AppUserModelID (e.g. "SpotifyAB...!Spotify").
+                    if (string.IsNullOrEmpty(launchPath) && !string.IsNullOrWhiteSpace(parsePath))
+                    {
+                        aumid = parsePath.Trim();
+                    }
+                    else if (string.IsNullOrEmpty(aumid) && !string.IsNullOrWhiteSpace(parsePath) &&
+                             !Path.IsPathRooted(parsePath) && parsePath.Contains('!'))
+                    {
+                        aumid = parsePath.Trim();
+                    }
+
+                    // Chrome / Edge PWAs pinned via .lnk often wrap --app-id=... with their own AUMID
+                    if (string.IsNullOrWhiteSpace(disp) && !string.IsNullOrWhiteSpace(launchPath))
+                        disp = Path.GetFileNameWithoutExtension(launchPath);
+                    if (string.IsNullOrWhiteSpace(disp) && !string.IsNullOrWhiteSpace(aumid))
+                        disp = ExtractFriendlyFromAumid(aumid);
+                    if (string.IsNullOrWhiteSpace(disp)) return false;
+
+                    // Skip deleted broken .lnk shortcuts whose target does not exist unless AUMID present
+                    if (!string.IsNullOrEmpty(launchPath) && launchPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) &&
+                        string.IsNullOrEmpty(exePath) && string.IsNullOrEmpty(aumid))
+                    {
+                        return false;
+                    }
+
+                    string procName = !string.IsNullOrEmpty(exePath)
+                        ? Path.GetFileNameWithoutExtension(exePath)
+                        : (!string.IsNullOrEmpty(launchPath) && launchPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+                            ? "" : "");
+
+                    app = new TaskbarApp
+                    {
+                        Label = disp.Trim(),
+                        LaunchPath = launchPath,
+                        AppUserModelId = aumid,
+                        ExePath = exePath,
+                        Arguments = args,
+                        ProcessName = procName,
+                        Accent = AccentFor(disp)
+                    };
+                    return true;
+                }
+                finally
+                {
+                    Marshal.ReleaseComObject(si);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(pidl);
+            }
+        }
+
+        private static string GetShellItemName(IShellItem si, uint sigdn)
+        {
+            IntPtr p = IntPtr.Zero;
+            try
+            {
+                if (si.GetDisplayName(sigdn, out p) == 0 && p != IntPtr.Zero)
+                    return Marshal.PtrToStringUni(p) ?? "";
+            }
+            catch { }
+            finally
+            {
+                if (p != IntPtr.Zero) Marshal.FreeCoTaskMem(p);
+            }
+            return "";
+        }
+
+        private static string ExtractFriendlyFromAumid(string aumid)
+        {
+            int under = aumid.IndexOf('_');
+            string core = under > 0 ? aumid.Substring(0, under) : aumid;
+            int dot = core.LastIndexOf('.');
+            return dot >= 0 && dot + 1 < core.Length ? core.Substring(dot + 1) : core;
+        }
+
+        private static void TryReadShortcutDetails(string lnkPath, out string exePath, out string args, out string aumid)
+        {
+            exePath = "";
+            args = "";
+            aumid = "";
+            try
+            {
+                Type t = Type.GetTypeFromProgID("WScript.Shell");
+                if (t != null)
+                {
+                    dynamic shell = Activator.CreateInstance(t);
+                    try
+                    {
+                        dynamic sc = shell.CreateShortcut(lnkPath);
+                        string target = (string)sc.TargetPath ?? "";
+                        args = (string)sc.Arguments ?? "";
+                        if (!string.IsNullOrWhiteSpace(target))
+                        {
+                            exePath = Environment.ExpandEnvironmentVariables(target.Trim());
+                        }
+                    }
+                    finally { try { Marshal.ReleaseComObject(shell); } catch { } }
                 }
             }
             catch { }
-            return list;
+
+            try
+            {
+                Guid iid = IID_IPropertyStore;
+                if (SHGetPropertyStoreFromParsingName(lnkPath, IntPtr.Zero, 0, ref iid, out IPropertyStore store) == 0 && store != null)
+                {
+                    try
+                    {
+                        aumid = ReadPropertyString(store, ref PKEY_AppUserModel_ID);
+                    }
+                    finally { Marshal.ReleaseComObject(store); }
+                }
+            }
+            catch { }
         }
 
-        private static bool MatchesPinned(TaskbarApp pinned, string procName, string winTitle)
+        private static string ReadPropertyString(IPropertyStore store, ref PROPERTYKEY key)
+        {
+            var pv = new PROPVARIANT();
+            try
+            {
+                if (store.GetValue(ref key, out pv) == 0 && pv.vt == 31 /* VT_LPWSTR */ && pv.p1 != IntPtr.Zero)
+                    return Marshal.PtrToStringUni(pv.p1) ?? "";
+            }
+            catch { }
+            finally { PropVariantClear(ref pv); }
+            return "";
+        }
+
+        private static string TryGetWindowAppUserModelId(IntPtr hwnd)
+        {
+            try
+            {
+                Guid iid = IID_IPropertyStore;
+                if (SHGetPropertyStoreForWindow(hwnd, ref iid, out IPropertyStore store) == 0 && store != null)
+                {
+                    try
+                    {
+                        return ReadPropertyString(store, ref PKEY_AppUserModel_ID);
+                    }
+                    finally { Marshal.ReleaseComObject(store); }
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        private static string TryGetProcessExePath(uint pid)
+        {
+            if (pid == 0) return "";
+            IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, (int)pid);
+            if (hProc == IntPtr.Zero) return "";
+            try
+            {
+                var sb = new StringBuilder(512);
+                int len = sb.Capacity;
+                return QueryFullProcessImageNameW(hProc, 0, sb, ref len) ? sb.ToString(0, len) : "";
+            }
+            catch { return ""; }
+            finally { CloseHandle(hProc); }
+        }
+
+        private static string TryGetProcessAumid(uint pid)
+        {
+            if (pid == 0) return "";
+            IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, (int)pid);
+            if (hProc == IntPtr.Zero) return "";
+            try
+            {
+                uint len = 260;
+                var sb = new StringBuilder((int)len);
+                int rc = GetApplicationUserModelId(hProc, ref len, sb);
+                return rc == 0 ? sb.ToString() : "";
+            }
+            catch { return ""; }
+            finally { CloseHandle(hProc); }
+        }
+
+        private static void ResolveRealWindowIdentity(IntPtr hwnd, uint hostPid, out uint effectivePid, out string exePath, out string procName, out string aumid)
+        {
+            effectivePid = hostPid;
+            exePath = TryGetProcessExePath(hostPid);
+            procName = !string.IsNullOrEmpty(exePath) ? Path.GetFileNameWithoutExtension(exePath) : "";
+            aumid = TryGetWindowAppUserModelId(hwnd);
+
+            bool isUwpHost = procName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
+            if (isUwpHost)
+            {
+                uint foundChildPid = 0;
+                EnumChildWindows(hwnd, (child, _) =>
+                {
+                    Win32Layered.GetWindowThreadProcessId(child, out uint cpid);
+                    if (cpid != 0 && cpid != hostPid)
+                    {
+                        var cls = new StringBuilder(64);
+                        GetClassNameW(child, cls, cls.Capacity);
+                        string cname = cls.ToString();
+                        if (cname.Equals("Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase))
+                        {
+                            foundChildPid = cpid;
+                            return false;
+                        }
+                        if (foundChildPid == 0) foundChildPid = cpid;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+
+                if (foundChildPid != 0)
+                {
+                    effectivePid = foundChildPid;
+                    string childExe = TryGetProcessExePath(foundChildPid);
+                    if (!string.IsNullOrEmpty(childExe))
+                    {
+                        exePath = childExe;
+                        procName = Path.GetFileNameWithoutExtension(childExe);
+                    }
+                }
+            }
+
+            if (string.IsNullOrEmpty(aumid) && effectivePid != 0)
+            {
+                aumid = TryGetProcessAumid(effectivePid);
+            }
+        }
+
+        private static bool MatchesPinned(TaskbarApp pinned, string aumid, string exePath, string procName, string winTitle)
         {
             if (pinned == null) return false;
-            string pLabel = pinned.Label ?? "";
-            if (!string.IsNullOrEmpty(procName))
+
+            bool isPwaOrUwpPin = (!string.IsNullOrEmpty(pinned.AppUserModelId) &&
+                                  (pinned.AppUserModelId.Contains('!') ||
+                                   pinned.AppUserModelId.Contains("._crx_", StringComparison.OrdinalIgnoreCase))) ||
+                                 (!string.IsNullOrEmpty(pinned.Arguments) &&
+                                  (pinned.Arguments.Contains("--app-id=", StringComparison.OrdinalIgnoreCase) ||
+                                   pinned.Arguments.Contains("--app=", StringComparison.OrdinalIgnoreCase)));
+
+            // 1. AppUserModelID match (UWP/MSIX exact or package-prefix, plus browser profile AUMID e.g. "Chrome" == "Chrome.UserData.Profile1")
+            if (!string.IsNullOrEmpty(pinned.AppUserModelId) && !string.IsNullOrEmpty(aumid))
             {
-                if (pLabel.Equals(procName, StringComparison.OrdinalIgnoreCase)) return true;
-                if (pLabel.Contains(procName, StringComparison.OrdinalIgnoreCase) ||
-                    procName.Contains(pLabel.Replace(" ", ""), StringComparison.OrdinalIgnoreCase))
+                if (pinned.AppUserModelId.Equals(aumid, StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+                int pBang = pinned.AppUserModelId.IndexOf('!');
+                int wBang = aumid.IndexOf('!');
+                if (pBang > 0 && wBang > 0 &&
+                    pinned.AppUserModelId.Substring(0, pBang).Equals(aumid.Substring(0, wBang), StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (!isPwaOrUwpPin && aumid.StartsWith(pinned.AppUserModelId + ".", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (isPwaOrUwpPin || wBang > 0 || aumid.Contains("._crx_", StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+
+            // 2. Executable path match (skip if pinned shortcut is a dedicated PWA --app-id= wrapper)
+            if (!isPwaOrUwpPin && !string.IsNullOrEmpty(pinned.ExePath) && !string.IsNullOrEmpty(exePath))
+            {
+                if (pinned.ExePath.Equals(exePath, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (pinned.ExePath.EndsWith(@"\explorer.exe", StringComparison.OrdinalIgnoreCase) &&
+                    exePath.EndsWith(@"\explorer.exe", StringComparison.OrdinalIgnoreCase))
                     return true;
             }
-            if (!string.IsNullOrEmpty(winTitle) &&
-                winTitle.Contains(pLabel, StringComparison.OrdinalIgnoreCase))
+
+            // 3. Fallback UWP/Win32 name match (when AUMID/path unavailable)
+            string pLabel = pinned.Label ?? "";
+            if (!string.IsNullOrEmpty(procName) && !procName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
             {
-                return true;
+                if (pLabel.Equals(procName, StringComparison.OrdinalIgnoreCase)) return true;
+                string compact = pLabel.Replace(" ", "");
+                if (!string.IsNullOrEmpty(compact) &&
+                    (procName.Equals(compact, StringComparison.OrdinalIgnoreCase) ||
+                     (compact.Length >= 4 && procName.Contains(compact, StringComparison.OrdinalIgnoreCase))))
+                    return true;
             }
+
+            // Last resort title match ONLY when pinned is a UWP host app or no exe mismatch
+            if (!string.IsNullOrEmpty(winTitle) && !string.IsNullOrEmpty(pLabel) && pLabel.Length >= 4)
+            {
+                if (winTitle.Equals(pLabel, StringComparison.OrdinalIgnoreCase) ||
+                    (string.IsNullOrEmpty(pinned.ExePath) && winTitle.Contains(pLabel, StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+
             return false;
         }
 
@@ -112,13 +667,11 @@ namespace OpenPixel.UI
 
         public static void Refresh()
         {
-            if (Environment.TickCount64 - _lastRefreshMs < 1500) return;
+            if (Environment.TickCount64 - _lastRefreshMs < 1100) return;
             _lastRefreshMs = Environment.TickCount64;
-            Cached.Clear();
 
             var pinnedList = new List<TaskbarApp>(Pinned());
-            foreach (TaskbarApp pinned in pinnedList) Cached.Add(pinned);
-
+            var nextCached = new List<TaskbarApp>(pinnedList);
             var groups = new Dictionary<string, TaskbarApp>(StringComparer.OrdinalIgnoreCase);
             IntPtr fg = Win32Layered.GetForegroundWindow();
 
@@ -139,30 +692,46 @@ namespace OpenPixel.UI
                         if ((exStyle & 0x08000000L) != 0) return true;  // WS_EX_NOACTIVATE
                         if (!isAppWindow && GetWindow(hwnd, 4 /* GW_OWNER */) != IntPtr.Zero) return true;
 
-                        Win32Layered.GetWindowThreadProcessId(hwnd, out uint pid);
-                        if (pid == 0 || (int)pid == ownPid) return true;
+                        Win32Layered.GetWindowThreadProcessId(hwnd, out uint hostPid);
+                        if (hostPid == 0 || (int)hostPid == ownPid) return true;
 
                         var title = new StringBuilder(192);
                         Win32Layered.GetWindowTextW(hwnd, title, title.Capacity);
                         string label = title.ToString();
                         if (string.IsNullOrWhiteSpace(label)) return true;
 
-                        string procName = "";
-                        try
-                        {
-                            using Process proc = Process.GetProcessById((int)pid);
-                            procName = proc.ProcessName ?? "";
-                        }
-                        catch { }
+                        ResolveRealWindowIdentity(hwnd, hostPid, out uint pid, out string exePath, out string procName, out string aumid);
 
+                        // Group key merges multiple windows of the same app cleanly
                         bool isUwpHost = procName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
-                        string groupKey = isUwpHost
-                            ? $"uwp:{label}"
-                            : (!string.IsNullOrEmpty(procName) ? $"proc:{procName}" : $"pid:{pid}");
+                        string groupKey = !string.IsNullOrEmpty(aumid)
+                            ? $"aumid:{aumid}"
+                            : (isUwpHost
+                                ? $"uwp:{label}"
+                                : (!string.IsNullOrEmpty(exePath)
+                                    ? $"exe:{exePath}"
+                                    : (!string.IsNullOrEmpty(procName) ? $"proc:{procName}" : $"pid:{pid}")));
 
                         bool isFg = hwnd == fg;
 
-                        // 1. Already grouped under an existing button?
+                        // 1. Check pinned apps first so matching windows bind directly to their pinned button
+                        TaskbarApp match = pinnedList.Find(p => MatchesPinned(p, aumid, exePath, procName, label));
+                        if (match != null)
+                        {
+                            if (!match.Windows.Contains(hwnd)) match.Windows.Add(hwnd);
+                            if (match.Window == IntPtr.Zero || isFg)
+                            {
+                                match.Window = hwnd;
+                                match.ProcessId = pid;
+                                if (!string.IsNullOrEmpty(procName)) match.ProcessName = procName;
+                                if (string.IsNullOrEmpty(match.ExePath) && !string.IsNullOrEmpty(exePath)) match.ExePath = exePath;
+                                if (string.IsNullOrEmpty(match.AppUserModelId) && !string.IsNullOrEmpty(aumid)) match.AppUserModelId = aumid;
+                            }
+                            if (isFg) match.IsActive = true;
+                            return true;
+                        }
+
+                        // 2. Existing unpinned running group
                         if (groups.TryGetValue(groupKey, out TaskbarApp existing))
                         {
                             if (!existing.Windows.Contains(hwnd)) existing.Windows.Add(hwnd);
@@ -175,35 +744,27 @@ namespace OpenPixel.UI
                             return true;
                         }
 
-                        // 2. Match a pinned shortcut (even if already bound to another window of the same app)?
-                        TaskbarApp match = pinnedList.Find(p => MatchesPinned(p, procName, label));
-                        if (match != null)
-                        {
-                            if (!match.Windows.Contains(hwnd)) match.Windows.Add(hwnd);
-                            if (match.Window == IntPtr.Zero || isFg)
-                            {
-                                match.Window = hwnd;
-                                match.ProcessId = pid;
-                                match.ProcessName = procName;
-                            }
-                            if (isFg) match.IsActive = true;
-                            groups[groupKey] = match;
-                            return true;
-                        }
-
                         // 3. New unpinned running app group
+                        string cleanLabel = !string.IsNullOrEmpty(aumid)
+                            ? ExtractFriendlyFromAumid(aumid)
+                            : (!string.IsNullOrEmpty(procName) && !isUwpHost ? procName : label);
+                        if (cleanLabel.Length > 26) cleanLabel = cleanLabel.Substring(0, 26);
+
                         var entry = new TaskbarApp
                         {
-                            Label = label.Length > 26 ? label.Substring(0, 26) : label,
+                            Label = string.IsNullOrWhiteSpace(cleanLabel) ? label : cleanLabel,
+                            AppUserModelId = aumid,
+                            ExePath = exePath,
                             ProcessName = procName,
                             Window = hwnd,
                             ProcessId = pid,
                             IsActive = isFg,
+                            PinnedIndex = -1,
                             Accent = AccentFor(label)
                         };
                         entry.Windows.Add(hwnd);
                         groups[groupKey] = entry;
-                        Cached.Add(entry);
+                        nextCached.Add(entry);
                     }
                     catch { }
                     return true;
@@ -211,34 +772,47 @@ namespace OpenPixel.UI
             }
             catch { }
 
-            foreach (TaskbarApp app in Cached)
+            foreach (TaskbarApp app in nextCached)
             {
                 app.UnreadCount = CountUnreadNotifications(app.Label, app.ProcessName);
             }
 
-            // Keep pinned apps first (with live running status merged in), then unpinned running apps.
-            Cached.Sort((a, b) =>
+            // Preserve exact Taskband pinned order first, then unpinned running apps in z-order.
+            nextCached.Sort((a, b) =>
             {
-                bool aPinned = !string.IsNullOrEmpty(a.LaunchPath);
-                bool bPinned = !string.IsNullOrEmpty(b.LaunchPath);
-                if (aPinned != bPinned) return bPinned.CompareTo(aPinned);
-                if (a.Running != b.Running) return b.Running.CompareTo(a.Running);
-                return string.Compare(a.Label, b.Label, StringComparison.OrdinalIgnoreCase);
+                if (a.PinnedIndex >= 0 && b.PinnedIndex >= 0) return a.PinnedIndex.CompareTo(b.PinnedIndex);
+                if (a.PinnedIndex >= 0) return -1;
+                if (b.PinnedIndex >= 0) return 1;
+                return 0;
             });
+
+            lock (RefreshLock)
+            {
+                Cached.Clear();
+                Cached.AddRange(nextCached);
+            }
         }
 
         public static List<TaskbarApp> DockItems(int max)
         {
-            var result = new List<TaskbarApp>(max);
-            for (int i = 0; i < Cached.Count && result.Count < max; ++i) result.Add(Cached[i]);
-            return result;
+            lock (RefreshLock)
+            {
+                int count = max > 0 ? Math.Min(max, Cached.Count) : Cached.Count;
+                var result = new List<TaskbarApp>(count);
+                for (int i = 0; i < count; ++i) result.Add(Cached[i]);
+                return result;
+            }
         }
 
         public static List<TaskbarApp> All(int max)
         {
-            var result = new List<TaskbarApp>(Math.Min(max, Cached.Count));
-            for (int i = 0; i < Cached.Count && result.Count < max; ++i) result.Add(Cached[i]);
-            return result;
+            lock (RefreshLock)
+            {
+                int count = max > 0 ? Math.Min(max, Cached.Count) : Cached.Count;
+                var result = new List<TaskbarApp>(count);
+                for (int i = 0; i < count; ++i) result.Add(Cached[i]);
+                return result;
+            }
         }
 
         public static void ActivateWindow(IntPtr hwnd)
@@ -246,36 +820,79 @@ namespace OpenPixel.UI
             if (hwnd == IntPtr.Zero) return;
             try
             {
-                if (Win32Layered.IsIconic(hwnd)) Win32Layered.ShowWindow(hwnd, 9);
-                Win32Layered.SetForegroundWindow(hwnd);
+                if (Win32Layered.IsIconic(hwnd))
+                    Win32Layered.ShowWindow(hwnd, 9 /* SW_RESTORE */);
+
+                if (Win32Layered.SetForegroundWindow(hwnd)) return;
+
+                // Thread-input attach fallback for Windows foreground lock
+                IntPtr fg = Win32Layered.GetForegroundWindow();
+                uint fgTid = fg != IntPtr.Zero ? Win32Layered.GetWindowThreadProcessId(fg, out _) : 0;
+                uint curTid = GetCurrentThreadId();
+                bool attached = false;
+                if (fgTid != 0 && fgTid != curTid)
+                    attached = AttachThreadInput(curTid, fgTid, true);
+                try
+                {
+                    BringWindowToTop(hwnd);
+                    Win32Layered.SetForegroundWindow(hwnd);
+                }
+                finally
+                {
+                    if (attached) AttachThreadInput(curTid, fgTid, false);
+                }
             }
             catch { }
         }
 
-        public static void Activate(TaskbarApp app)
+        public static bool LaunchApp(TaskbarApp app)
         {
+            if (app == null) return false;
             try
             {
-                if (app.Running)
-                {
-                    IntPtr target = app.Window;
-                    if (app.Windows.Count > 1)
-                    {
-                        IntPtr fg = Win32Layered.GetForegroundWindow();
-                        int idx = app.Windows.IndexOf(fg);
-                        if (idx >= 0)
-                        {
-                            target = app.Windows[(idx + 1) % app.Windows.Count];
-                            app.Window = target;
-                        }
-                    }
-                    ActivateWindow(target);
-                    return;
-                }
-                if (!string.IsNullOrEmpty(app.LaunchPath))
+                if (!string.IsNullOrWhiteSpace(app.LaunchPath) && File.Exists(app.LaunchPath))
                 {
                     Process.Start(new ProcessStartInfo(app.LaunchPath) { UseShellExecute = true });
+                    return true;
                 }
+                if (!string.IsNullOrWhiteSpace(app.AppUserModelId))
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"shell:AppsFolder\\{app.AppUserModelId}") { UseShellExecute = true });
+                    return true;
+                }
+                if (!string.IsNullOrWhiteSpace(app.ExePath) && File.Exists(app.ExePath))
+                {
+                    Process.Start(new ProcessStartInfo(app.ExePath) { UseShellExecute = true });
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static void Activate(TaskbarApp app, bool forceNewInstance = false)
+        {
+            if (app == null) return;
+            try
+            {
+                if (forceNewInstance || !app.Running)
+                {
+                    LaunchApp(app);
+                    return;
+                }
+
+                IntPtr target = app.Window;
+                if (app.Windows.Count > 1)
+                {
+                    IntPtr fg = Win32Layered.GetForegroundWindow();
+                    int idx = app.Windows.IndexOf(fg);
+                    if (idx >= 0)
+                    {
+                        target = app.Windows[(idx + 1) % app.Windows.Count];
+                        app.Window = target;
+                    }
+                }
+                ActivateWindow(target);
             }
             catch { }
         }

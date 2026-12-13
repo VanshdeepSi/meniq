@@ -642,6 +642,11 @@ namespace OpenPixel.Core
         public int BatteryPercent { get; set; } = 100;
         public bool HasBattery { get; set; } = false;
         public bool IsCharging { get; set; } = true;
+        public int BatteryLifeTimeSec { get; set; } = -1;
+        public int BatteryFullChargeTimeSec { get; set; } = -1;
+        public bool BatterySaverOn { get; set; } = false;
+        public bool IsFullyCharged { get; set; } = false;
+        public int BatteryRateMw { get; set; } = 0;
     }
 
     public sealed class PrivacySensorState
