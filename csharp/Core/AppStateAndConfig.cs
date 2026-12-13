@@ -451,6 +451,14 @@ namespace OpenPixel.Core
         public bool ShowCalendarInIsland = false; // Newly shipped Calendar in the island view!
         public bool ShowControlsMixer = false;
         public int ControlsMixerScroll = 0;
+        public bool ShowControlsAudioOutput = false;
+        public bool ShowControlsAudioInput = false;
+        public int ControlsAudioOutputScroll = 0;
+        public int ControlsAudioInputScroll = 0;
+        public string ActiveAudioCaptureDeviceId = "";
+        public readonly List<AudioEndpointInfo> AudioOutputDevices = new();
+        public readonly List<AudioEndpointInfo> AudioInputDevices = new();
+        public long LastAudioDeviceEnumMs = 0;
         public bool ShowControlsEasySnap = false;
         public int EasySnapSelectedMonitorIdx = 0;
         public readonly List<AppAudioSession> AppAudioSessions = new();

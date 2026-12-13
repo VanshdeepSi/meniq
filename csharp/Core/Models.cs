@@ -486,6 +486,20 @@ namespace OpenPixel.Core
         public bool LyricsFetching { get; set; } = false;
     }
 
+    public sealed class AudioEndpointInfo
+    {
+        public string Id { get; set; } = "";
+        public string FriendlyName { get; set; } = "";
+        public string DeviceDesc { get; set; } = "";
+        public string ShortName { get; set; } = "";
+        public uint FormFactor { get; set; } = 0;
+        public string IconName { get; set; } = "volume-2";
+        public bool IsDefaultConsole { get; set; }
+        public bool IsDefaultMultimedia { get; set; }
+        public bool IsDefaultCommunications { get; set; }
+        public bool IsActive => IsDefaultConsole || IsDefaultMultimedia;
+    }
+
     public sealed class PinnedWebSite
     {
         public string Title { get; set; } = "";

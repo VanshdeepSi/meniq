@@ -1224,6 +1224,13 @@ namespace OpenPixel.Rendering
                             FillCircle(cx + col * r * 0.55f, cy + row * r * 0.32f, r * 0.16f, color);
                     break;
                 case "headphones":
+                    // Crisp headphone headband + dual earcups
+                    _paintPen.Color = ApplyOpacity(color);
+                    _paintPen.Width = strokeWidth;
+                    _g.DrawArc(_paintPen, cx - r * 0.72f, cy - r * 0.68f, r * 1.44f, r * 1.32f, 180, 180);
+                    DrawRoundedRect(new RectangleF(cx - r * 0.82f, cy + r * 0.02f, r * 0.42f, r * 0.68f), 2.0f, color, strokeWidth);
+                    DrawRoundedRect(new RectangleF(cx + r * 0.40f, cy + r * 0.02f, r * 0.42f, r * 0.68f), 2.0f, color, strokeWidth);
+                    break;
                 case "mic":
                     DrawCircle(cx, cy - r * 0.20f, r * 0.36f, color, strokeWidth);
                     DrawLine(cx, cy + r * 0.20f, cx, cy + r * 0.72f, color, strokeWidth);
@@ -1396,6 +1403,11 @@ namespace OpenPixel.Rendering
                 case "smartphone":
                     DrawRoundedRect(new RectangleF(cx - r * 0.50f, cy - r * 0.80f, r * 1.00f, r * 1.60f), 2.5f, color, strokeWidth);
                     FillCircle(cx, cy + r * 0.54f, r * 0.12f, color);
+                    break;
+                case "monitor":
+                    DrawRoundedRect(new RectangleF(cx - r * 0.84f, cy - r * 0.62f, r * 1.68f, r * 1.08f), 2.2f, color, strokeWidth);
+                    DrawLine(cx, cy + r * 0.46f, cx, cy + r * 0.76f, color, strokeWidth);
+                    DrawLine(cx - r * 0.44f, cy + r * 0.76f, cx + r * 0.44f, cy + r * 0.76f, color, strokeWidth);
                     break;
                 case "eye":
                     DrawRoundedRect(new RectangleF(cx - r * 0.85f, cy - r * 0.45f, r * 1.70f, r * 0.90f), r * 0.45f, color, strokeWidth);

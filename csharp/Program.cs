@@ -1919,6 +1919,20 @@ namespace OpenPixel
                         RenderIslandNow();
                         return;
                     }
+                    if (_state.ActivePanel == PanelId.Controls && _state.ShowControlsAudioOutput && _state.AudioOutputDevices.Count > 4)
+                    {
+                        int maxScroll = Math.Max(0, _state.AudioOutputDevices.Count - 4);
+                        _state.ControlsAudioOutputScroll = Math.Clamp(_state.ControlsAudioOutputScroll + (e.Delta > 0 ? -1 : 1), 0, maxScroll);
+                        RenderIslandNow();
+                        return;
+                    }
+                    if (_state.ActivePanel == PanelId.Controls && _state.ShowControlsAudioInput && _state.AudioInputDevices.Count > 4)
+                    {
+                        int maxScroll = Math.Max(0, _state.AudioInputDevices.Count - 4);
+                        _state.ControlsAudioInputScroll = Math.Clamp(_state.ControlsAudioInputScroll + (e.Delta > 0 ? -1 : 1), 0, maxScroll);
+                        RenderIslandNow();
+                        return;
+                    }
                 }
 
                 // Shift+Wheel over body maps tilt direction identically to horizontal wheel
@@ -2438,6 +2452,15 @@ IslandTabsRenderer.ComputeCurrentIslandGeometry(state, 520, out float dl, out fl
                 string name = $"{(i + 4):D2}-{panels[i].ToString().ToLowerInvariant()}";
                 if (!Shot(name, true, panels[i], true)) ++failed;
             }
+
+            WindowsSystemHooks.RefreshAudioEndpoints(state, force: true);
+            state.ShowControlsAudioOutput = true;
+            state.ShowControlsAudioInput = false;
+            if (!Shot("11b-controls-output", true, PanelId.Controls, true)) ++failed;
+            state.ShowControlsAudioOutput = false;
+            state.ShowControlsAudioInput = true;
+            if (!Shot("11c-controls-input", true, PanelId.Controls, true)) ++failed;
+            state.ShowControlsAudioInput = false;
 
             Console.WriteLine($"HUD_FONT geist={OpenPixel.Rendering.UiFonts.IsGeist} scale={OpenPixel.Rendering.UiFonts.SizeScaleFactor} mono={OpenPixel.Rendering.UiFonts.MonoFamilyName}");
             Console.WriteLine($"HUD_TEST dir={Path.GetFullPath(dir)} shots={4 + panels.Length - failed} failed={failed}");
@@ -3261,6 +3284,14 @@ IslandTabsRenderer.ComputeCurrentIslandGeometry(state, 520, out float dl, out fl
             bool webViewShipped = typeof(Microsoft.Web.WebView2.WinForms.WebView2).Assembly.GetName().Name
                                   == "Microsoft.Web.WebView2.WinForms";
             Check("Embedded web view engine ships with the app (WebView2)", webViewShipped);
+
+            // Core Audio native endpoint enumeration & IPolicyConfig all-roles switch verification
+            var audioOuts = CoreAudioInterop.EnumerateEndpoints(isCapture: false, out string defOutId);
+            var audioIns = CoreAudioInterop.EnumerateEndpoints(isCapture: true, out string defInId);
+            bool outSwitchOk = string.IsNullOrEmpty(defOutId) || CoreAudioInterop.TrySetDefaultEndpointAllRoles(defOutId, isCapture: false);
+            bool inSwitchOk = string.IsNullOrEmpty(defInId) || CoreAudioInterop.TrySetDefaultEndpointAllRoles(defInId, isCapture: true);
+            Check($"CoreAudio Endpoint Switcher: Enumerated {audioOuts.Count} outputs & {audioIns.Count} inputs, IPolicyConfig all-role switch OK",
+                  (audioOuts.Count > 0 || audioIns.Count > 0) && outSwitchOk && inSwitchOk);
 
             // Custom taskbar + Start menu mirror the real Windows taskbar.
             TaskbarApps.Refresh();

@@ -444,6 +444,7 @@ namespace OpenPixel.Services
                 if (CoreAudioInterop.TryGetDefaultEndpointState(isCapture: false, out string devId, out float scalar, out bool muted))
                 {
                     float newVolPct = MathF.Round(Math.Clamp(scalar, 0.0f, 1.0f) * 100.0f);
+                    bool needEnum;
                     lock (state.SyncRoot)
                     {
                         bool deviceChanged = !string.IsNullOrEmpty(state.ActiveAudioRenderDeviceId) &&
@@ -460,8 +461,10 @@ namespace OpenPixel.Services
                         {
                             ShowVolumeToastLocked(state, newVolPct, muted);
                         }
+                        needEnum = !state.AudioBaselineInitialized || deviceChanged || state.AudioOutputDevices.Count == 0;
                         state.AudioBaselineInitialized = true;
                     }
+                    if (needEnum) RefreshAudioEndpoints(state, force: true);
                 }
 
                 if (CoreAudioInterop.TryGetEffectiveMicMuted(out bool micMuted))
@@ -4241,6 +4244,38 @@ namespace OpenPixel.Services
             RequestUiWake();
         }
 
+        public static void RefreshAudioEndpoints(GlobalAppState state, bool force = false)
+        {
+            if (state == null) return;
+            long now = ConfigManager.GetTickMs();
+            if (!force && (now - state.LastAudioDeviceEnumMs) < 1200) return;
+            state.LastAudioDeviceEnumMs = now;
+            var outputs = CoreAudioInterop.EnumerateEndpoints(isCapture: false, out string defOutId);
+            var inputs = CoreAudioInterop.EnumerateEndpoints(isCapture: true, out string defInId);
+            lock (state.SyncRoot)
+            {
+                state.AudioOutputDevices.Clear();
+                state.AudioOutputDevices.AddRange(outputs);
+                state.AudioInputDevices.Clear();
+                state.AudioInputDevices.AddRange(inputs);
+                if (!string.IsNullOrEmpty(defOutId)) state.ActiveAudioRenderDeviceId = defOutId;
+                if (!string.IsNullOrEmpty(defInId)) state.ActiveAudioCaptureDeviceId = defInId;
+            }
+        }
+
+        public static bool SwitchDefaultAudioDevice(GlobalAppState state, string deviceId, bool isCapture)
+        {
+            if (state == null || string.IsNullOrWhiteSpace(deviceId)) return false;
+            bool ok = CoreAudioInterop.TrySetDefaultEndpointAllRoles(deviceId, isCapture);
+            if (ok)
+            {
+                SyncSystemAudioState(state, allowPopup: false);
+                RefreshAudioEndpoints(state, force: true);
+                RequestUiWake();
+            }
+            return ok;
+        }
+
         public static void ToggleAppAudioMute(GlobalAppState state, int pid, string processName)
         {
             bool newMuted = CoreAudioInterop.ToggleAppMute(pid, processName);
@@ -5694,6 +5729,8 @@ namespace OpenPixel.Services
     internal static class CoreAudioInterop
     {
         private static readonly Guid CLSID_MMDeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
+        private static readonly Guid CLSID_PolicyConfigClient = new("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9");
+        private static readonly Guid CLSID_PolicyConfigVistaClient = new("294935CE-F637-4E7C-A41B-AB255460B862");
         private static readonly Guid IID_IAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
         private static readonly Guid IID_IAudioMeterInformation = new("C02216F6-8C67-4B5B-9D00-D008E73E0064");
         private static readonly Guid IID_IAudioSessionManager2 = new("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
@@ -5701,6 +5738,8 @@ namespace OpenPixel.Services
 
         private static PROPERTYKEY PKEY_AudioEndpoint_FormFactor = new() { fmtid = new Guid("1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E"), pid = 0 };
         private static PROPERTYKEY PKEY_Device_FriendlyName = new() { fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), pid = 14 };
+        private static PROPERTYKEY PKEY_Device_DeviceDesc = new() { fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), pid = 2 };
+        private static PROPERTYKEY PKEY_DeviceInterface_FriendlyName = new() { fmtid = new Guid("026E516E-B814-414B-83CD-856D6FEF4822"), pid = 2 };
 
         private static readonly object AudioLock = new();
         private static IMMDeviceEnumerator _enumerator;
@@ -5776,6 +5815,56 @@ namespace OpenPixel.Services
             [PreserveSig] int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
             [PreserveSig] int SetValue(ref PROPERTYKEY key, ref PROPVARIANT propvar);
             [PreserveSig] int Commit();
+        }
+
+        [ComImport, Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IPolicyConfig
+        {
+            [PreserveSig] int GetMixFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr ppFormat);
+            [PreserveSig] int GetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bDefault, IntPtr ppFormat);
+            [PreserveSig] int ResetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName);
+            [PreserveSig] int SetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr pEndpointFormat, IntPtr mixFormat);
+            [PreserveSig] int GetProcessingPeriod([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bDefault, IntPtr pmftDefaultPeriod, IntPtr pmftMinimumPeriod);
+            [PreserveSig] int SetProcessingPeriod([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr pmftPeriod);
+            [PreserveSig] int GetShareMode([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr pMode);
+            [PreserveSig] int SetShareMode([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr mode);
+            [PreserveSig] int GetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bFxStore, IntPtr key, IntPtr pv);
+            [PreserveSig] int SetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bFxStore, IntPtr key, IntPtr pv);
+            [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, int role);
+            [PreserveSig] int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bVisible);
+        }
+
+        [ComImport, Guid("CA286FC5-91FD-42C3-8E9B-CAAFA66242E3"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IPolicyConfig10
+        {
+            [PreserveSig] int GetMixFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr ppFormat);
+            [PreserveSig] int GetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bDefault, IntPtr ppFormat);
+            [PreserveSig] int ResetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName);
+            [PreserveSig] int SetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr pEndpointFormat, IntPtr mixFormat);
+            [PreserveSig] int GetProcessingPeriod([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bDefault, IntPtr pmftDefaultPeriod, IntPtr pmftMinimumPeriod);
+            [PreserveSig] int SetProcessingPeriod([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr pmftPeriod);
+            [PreserveSig] int GetShareMode([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr pMode);
+            [PreserveSig] int SetShareMode([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr mode);
+            [PreserveSig] int GetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bFxStore, IntPtr key, IntPtr pv);
+            [PreserveSig] int SetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bFxStore, IntPtr key, IntPtr pv);
+            [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, int role);
+            [PreserveSig] int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bVisible);
+        }
+
+        [ComImport, Guid("568B9108-44BF-40B4-9006-86AFE5B5A620"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IPolicyConfigVista
+        {
+            [PreserveSig] int GetMixFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr ppFormat);
+            [PreserveSig] int GetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bDefault, IntPtr ppFormat);
+            [PreserveSig] int SetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr pEndpointFormat, IntPtr mixFormat);
+            [PreserveSig] int GetProcessingPeriod([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bDefault, IntPtr pmftDefaultPeriod, IntPtr pmftMinimumPeriod);
+            [PreserveSig] int SetProcessingPeriod([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr pmftPeriod);
+            [PreserveSig] int GetShareMode([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr pMode);
+            [PreserveSig] int SetShareMode([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, IntPtr mode);
+            [PreserveSig] int GetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bFxStore, IntPtr key, IntPtr pv);
+            [PreserveSig] int SetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bFxStore, IntPtr key, IntPtr pv);
+            [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, int role);
+            [PreserveSig] int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, [MarshalAs(UnmanagedType.Bool)] bool bVisible);
         }
 
         [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -5908,19 +5997,41 @@ namespace OpenPixel.Services
         [ComVisible(true)]
         private sealed class NotificationClient : IMMNotificationClient
         {
+            private static void QueueRefreshAudioTopology()
+            {
+                var st = _boundState;
+                if (st == null) return;
+                System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        WindowsSystemHooks.RefreshAudioEndpoints(st, force: true);
+                        WindowsSystemHooks.SyncSystemAudioState(st, allowPopup: false);
+                        _wakeUi?.Invoke();
+                    }
+                    catch { }
+                });
+            }
+
             public int OnDeviceStateChanged(string pwstrDeviceId, uint dwNewState)
             {
                 if (dwNewState == 1 /* DEVICE_STATE_ACTIVE */) ReapplyMicMuteIfNeeded();
+                QueueRefreshAudioTopology();
                 return 0;
             }
 
             public int OnDeviceAdded(string pwstrDeviceId)
             {
                 System.Threading.ThreadPool.QueueUserWorkItem(_ => ReapplyMicMuteIfNeeded());
+                QueueRefreshAudioTopology();
                 return 0;
             }
 
-            public int OnDeviceRemoved(string pwstrDeviceId) => 0;
+            public int OnDeviceRemoved(string pwstrDeviceId)
+            {
+                QueueRefreshAudioTopology();
+                return 0;
+            }
 
             public int OnDefaultDeviceChanged(int flow, int role, string pwstrDefaultDeviceId)
             {
@@ -5939,18 +6050,27 @@ namespace OpenPixel.Services
                             lock (st.SyncRoot) st.ActiveAudioRenderDeviceId = devId;
                             RebindRenderCallback();
                             WindowsSystemHooks.SyncSystemAudioState(st, allowPopup: false);
+                            WindowsSystemHooks.RefreshAudioEndpoints(st, force: true);
+                            _wakeUi?.Invoke();
                         }
                         catch { }
                     });
                 }
                 else if (flow == 1) // eCapture
                 {
+                    string devId = pwstrDefaultDeviceId ?? "";
                     System.Threading.ThreadPool.QueueUserWorkItem(_ =>
                     {
                         try
                         {
+                            if (role == 1 || role == 0)
+                            {
+                                lock (st.SyncRoot) st.ActiveAudioCaptureDeviceId = devId;
+                            }
                             RebindCaptureMeter();
                             ReapplyMicMuteIfNeeded();
+                            WindowsSystemHooks.RefreshAudioEndpoints(st, force: true);
+                            _wakeUi?.Invoke();
                         }
                         catch { }
                     });
@@ -6668,6 +6788,241 @@ namespace OpenPixel.Services
             }
             catch { }
             return determined && targetMute;
+        }
+
+        private static string ReadStringProperty(IPropertyStore props, ref PROPERTYKEY key)
+        {
+            var pv = new PROPVARIANT();
+            try
+            {
+                if (props.GetValue(ref key, out pv) == 0 && pv.vt == 31 && pv.p1 != IntPtr.Zero)
+                    return Marshal.PtrToStringUni(pv.p1) ?? "";
+            }
+            catch { }
+            finally { PropVariantClear(ref pv); }
+            return "";
+        }
+
+        private static string GetDefaultIdSafe(IMMDeviceEnumerator enumerator, int flow, int role)
+        {
+            try
+            {
+                if (enumerator.GetDefaultAudioEndpoint(flow, role, out IMMDevice dev) == 0 && dev != null)
+                {
+                    try
+                    {
+                        if (dev.GetId(out string id) == 0 && !string.IsNullOrEmpty(id))
+                            return id;
+                    }
+                    finally { Marshal.ReleaseComObject(dev); }
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        private static string ResolveAudioEndpointIcon(bool isCapture, uint formFactor, string friendlyName, string ifaceName)
+        {
+            string combined = (friendlyName + " " + ifaceName).ToLowerInvariant();
+            if (combined.Contains("bluetooth") || combined.Contains("hands-free") ||
+                combined.Contains("airpods") || combined.Contains("buds") || combined.Contains("bose") ||
+                combined.Contains("wh-1000") || combined.Contains("wf-1000") || combined.Contains("wireless"))
+                return isCapture && formFactor == 4 ? "mic" : (isCapture ? "headphones" : (combined.Contains("headphone") || combined.Contains("headset") || combined.Contains("airpods") || combined.Contains("buds") ? "headphones" : "bluetooth"));
+            if (formFactor == 3 || formFactor == 5 || combined.Contains("headphone") || combined.Contains("headset") || combined.Contains("earphone"))
+                return "headphones";
+            if (formFactor == 9 || combined.Contains("hdmi") || combined.Contains("display audio") || combined.Contains("nvidia high definition") || combined.Contains("amd high definition"))
+                return isCapture ? "mic" : "monitor";
+            if (isCapture || formFactor == 4)
+                return "mic";
+            return "volume-2";
+        }
+
+        private static string ExtractShortEndpointName(string friendlyName, string desc, string ifaceName)
+        {
+            // Typical Windows FriendlyName: "Headphones (WH-1000XM5)" or "Microphone (Blue Yeti)"
+            if (!string.IsNullOrWhiteSpace(friendlyName))
+            {
+                int paren = friendlyName.IndexOf('(');
+                if (paren > 1)
+                {
+                    string prefix = friendlyName.Substring(0, paren).Trim();
+                    string inner = friendlyName.Substring(paren + 1).TrimEnd(')').Trim();
+                    // Prefer descriptive device name when generic prefix like "Speakers" / "Microphone"
+                    if (!string.IsNullOrWhiteSpace(inner) &&
+                        (prefix.Equals("Speakers", StringComparison.OrdinalIgnoreCase) ||
+                         prefix.Equals("Headphones", StringComparison.OrdinalIgnoreCase) ||
+                         prefix.Equals("Headset Earphone", StringComparison.OrdinalIgnoreCase) ||
+                         prefix.Equals("Microphone", StringComparison.OrdinalIgnoreCase) ||
+                         prefix.Equals("Headset Microphone", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        int dash = inner.IndexOf("- ", StringComparison.Ordinal);
+                        if (dash > 0 && dash <= 2 && inner.Take(dash).All(char.IsDigit) && inner.Length > dash + 2)
+                            inner = inner.Substring(dash + 2).Trim();
+                        return inner;
+                    }
+                    return prefix;
+                }
+                return friendlyName.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(desc)) return desc.Trim();
+            return string.IsNullOrWhiteSpace(ifaceName) ? "Audio Device" : ifaceName.Trim();
+        }
+
+        public static List<AudioEndpointInfo> EnumerateEndpoints(bool isCapture, out string primaryDefaultId)
+        {
+            var result = new List<AudioEndpointInfo>();
+            primaryDefaultId = "";
+            try
+            {
+                var enumerator = GetOrCreateEnumerator();
+                if (enumerator == null) return result;
+
+                int flow = isCapture ? 1 : 0; // 1 = eCapture, 0 = eRender
+                string defConsole = GetDefaultIdSafe(enumerator, flow, 0);
+                string defMedia = GetDefaultIdSafe(enumerator, flow, 1);
+                string defComm = GetDefaultIdSafe(enumerator, flow, 2);
+                primaryDefaultId = !string.IsNullOrEmpty(defMedia) ? defMedia : defConsole;
+
+                if (enumerator.EnumAudioEndpoints(flow, 1 /* DEVICE_STATE_ACTIVE */, out IMMDeviceCollection col) == 0 && col != null)
+                {
+                    try
+                    {
+                        if (col.GetCount(out uint count) == 0)
+                        {
+                            for (uint i = 0; i < count; ++i)
+                            {
+                                try
+                                {
+                                    if (col.Item(i, out IMMDevice dev) != 0 || dev == null) continue;
+                                    try
+                                    {
+                                        if (isCapture && IsMixerOrLoopbackEndpoint(dev)) continue;
+                                        if (dev.GetId(out string id) != 0 || string.IsNullOrEmpty(id)) continue;
+
+                                        string friendly = "";
+                                        string desc = "";
+                                        string ifaceName = "";
+                                        uint formFactor = 0;
+
+                                        if (dev.OpenPropertyStore(0, out IPropertyStore props) == 0 && props != null)
+                                        {
+                                            try
+                                            {
+                                                friendly = ReadStringProperty(props, ref PKEY_Device_FriendlyName);
+                                                desc = ReadStringProperty(props, ref PKEY_Device_DeviceDesc);
+                                                ifaceName = ReadStringProperty(props, ref PKEY_DeviceInterface_FriendlyName);
+                                                var pvForm = new PROPVARIANT();
+                                                try
+                                                {
+                                                    if (props.GetValue(ref PKEY_AudioEndpoint_FormFactor, out pvForm) == 0 && pvForm.vt == 19)
+                                                        formFactor = (uint)pvForm.p1.ToInt64();
+                                                }
+                                                finally { PropVariantClear(ref pvForm); }
+                                            }
+                                            finally { Marshal.ReleaseComObject(props); }
+                                        }
+
+                                        if (string.IsNullOrWhiteSpace(friendly))
+                                            friendly = !string.IsNullOrWhiteSpace(desc) ? desc : ifaceName;
+                                        if (string.IsNullOrWhiteSpace(friendly)) friendly = "Audio Device";
+
+                                        result.Add(new AudioEndpointInfo
+                                        {
+                                            Id = id,
+                                            FriendlyName = friendly,
+                                            DeviceDesc = !string.IsNullOrWhiteSpace(desc) ? desc : ifaceName,
+                                            ShortName = ExtractShortEndpointName(friendly, desc, ifaceName),
+                                            FormFactor = formFactor,
+                                            IconName = ResolveAudioEndpointIcon(isCapture, formFactor, friendly, ifaceName),
+                                            IsDefaultConsole = string.Equals(id, defConsole, StringComparison.OrdinalIgnoreCase),
+                                            IsDefaultMultimedia = string.Equals(id, defMedia, StringComparison.OrdinalIgnoreCase),
+                                            IsDefaultCommunications = string.Equals(id, defComm, StringComparison.OrdinalIgnoreCase)
+                                        });
+                                    }
+                                    finally { Marshal.ReleaseComObject(dev); }
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    finally { Marshal.ReleaseComObject(col); }
+                }
+
+                // Active default device first, then alphabetical by FriendlyName
+                result.Sort((a, b) =>
+                {
+                    int actCmp = (b.IsActive ? 1 : 0).CompareTo(a.IsActive ? 1 : 0);
+                    return actCmp != 0 ? actCmp : string.Compare(a.FriendlyName, b.FriendlyName, StringComparison.OrdinalIgnoreCase);
+                });
+            }
+            catch { }
+            return result;
+        }
+
+        public static bool TrySetDefaultEndpointAllRoles(string deviceId, bool isCapture)
+        {
+            if (string.IsNullOrWhiteSpace(deviceId)) return false;
+            if (!isCapture) _lastRenderSwitchMs = ConfigManager.GetTickMs();
+
+            bool switched = false;
+            try
+            {
+                Type pcType = Type.GetTypeFromCLSID(CLSID_PolicyConfigClient);
+                object pcObj = pcType != null ? Activator.CreateInstance(pcType) : null;
+                if (pcObj != null)
+                {
+                    try
+                    {
+                        if (pcObj is IPolicyConfig pc)
+                        {
+                            int hr0 = pc.SetDefaultEndpoint(deviceId, 0); // eConsole
+                            int hr1 = pc.SetDefaultEndpoint(deviceId, 1); // eMultimedia
+                            int hr2 = pc.SetDefaultEndpoint(deviceId, 2); // eCommunications
+                            switched = hr0 == 0 || hr1 == 0 || hr2 == 0;
+                        }
+                        else if (pcObj is IPolicyConfig10 pc10)
+                        {
+                            int hr0 = pc10.SetDefaultEndpoint(deviceId, 0);
+                            int hr1 = pc10.SetDefaultEndpoint(deviceId, 1);
+                            int hr2 = pc10.SetDefaultEndpoint(deviceId, 2);
+                            switched = hr0 == 0 || hr1 == 0 || hr2 == 0;
+                        }
+                    }
+                    finally { Marshal.ReleaseComObject(pcObj); }
+                }
+            }
+            catch { }
+
+            if (!switched)
+            {
+                try
+                {
+                    Type vistaType = Type.GetTypeFromCLSID(CLSID_PolicyConfigVistaClient);
+                    object vistaObj = vistaType != null ? Activator.CreateInstance(vistaType) : null;
+                    if (vistaObj != null)
+                    {
+                        try
+                        {
+                            if (vistaObj is IPolicyConfigVista pcv)
+                            {
+                                int hr0 = pcv.SetDefaultEndpoint(deviceId, 0);
+                                int hr1 = pcv.SetDefaultEndpoint(deviceId, 1);
+                                int hr2 = pcv.SetDefaultEndpoint(deviceId, 2);
+                                switched = hr0 == 0 || hr1 == 0 || hr2 == 0;
+                            }
+                        }
+                        finally { Marshal.ReleaseComObject(vistaObj); }
+                    }
+                }
+                catch { }
+            }
+
+            if (switched)
+            {
+                if (!isCapture) RebindRenderCallback();
+                else RebindCaptureMeter();
+            }
+            return switched;
         }
     }
 

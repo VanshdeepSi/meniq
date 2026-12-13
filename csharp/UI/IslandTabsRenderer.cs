@@ -647,6 +647,13 @@ namespace OpenPixel.UI
                 "ctrl-bright" => "Screen brightness — Drag to adjust",
                 "ctrl-mixer" => "App volume mixer — Control each app individually",
                 "ctrl-easysnap" => "Easy Snap — Window snapping zone layouts",
+                "c-t-4-mute" => "Toggle speaker mute",
+                "c-t-4-pick" => "Choose audio output device",
+                "c-t-5-mute" => "Toggle microphone mute",
+                "c-t-5-pick" => "Choose audio input device",
+                "c-adev-back" => "Back to Controls",
+                "c-adev-mixer" => "Open per-app volume mixer",
+                _ when hitId.StartsWith("c-adev-pick-", StringComparison.Ordinal) => "1-click switch default device (Console, Media & Comms)",
                 "mem-clean" => "Smart Clean — Free background app RAM safely without stalling active apps",
                 "mem-deep" => "Deep Clean (Admin) — Purge Windows Standby List, Modified Pages & File Cache",
                 "mem-auto" => "Keep RAM Low — Continuously trims background RAM every 25s (active app safe)",
@@ -3387,6 +3394,12 @@ namespace OpenPixel.UI
 
                 case PanelId.Controls:
                 {
+                    if (state.ShowControlsAudioOutput || state.ShowControlsAudioInput)
+                    {
+                        RenderAudioDevicePicker(r, state, bodyLeft, bodyTop, bodyW, theme, isCapture: state.ShowControlsAudioInput);
+                        break;
+                    }
+
                     if (state.ShowControlsEasySnap)
                     {
                         float backW = MeasureButtonWidth(r, state, "Controls", 10.0f, true, 22.0f, 74.0f, 120.0f);
@@ -3654,14 +3667,47 @@ namespace OpenPixel.UI
                     float tileW = (rightW - tileGap * 2.0f) / 3.0f;
                     float tileH = (pillH - tileGap) * 0.5f;
 
-                    (string label, string sub, string icon, bool active, bool isAlert, bool isGreen, Action act)[] toggles =
+                    WindowsSystemHooks.RefreshAudioEndpoints(state);
+                    AudioEndpointInfo activeOut = state.AudioOutputDevices.Find(d =>
+                        string.Equals(d.Id, state.ActiveAudioRenderDeviceId, StringComparison.OrdinalIgnoreCase) || d.IsActive);
+                    AudioEndpointInfo activeIn = state.AudioInputDevices.Find(d =>
+                        string.Equals(d.Id, state.ActiveAudioCaptureDeviceId, StringComparison.OrdinalIgnoreCase) || d.IsActive);
+                    string outSub = state.MasterOutputMuted
+                        ? "Muted"
+                        : (activeOut != null && !string.IsNullOrWhiteSpace(activeOut.ShortName) ? activeOut.ShortName : "On");
+                    string outIcon = state.MasterOutputMuted
+                        ? "volume-x"
+                        : (activeOut != null && !string.IsNullOrWhiteSpace(activeOut.IconName) ? activeOut.IconName : "volume-2");
+                    string inSub = state.GlobalMicMuted
+                        ? "Muted"
+                        : (activeIn != null && !string.IsNullOrWhiteSpace(activeIn.ShortName) ? activeIn.ShortName : "Live");
+
+                    (string label, string sub, string icon, bool active, bool isAlert, bool isGreen, bool hasPicker, Action muteAct, Action pickAct)[] toggles =
                     {
-                        ("Wi-Fi", state.WifiEnabled ? "On" : "Off", "wifi", state.WifiEnabled, false, false, () => WindowsSystemHooks.SetWifiEnabled(state, !state.WifiEnabled)),
-                        ("Bluetooth", state.BluetoothEnabled ? "On" : "Off", "bluetooth", state.BluetoothEnabled, false, false, () => WindowsSystemHooks.SetBluetoothEnabled(state, !state.BluetoothEnabled)),
-                        ("Night light", state.NightLightEnabled ? "On" : "Off", "moon", state.NightLightEnabled, false, false, () => { state.NightLightEnabled = !state.NightLightEnabled; WindowsSystemHooks.SetNightLightEnabled(state.NightLightEnabled); }),
-                        ("Focus", state.FocusModeEnabled ? "On" : "Off", "bell-off", state.FocusModeEnabled, false, false, () => WindowsSystemHooks.SetFocusModeEnabled(state, !state.FocusModeEnabled)),
-                        ("Sound", state.MasterOutputMuted ? "Muted" : "On", state.MasterOutputMuted ? "volume-x" : "volume-2", state.MasterOutputMuted, state.MasterOutputMuted, false, () => WindowsSystemHooks.ToggleMasterOutputMute(state, showPopup: false)),
-                        ("Mic", state.GlobalMicMuted ? "Muted" : "Live", state.GlobalMicMuted ? "mic-off" : "mic", !state.GlobalMicMuted, state.GlobalMicMuted, !state.GlobalMicMuted, () => WindowsSystemHooks.ToggleGlobalMicMute(state))
+                        ("Wi-Fi", state.WifiEnabled ? "On" : "Off", "wifi", state.WifiEnabled, false, false, false, () => WindowsSystemHooks.SetWifiEnabled(state, !state.WifiEnabled), null),
+                        ("Bluetooth", state.BluetoothEnabled ? "On" : "Off", "bluetooth", state.BluetoothEnabled, false, false, false, () => WindowsSystemHooks.SetBluetoothEnabled(state, !state.BluetoothEnabled), null),
+                        ("Night light", state.NightLightEnabled ? "On" : "Off", "moon", state.NightLightEnabled, false, false, false, () => { state.NightLightEnabled = !state.NightLightEnabled; WindowsSystemHooks.SetNightLightEnabled(state.NightLightEnabled); }, null),
+                        ("Focus", state.FocusModeEnabled ? "On" : "Off", "bell-off", state.FocusModeEnabled, false, false, false, () => WindowsSystemHooks.SetFocusModeEnabled(state, !state.FocusModeEnabled), null),
+                        ("Sound", outSub, outIcon, state.MasterOutputMuted, state.MasterOutputMuted, false, true, () => WindowsSystemHooks.ToggleMasterOutputMute(state, showPopup: false), () =>
+                        {
+                            state.ShowControlsAudioOutput = true;
+                            state.ShowControlsAudioInput = false;
+                            state.ShowControlsMixer = false;
+                            state.ShowControlsEasySnap = false;
+                            state.ControlsAudioOutputScroll = 0;
+                            WindowsSystemHooks.RefreshAudioEndpoints(state, force: true);
+                            WindowsSystemHooks.RequestUiWake();
+                        }),
+                        ("Mic", inSub, state.GlobalMicMuted ? "mic-off" : "mic", !state.GlobalMicMuted, state.GlobalMicMuted, !state.GlobalMicMuted, true, () => WindowsSystemHooks.ToggleGlobalMicMute(state), () =>
+                        {
+                            state.ShowControlsAudioInput = true;
+                            state.ShowControlsAudioOutput = false;
+                            state.ShowControlsMixer = false;
+                            state.ShowControlsEasySnap = false;
+                            state.ControlsAudioInputScroll = 0;
+                            WindowsSystemHooks.RefreshAudioEndpoints(state, force: true);
+                            WindowsSystemHooks.RequestUiWake();
+                        })
                     };
 
                     for (int i = 0; i < 6; ++i)
@@ -3669,7 +3715,10 @@ namespace OpenPixel.UI
                         float bx = rightLeft + (i % 3) * (tileW + tileGap);
                         float by = bodyTop + (i / 3) * (tileH + tileGap);
                         var baseRect = new RectangleF(bx, by, tileW, tileH);
-                        float tHov = EaseHover(state, $"c-t-{i}", r.IsHovered(baseRect, state.PointerDipX, state.PointerDipY));
+                        var muteHitRect = new RectangleF(bx + 4.0f, by + 4.0f, 32.0f, 32.0f);
+                        bool tileHov = r.IsHovered(baseRect, state.PointerDipX, state.PointerDipY);
+                        bool circleHov = toggles[i].hasPicker && r.IsHovered(muteHitRect, state.PointerDipX, state.PointerDipY);
+                        float tHov = EaseHover(state, $"c-t-{i}", tileHov);
                         var bRect = new RectangleF(bx, by - 1.2f * tHov, tileW, tileH);
                         bool act = toggles[i].active;
                         bool isAlert = toggles[i].isAlert;
@@ -3683,15 +3732,32 @@ namespace OpenPixel.UI
                             ? Color.FromArgb(255, 255, 69, 58)
                             : (isGreen
                                 ? Color.FromArgb(255, 48, 209, 88)
-                                : (act ? Color.FromArgb(255, 10, 132, 255) : Color.FromArgb(38, 255, 255, 255)));
+                                : (act ? Color.FromArgb(255, 10, 132, 255) : Color.FromArgb(circleHov ? 76 : 38, 255, 255, 255)));
                         Color iconCol = (act || isAlert || isGreen) ? Color.White : theme.TextPrimary;
 
                         r.FillRoundedRect(bRect, 15.0f, cardCol);
+                        if (circleHov)
+                            r.DrawCircle(bRect.X + 20.0f, bRect.Y + 20.0f, 14.5f, Color.FromArgb(140, 255, 255, 255), 1.1f);
                         r.FillCircle(bRect.X + 20.0f, bRect.Y + 20.0f, 12.5f, circleCol);
                         r.DrawLucideIcon(toggles[i].icon, bRect.X + 20.0f, bRect.Y + 20.0f, 13.5f, iconCol, 1.7f);
-                        r.DrawTextStr(toggles[i].label, new RectangleF(bRect.X + 10.0f, bRect.Y + 37.0f, tileW - 16.0f, 17.0f), 11.8f, true, theme.TextPrimary);
-                        r.DrawTextStr(toggles[i].sub, new RectangleF(bRect.X + 10.0f, bRect.Y + 53.0f, tileW - 16.0f, 15.0f), 10.6f, false, theme.TextMuted);
-                        r.AddHitRegion($"c-t-{i}", baseRect, toggles[i].act);
+                        if (toggles[i].hasPicker)
+                        {
+                            Color chevCol = Color.FromArgb(tileHov && !circleHov ? 235 : 145, theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B);
+                            r.DrawLucideIcon("chevron-right", bRect.Right - 14.0f, bRect.Y + 20.0f, 12.5f, chevCol, 1.8f);
+                        }
+                        r.DrawTextStr(toggles[i].label, new RectangleF(bRect.X + 10.0f, bRect.Y + 37.0f, tileW - 18.0f, 17.0f), 11.4f, true, theme.TextPrimary);
+                        r.DrawTextStr(toggles[i].sub, new RectangleF(bRect.X + 10.0f, bRect.Y + 53.0f, tileW - 18.0f, 15.0f), 10.0f, false, theme.TextMuted);
+
+                        if (toggles[i].hasPicker)
+                        {
+                            // Register tile body picker FIRST, then circle mute toggle SECOND so icon circle wins mute clicks!
+                            r.AddHitRegion($"c-t-{i}-pick", baseRect, toggles[i].pickAct);
+                            r.AddHitRegion($"c-t-{i}-mute", muteHitRect, toggles[i].muteAct);
+                        }
+                        else
+                        {
+                            r.AddHitRegion($"c-t-{i}", baseRect, toggles[i].muteAct);
+                        }
                     }
 
                     // Bottom: 3-segment power mode pill + Easy Snap + Per-App Volume Mixer buttons
@@ -4095,6 +4161,140 @@ namespace OpenPixel.UI
                 case PanelId.Memory:
                     RenderMemoryOptimizerPanel(r, state, bodyLeft, bodyTop, bodyW, height, theme);
                     break;
+            }
+        }
+
+        private static void RenderAudioDevicePicker(
+            LiquidGlassRenderer r, GlobalAppState state,
+            float bodyLeft, float bodyTop, float bodyW, ThemeSpec theme, bool isCapture)
+        {
+            WindowsSystemHooks.RefreshAudioEndpoints(state);
+            var devices = isCapture ? state.AudioInputDevices : state.AudioOutputDevices;
+
+            float backW = MeasureButtonWidth(r, state, "Controls", 10.0f, true, 22.0f, 74.0f, 118.0f);
+            float mixerW = !isCapture ? MeasureButtonWidth(r, state, "Mixer", 10.0f, true, 20.0f, 58.0f, 94.0f) : 0.0f;
+
+            var backBtn = new RectangleF(bodyLeft + bodyW - backW, bodyTop - 1.0f, backW, 24.0f);
+            float bHov = EaseHover(state, "c-adev-back", r.IsHovered(backBtn, state.PointerDipX, state.PointerDipY));
+            r.FillRoundedRect(backBtn, 12.0f, Color.FromArgb((int)(24 + 22 * bHov), 255, 255, 255));
+            r.DrawTextStr("Controls", backBtn, 10.0f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
+            r.AddHitRegion("c-adev-back", backBtn, () =>
+            {
+                state.ShowControlsAudioOutput = false;
+                state.ShowControlsAudioInput = false;
+                WindowsSystemHooks.RequestUiWake();
+            });
+
+            float titleRightLimit = backBtn.X - 8.0f;
+            if (!isCapture)
+            {
+                var mixBtn = new RectangleF(backBtn.X - 6.0f - mixerW, bodyTop - 1.0f, mixerW, 24.0f);
+                float mixHov = EaseHover(state, "c-adev-mixer", r.IsHovered(mixBtn, state.PointerDipX, state.PointerDipY));
+                r.FillRoundedRect(mixBtn, 12.0f, Color.FromArgb((int)(22 + 20 * mixHov), 255, 255, 255));
+                r.DrawTextStr("Mixer", mixBtn, 10.0f, true, theme.TextMuted, hAlign: StringAlignment.Center);
+                r.AddHitRegion("c-adev-mixer", mixBtn, () =>
+                {
+                    state.ShowControlsAudioOutput = false;
+                    state.ShowControlsAudioInput = false;
+                    state.ShowControlsMixer = true;
+                    WindowsSystemHooks.RefreshAppAudioSessions(state, force: true);
+                    WindowsSystemHooks.RequestUiWake();
+                });
+                titleRightLimit = mixBtn.X - 8.0f;
+            }
+
+            string title = isCapture ? "Audio Input" : "Audio Output";
+            float titleW = Math.Max(90.0f, titleRightLimit - bodyLeft);
+            r.DrawTextStr(title, new RectangleF(bodyLeft, bodyTop - 2.0f, titleW, 22.0f),
+                14.5f, true, theme.TextPrimary);
+
+            int total = devices.Count;
+            if (total == 0)
+            {
+                float emptyTop = bodyTop + 30.0f;
+                r.DrawLucideIcon(isCapture ? "mic-off" : "volume-x", bodyLeft + bodyW * 0.5f, emptyTop + 52.0f, 24.0f, theme.TextFaint, 1.6f);
+                r.DrawTextStr(isCapture ? "No active microphones found" : "No active playback devices found",
+                    new RectangleF(bodyLeft, emptyTop + 72.0f, bodyW, 20.0f), 12.2f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
+                r.DrawTextStr("Plug in a headset or enable an audio endpoint in Windows Sound.",
+                    new RectangleF(bodyLeft + 12.0f, emptyTop + 94.0f, bodyW - 24.0f, 18.0f), 9.8f, false, theme.TextMuted, hAlign: StringAlignment.Center);
+                return;
+            }
+
+            int visibleCount = Math.Min(4, total);
+            int maxScroll = Math.Max(0, total - visibleCount);
+            int offset = isCapture
+                ? Math.Clamp(state.ControlsAudioInputScroll, 0, maxScroll)
+                : Math.Clamp(state.ControlsAudioOutputScroll, 0, maxScroll);
+            if (isCapture) state.ControlsAudioInputScroll = offset;
+            else state.ControlsAudioOutputScroll = offset;
+
+            float listTop = bodyTop + (total > visibleCount ? 35.0f : 29.0f);
+            if (total > visibleCount)
+            {
+                r.DrawTextStr($"{offset + 1}-{offset + visibleCount} of {total} \u00B7 wheel scrolls",
+                    new RectangleF(bodyLeft, bodyTop + 19.0f, titleW, 13.0f),
+                    8.2f, false, theme.TextMuted);
+            }
+
+            float rowH = 36.0f;
+            float rowGap = 5.0f;
+            float activeTextW = MeasureButtonWidth(r, state, "Active", 9.6f, true, 4.0f, 38.0f, 64.0f);
+            float activeBadgeW = activeTextW + 18.0f;
+            for (int i = 0; i < visibleCount; ++i)
+            {
+                AudioEndpointInfo dev = devices[offset + i];
+                float ry = listTop + i * (rowH + rowGap);
+                var rowRect = new RectangleF(bodyLeft, ry, bodyW, rowH);
+                float rHov = EaseHover(state, $"c-adev-pick-{i}", r.IsHovered(rowRect, state.PointerDipX, state.PointerDipY));
+
+                Color rowBg = dev.IsActive
+                    ? Color.FromArgb((int)(42 + 18 * rHov), theme.Accent.R, theme.Accent.G, theme.Accent.B)
+                    : Color.FromArgb((int)((theme.IsLight ? 16 : 22) + 20 * rHov), theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B);
+                r.FillRoundedRect(rowRect, 12.0f, rowBg);
+                if (dev.IsActive)
+                {
+                    r.DrawRoundedRect(rowRect, 12.0f, Color.FromArgb(145, theme.Accent.R, theme.Accent.G, theme.Accent.B), 1.1f);
+                }
+
+                // Device type icon pill
+                var iconCircle = new RectangleF(rowRect.X + 8.0f, ry + (rowH - 24.0f) * 0.5f, 24.0f, 24.0f);
+                r.FillCircle(iconCircle.X + 12.0f, iconCircle.Y + 12.0f, 12.0f,
+                    dev.IsActive ? theme.Accent : Color.FromArgb(32, theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B));
+                r.DrawLucideIcon(dev.IconName, iconCircle.X + 12.0f, iconCircle.Y + 12.0f, 13.0f,
+                    dev.IsActive ? ThemeSpec.AdaptiveInkForBackground(theme.Accent) : theme.TextPrimary, 1.7f);
+
+                // Friendly name + right active indicator
+                float checkX = rowRect.Right - activeBadgeW - 4.0f;
+                float textX = iconCircle.Right + 10.0f;
+                float textW = Math.Max(80.0f, checkX - 8.0f - textX);
+                if (!string.IsNullOrWhiteSpace(dev.DeviceDesc) && !dev.FriendlyName.Contains(dev.DeviceDesc, StringComparison.OrdinalIgnoreCase))
+                {
+                    r.DrawTextStr(dev.FriendlyName, new RectangleF(textX, ry + 3.0f, textW, 15.0f), 10.8f, dev.IsActive, theme.TextPrimary);
+                    r.DrawTextStr(dev.DeviceDesc, new RectangleF(textX, ry + 18.0f, textW, 14.0f), 8.4f, false, theme.TextMuted);
+                }
+                else
+                {
+                    r.DrawTextStr(dev.FriendlyName, new RectangleF(textX, ry, textW, rowH), 11.0f, dev.IsActive, theme.TextPrimary);
+                }
+
+                if (dev.IsActive)
+                {
+                    r.DrawLucideIcon("check", rowRect.Right - activeTextW - 14.0f, ry + rowH * 0.5f, 11.5f, theme.Accent, 2.0f);
+                    r.DrawTextStr("Active", new RectangleF(rowRect.Right - activeTextW - 8.0f, ry, activeTextW, rowH),
+                        9.6f, true, theme.Accent, hAlign: StringAlignment.Far);
+                }
+                else if (rHov > 0.1f)
+                {
+                    r.DrawTextStr("Switch", new RectangleF(rowRect.Right - activeBadgeW - 8.0f, ry, activeBadgeW, rowH),
+                        9.4f, true, Color.FromArgb((int)(210 * rHov), theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B),
+                        hAlign: StringAlignment.Far);
+                }
+
+                string capId = dev.Id;
+                r.AddHitRegion($"c-adev-pick-{i}", rowRect, () =>
+                {
+                    WindowsSystemHooks.SwitchDefaultAudioDevice(state, capId, isCapture);
+                });
             }
         }
 
