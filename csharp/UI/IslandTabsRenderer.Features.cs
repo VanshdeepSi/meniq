@@ -293,6 +293,18 @@ namespace OpenPixel.UI
         // ====================================================================
         // GitHub contribution graph (full-year 53-week view + year switcher)
         // ====================================================================
+        internal static int CountVisibleGitHubPinnedRepos(GlobalAppState state)
+        {
+            if (state?.Settings?.PinnedGitHubRepos == null || state.Settings.PinnedGitHubRepos.Count == 0) return 0;
+            int count = 0;
+            foreach (string pf in state.Settings.PinnedGitHubRepos)
+            {
+                if (state.GitHub.Repos.Exists(rp => string.Equals(rp.FullName, pf, StringComparison.OrdinalIgnoreCase)))
+                    count++;
+            }
+            return Math.Min(2, count);
+        }
+
         private static void RenderGitHubPanel(
             LiquidGlassRenderer r, GlobalAppState state,
             float x, float y, float w, ThemeSpec theme, float timeSec)
@@ -303,20 +315,23 @@ namespace OpenPixel.UI
             int selYear = state.GitHub.SelectedYear;
             if (selYear < 2008 || selYear > curYear) selYear = curYear;
 
-            r.DrawTextStr("GitHub", new RectangleF(x, y - 1.0f, 90.0f, 24.0f), 15.0f, true, theme.TextPrimary);
-            r.DrawTextStr(user.Length > 0 ? $"@{user} · {(state.GitHub.ShowReposView ? $"{state.GitHub.Repos.Count} repos" : selYear.ToString(CultureInfo.InvariantCulture))}" : "Your GitHub graph & repos",
-                new RectangleF(x, y + 21.0f, w - 310.0f, 15.0f), 9.2f, false, theme.TextMuted);
-
-            // Header controls: [Repos/Graph] [< YYYY >] [User] [Sync]
+            // Header controls measured right-to-left so buttons & year never truncate at any DPI or OpenSizePercent
             float rightX = x + w;
-            var refresh = new RectangleF(rightX - 44.0f, y + 1.0f, 44.0f, 23.0f);
+            float chipFont = 9.2f;
+            float syncW = MeasureButtonWidth(r, state, "Sync", chipFont, true, 18.0f, 48.0f, 76.0f);
+            string userLbl = user.Length > 0 ? "User" : "Set";
+            float userW = MeasureButtonWidth(r, state, userLbl, chipFont, true, 18.0f, 48.0f, 76.0f);
+            string reposLbl = state.GitHub.ShowReposView ? "Graph" : "Repos";
+            float reposW = MeasureButtonWidth(r, state, reposLbl, chipFont, true, 18.0f, 54.0f, 84.0f);
+
+            var refresh = new RectangleF(rightX - syncW, y + 1.0f, syncW, 23.0f);
             FeatureChip(r, state, "gh-refresh", "Sync", refresh, theme, false,
                 () => FeatureActions.RefreshGitHub(state), !state.GitHub.Loading);
-            var change = new RectangleF(rightX - 96.0f, y + 1.0f, 48.0f, 23.0f);
-            FeatureChip(r, state, "gh-user", user.Length > 0 ? "User" : "Set", change, theme, false,
+            var change = new RectangleF(refresh.X - 6.0f - userW, y + 1.0f, userW, 23.0f);
+            FeatureChip(r, state, "gh-user", userLbl, change, theme, false,
                 () => FeatureActions.SetGitHubUsername(state));
-            var reposChip = new RectangleF(rightX - 154.0f, y + 1.0f, 54.0f, 23.0f);
-            FeatureChip(r, state, "gh-repos-toggle", state.GitHub.ShowReposView ? "Graph" : "Repos", reposChip, theme,
+            var reposChip = new RectangleF(change.X - 6.0f - reposW, y + 1.0f, reposW, 23.0f);
+            FeatureChip(r, state, "gh-repos-toggle", reposLbl, reposChip, theme,
                 state.GitHub.ShowReposView, () =>
                 {
                     state.GitHub.ShowReposView = !state.GitHub.ShowReposView;
@@ -324,26 +339,37 @@ namespace OpenPixel.UI
                     WindowsSystemHooks.RequestUiWake();
                 });
 
+            float controlsLeftX = reposChip.X;
             if (!state.GitHub.ShowReposView)
             {
-                // Year switcher controls
-                var nextYearBtn = new RectangleF(rightX - 182.0f, y + 1.0f, 22.0f, 23.0f);
+                string yrStr = selYear.ToString(CultureInfo.InvariantCulture);
+                float yrW = MeasureButtonWidth(r, state, yrStr, chipFont, true, 18.0f, 48.0f, 72.0f);
+                var nextYearBtn = new RectangleF(reposChip.X - 6.0f - 24.0f, y + 1.0f, 24.0f, 23.0f);
                 FeatureChip(r, state, "gh-yr-next", "›", nextYearBtn, theme, false,
                     () => GitHubService.SetYear(state, selYear + 1), selYear < curYear && !state.GitHub.Loading);
-                var yearPill = new RectangleF(rightX - 230.0f, y + 1.0f, 44.0f, 23.0f);
-                FeatureChip(r, state, "gh-yr-cur", selYear.ToString(CultureInfo.InvariantCulture), yearPill, theme, true,
+                var yearPill = new RectangleF(nextYearBtn.X - 4.0f - yrW, y + 1.0f, yrW, 23.0f);
+                FeatureChip(r, state, "gh-yr-cur", yrStr, yearPill, theme, true,
                     () => GitHubService.SetYear(state, curYear), !state.GitHub.Loading);
-                var prevYearBtn = new RectangleF(rightX - 256.0f, y + 1.0f, 22.0f, 23.0f);
+                var prevYearBtn = new RectangleF(yearPill.X - 4.0f - 24.0f, y + 1.0f, 24.0f, 23.0f);
                 FeatureChip(r, state, "gh-yr-prev", "‹", prevYearBtn, theme, false,
                     () => GitHubService.SetYear(state, selYear - 1), selYear > 2008 && !state.GitHub.Loading);
+                controlsLeftX = prevYearBtn.X;
             }
+
+            float headerTextW = Math.Max(78.0f, controlsLeftX - x - 12.0f);
+            r.DrawTextStr("GitHub", new RectangleF(x, y - 1.0f, headerTextW, 24.0f), 15.0f, true, theme.TextPrimary);
+            string subHeader = user.Length > 0
+                ? $"@{user} · {(state.GitHub.ShowReposView ? $"{state.GitHub.Repos.Count} repos" : selYear.ToString(CultureInfo.InvariantCulture))}"
+                : "Your GitHub graph & repos";
+            r.DrawTextStr(subHeader, new RectangleF(x, y + 21.0f, headerTextW, 16.0f), 9.2f, false, theme.TextMuted);
 
             if (string.IsNullOrWhiteSpace(user))
             {
-                FeatureEmpty(r, x, y + 40.0f, w, 196.0f, "github", "Show your GitHub year",
+                FeatureEmpty(r, x, y + 38.0f, w, 136.0f, "github", "Show your GitHub year",
                     "Set a username to see your contribution graph and pin your repos.", theme);
+                float btnW = MeasureButtonWidth(r, state, "Set GitHub username", 10.0f, true, 28.0f, 156.0f, w - 20.0f);
                 FeatureButton(r, state, "gh-setup", "Set GitHub username",
-                    new RectangleF(x + w * 0.5f - 78.0f, y + 202.0f, 156.0f, 30.0f), theme,
+                    new RectangleF(x + (w - btnW) * 0.5f, y + 162.0f, btnW, 30.0f), theme,
                     () => FeatureActions.SetGitHubUsername(state), primary: true);
                 return;
             }
@@ -398,38 +424,43 @@ namespace OpenPixel.UI
                     string capUrl = repo.HtmlUrl;
                     r.AddHitRegion($"gh-repo-open-{i}", rowRect, () => GitHubService.OpenRepoUrl(capUrl));
 
-                    // Left: Repo Name + Language + Description snippet
+                    // Right cluster measured cleanly so stats & Pin/Pinned never clip
+                    string pinLbl = isPinned ? "Pinned" : "Pin";
+                    float pinBtnW = MeasureButtonWidth(r, state, pinLbl, 9.0f, true, 16.0f, 48.0f, 84.0f);
+                    var pinBtn = new RectangleF(rowRect.Right - pinBtnW - 8.0f, rowRect.Y + 8.0f, pinBtnW, 22.0f);
+
+                    string statsLine = repo.HasExactWatchers
+                        ? $"★ {repo.Stars:N0}  ⑂ {repo.Forks:N0}  👁 {repo.Watchers:N0}"
+                        : $"★ {repo.Stars:N0}  ⑂ {repo.Forks:N0}";
+                    float statsW = MeasureButtonWidth(r, state, statsLine, 8.8f, true, 10.0f, 76.0f, rowRect.Width * 0.34f, mono: true);
+                    r.DrawTextStr(statsLine, new RectangleF(pinBtn.X - 8.0f - statsW, rowRect.Y + 11.0f, statsW, 16.0f),
+                        8.8f, true, theme.TextPrimary, hAlign: StringAlignment.Far, mono: true);
+
+                    float leftTextW = Math.Max(80.0f, pinBtn.X - 16.0f - statsW - rowRect.X - 10.0f);
                     string titleLine = repo.Name;
                     if (!string.IsNullOrWhiteSpace(repo.Language)) titleLine += $" · {repo.Language}";
-                    r.DrawTextStr(EndEllipsis(titleLine, 34), new RectangleF(rowRect.X + 10.0f, rowRect.Y + 4.0f, rowRect.Width - 205.0f, 16.0f),
+                    r.DrawTextStr(titleLine, new RectangleF(rowRect.X + 10.0f, rowRect.Y + 4.0f, leftTextW, 16.0f),
                         10.4f, true, theme.TextPrimary);
 
                     string subLine = !string.IsNullOrWhiteSpace(repo.Description)
-                        ? EndEllipsis(repo.Description, 48)
+                        ? repo.Description
                         : $"github.com/{repo.FullName}";
-                    r.DrawTextStr(subLine, new RectangleF(rowRect.X + 10.0f, rowRect.Y + 20.0f, rowRect.Width - 205.0f, 14.0f),
+                    r.DrawTextStr(subLine, new RectangleF(rowRect.X + 10.0f, rowRect.Y + 20.0f, leftTextW, 14.0f),
                         8.4f, false, theme.TextMuted);
 
-                    // Middle-right: live ★ Stars · ⑂ Forks (plus exact watchers if pinned & fetched)
-                    string statsLine = repo.HasExactWatchers
-                        ? $"★ {repo.Stars:N0}   ⑂ {repo.Forks:N0}   👁 {repo.Watchers:N0}"
-                        : $"★ {repo.Stars:N0}   ⑂ {repo.Forks:N0}";
-                    r.DrawTextStr(statsLine, new RectangleF(rowRect.Right - 192.0f, rowRect.Y + 11.0f, 126.0f, 16.0f),
-                        8.8f, true, theme.TextPrimary, hAlign: StringAlignment.Far, mono: true);
-
-                    // Far-right: Pin / Pinned button (registered AFTER rowRect so it wins clicks)
-                    var pinBtn = new RectangleF(rowRect.Right - 60.0f, rowRect.Y + 8.0f, 52.0f, 22.0f);
                     string capFull = repo.FullName;
-                    FeatureChip(r, state, $"gh-repo-pin-{i}", isPinned ? "Pinned" : "Pin", pinBtn, theme, isPinned,
+                    FeatureChip(r, state, $"gh-repo-pin-{i}", pinLbl, pinBtn, theme, isPinned,
                         () => GitHubService.TogglePinRepo(state, capFull));
                 }
 
-                // Footer pagination bar
-                float footY = rowY + perPage * (rowH + rowGap) + 2.0f;
+                // Footer pagination bar (positioned below actual displayed rows so zero blank gap!)
+                float footY = rowY + count * (rowH + rowGap) + 4.0f;
+                float prevW = MeasureButtonWidth(r, state, "Prev", 8.8f, true, 16.0f, 44.0f, 68.0f);
+                float nextW = MeasureButtonWidth(r, state, "Next", 8.8f, true, 16.0f, 44.0f, 68.0f);
+                var nextP = new RectangleF(rightX - nextW, footY, nextW, 21.0f);
+                var prevP = new RectangleF(nextP.X - 6.0f - prevW, footY, prevW, 21.0f);
                 r.DrawTextStr($"Page {state.GitHub.RepoPage + 1} of {totalPages} · Click a repo to open, or Pin to show on Graph",
-                    new RectangleF(x, footY + 3.0f, w - 90.0f, 15.0f), 8.2f, false, theme.TextMuted);
-                var prevP = new RectangleF(rightX - 78.0f, footY, 36.0f, 20.0f);
-                var nextP = new RectangleF(rightX - 38.0f, footY, 38.0f, 20.0f);
+                    new RectangleF(x, footY + 3.0f, Math.Max(80.0f, prevP.X - x - 10.0f), 16.0f), 8.2f, false, theme.TextMuted);
                 FeatureChip(r, state, "gh-rp-prev", "Prev", prevP, theme, false,
                     () => { if (state.GitHub.RepoPage > 0) state.GitHub.RepoPage--; WindowsSystemHooks.RequestUiWake(); },
                     state.GitHub.RepoPage > 0);
@@ -441,16 +472,17 @@ namespace OpenPixel.UI
 
             if (state.GitHub.Loading && !state.GitHub.HasData)
             {
-                r.DrawTextStr($"Loading {selYear} contributions for @{user}…", new RectangleF(x, y + 96.0f, w, 20.0f),
+                r.DrawTextStr($"Loading {selYear} contributions for @{user}…", new RectangleF(x, y + 86.0f, w, 20.0f),
                     10.2f, false, theme.TextMuted, hAlign: StringAlignment.Center);
                 return;
             }
             if (!state.GitHub.HasData && state.GitHub.Error.Length > 0)
             {
-                FeatureEmpty(r, x, y + 40.0f, w, 160.0f, "github", "Couldn't load GitHub",
+                FeatureEmpty(r, x, y + 38.0f, w, 136.0f, "github", "Couldn't load GitHub",
                     state.GitHub.Error, theme);
+                float retryW = MeasureButtonWidth(r, state, "Try again", 10.0f, true, 28.0f, 112.0f, 168.0f);
                 FeatureButton(r, state, "gh-retry", "Try again",
-                    new RectangleF(x + w * 0.5f - 56.0f, y + 202.0f, 112.0f, 30.0f), theme,
+                    new RectangleF(x + (w - retryW) * 0.5f, y + 162.0f, retryW, 30.0f), theme,
                     () => FeatureActions.RefreshGitHub(state), primary: true);
                 return;
             }
@@ -534,8 +566,9 @@ namespace OpenPixel.UI
             float gx = x + (w - gridW) * 0.5f;
             float gy = y + 96.0f + extraPinnedOffset;
 
-            // Month labels above the full-year grid
+            // Month labels above the full-year grid (enforce minimum horizontal clearance so edge months never collide)
             int lastMonth = -1;
+            float lastMonthRightX = float.NegativeInfinity;
             for (int col = 0; col < cols; col++)
             {
                 DateTime weekDate = gridStart.AddDays(col * 7);
@@ -543,8 +576,13 @@ namespace OpenPixel.UI
                 {
                     lastMonth = weekDate.Month;
                     float mx = gx + col * (cellSize + gap);
-                    r.DrawTextStr(weekDate.ToString("MMM", CultureInfo.InvariantCulture),
-                        new RectangleF(mx, gy - 15.0f, 30.0f, 13.0f), 7.8f, false, FeatureInk(theme, 115));
+                    if (mx >= lastMonthRightX + 4.0f)
+                    {
+                        string monLbl = weekDate.ToString("MMM", CultureInfo.InvariantCulture);
+                        float monW = Math.Max(30.0f, r.MeasureTextWidth(monLbl, 7.8f, false) + 2.0f);
+                        r.DrawTextStr(monLbl, new RectangleF(mx, gy - 15.0f, monW, 13.0f), 7.8f, false, FeatureInk(theme, 115));
+                        lastMonthRightX = mx + monW;
+                    }
                 }
             }
 
@@ -632,36 +670,39 @@ namespace OpenPixel.UI
 
             if (activeApp != null)
             {
-                // Read-only "See Screen" vision toggle chip (sends a snapshot of your screen with each question)
-                var screenChip = new RectangleF(x + w - 150.0f, y + 1.0f, 76.0f, 22.0f);
-                FeatureChip(r, state, "ai-vision", state.AiScreenVisionEnabled ? "Screen On" : "See Screen", screenChip, theme,
+                bool isTui = activeApp.IsInteractiveOnlyCli && activeApp.HasLocalCli && string.IsNullOrWhiteSpace(AiChatService.CurrentKey(state));
+                bool isCli = !isTui && activeApp.HasHeadlessCli && string.IsNullOrWhiteSpace(AiChatService.CurrentKey(state));
+                bool isLocalSrv = !isTui && !isCli && (activeApp.Id.Equals("Ollama", StringComparison.OrdinalIgnoreCase) || activeApp.Id.Equals("LMStudio", StringComparison.OrdinalIgnoreCase));
+
+                float statusReserveW;
+                if (isTui || isCli || isLocalSrv)
+                {
+                    string badgeText = isTui ? "TUI Ready" : (isCli ? "CLI Ready" : "Free Local");
+                    float badgeW = MeasureButtonWidth(r, state, badgeText, 8.2f, true, 8.0f, 52.0f, 96.0f, mono: true);
+                    r.DrawTextStr(badgeText, new RectangleF(x + w - badgeW, y + 3.0f, badgeW, 16.0f), 8.2f, true, Color.FromArgb(255, 48, 209, 88), mono: true, hAlign: StringAlignment.Far);
+                    statusReserveW = badgeW + 8.0f;
+                }
+                else
+                {
+                    bool needs = AiChatService.NeedsKey(state);
+                    string connLbl = needs ? "Connect" : "Connected";
+                    float connW = MeasureButtonWidth(r, state, connLbl, 9.0f, needs, 18.0f, 68.0f, 96.0f);
+                    var connChip = new RectangleF(x + w - connW, y + 1.0f, connW, 22.0f);
+                    FeatureChip(r, state, "ai-key", connLbl, connChip, theme, needs,
+                        () => FeatureActions.EditAiKey(state));
+                    statusReserveW = connW + 8.0f;
+                }
+
+                string screenLbl = state.AiScreenVisionEnabled ? "Screen On" : "See Screen";
+                float screenW = MeasureButtonWidth(r, state, screenLbl, 9.2f, state.AiScreenVisionEnabled, 18.0f, 76.0f, 116.0f);
+                var screenChip = new RectangleF(x + w - statusReserveW - screenW, y + 1.0f, screenW, 22.0f);
+                FeatureChip(r, state, "ai-vision", screenLbl, screenChip, theme,
                     state.AiScreenVisionEnabled,
                     () =>
                     {
                         state.AiScreenVisionEnabled = !state.AiScreenVisionEnabled;
                         WindowsSystemHooks.RequestUiWake();
                     });
-
-                if (activeApp.IsInteractiveOnlyCli && activeApp.HasLocalCli && string.IsNullOrWhiteSpace(AiChatService.CurrentKey(state)))
-                {
-                    r.DrawTextStr("TUI Ready", new RectangleF(x + w - 70.0f, y + 3.0f, 70.0f, 16.0f), 8.2f, true, Color.FromArgb(255, 48, 209, 88), mono: true, hAlign: StringAlignment.Far);
-                }
-                else if (activeApp.HasHeadlessCli && string.IsNullOrWhiteSpace(AiChatService.CurrentKey(state)))
-                {
-                    r.DrawTextStr("CLI Ready", new RectangleF(x + w - 70.0f, y + 3.0f, 70.0f, 16.0f), 8.2f, true, Color.FromArgb(255, 48, 209, 88), mono: true, hAlign: StringAlignment.Far);
-                }
-                else if (activeApp.Id.Equals("Ollama", StringComparison.OrdinalIgnoreCase) ||
-                         activeApp.Id.Equals("LMStudio", StringComparison.OrdinalIgnoreCase))
-                {
-                    r.DrawTextStr("Free Local", new RectangleF(x + w - 70.0f, y + 3.0f, 70.0f, 16.0f), 8.2f, true, Color.FromArgb(255, 48, 209, 88), mono: true, hAlign: StringAlignment.Far);
-                }
-                else
-                {
-                    bool needs = AiChatService.NeedsKey(state);
-                    var connChip = new RectangleF(x + w - 68.0f, y + 1.0f, 68.0f, 22.0f);
-                    FeatureChip(r, state, "ai-key", needs ? "Connect" : "Connected", connChip, theme, needs,
-                        () => FeatureActions.EditAiKey(state));
-                }
             }
 
             var area = new RectangleF(x, y + 48.0f, w, 180.0f);
@@ -804,15 +845,17 @@ namespace OpenPixel.UI
                     AiUsageModelRow row = state.AiUsage.Models[offset + i];
                     float ry = listY + i * 24.0f;
                     r.FillRoundedRect(new RectangleF(x, ry, w, 23.0f), 8.0f, FeatureInk(theme, theme.IsLight ? 8 : 12));
-                    float costW = row.CostUsd > 0 ? Math.Clamp(54.0f * ts, 52.0f, w * 0.20f) : 22.0f;
-                    float tokW = Math.Clamp(76.0f * ts, 74.0f, w * 0.25f);
+                    string tokStr = Compact(row.InputTokens + row.OutputTokens) + " tok";
+                    string costStr = row.CostUsd > 0 ? Money(row.CostUsd) : "—";
+                    float costW = row.CostUsd > 0 ? MeasureButtonWidth(r, state, costStr, 8.6f, true, 8.0f, 52.0f, w * 0.22f, mono: true) : 24.0f;
+                    float tokW = MeasureButtonWidth(r, state, tokStr, 8.6f, false, 10.0f, 78.0f, w * 0.34f, mono: true);
                     float modelW = Math.Max(90.0f, w - 18.0f - tokW - costW - 10.0f);
                     r.DrawTextStr(ShortModel(row.Model), new RectangleF(x + 9.0f, ry, modelW, 23.0f), 8.8f, false,
                         theme.TextPrimary);
-                    r.DrawTextStr(Compact(row.InputTokens + row.OutputTokens) + " tok",
+                    r.DrawTextStr(tokStr,
                         new RectangleF(x + w - 9.0f - costW - 6.0f - tokW, ry, tokW, 23.0f), 8.6f, false, theme.TextMuted,
                         mono: true, hAlign: StringAlignment.Far);
-                    r.DrawTextStr(row.CostUsd > 0 ? Money(row.CostUsd) : "—",
+                    r.DrawTextStr(costStr,
                         new RectangleF(x + w - 9.0f - costW, ry, costW, 23.0f), 8.6f, true, theme.TextPrimary,
                         mono: true, hAlign: StringAlignment.Far);
                 }
@@ -1004,9 +1047,11 @@ namespace OpenPixel.UI
             string callTimer = state.Discord.CallStartedMs > 0
                 ? FormatTimeSec(Math.Max(0.0, (ConfigManager.GetTickMs() - state.Discord.CallStartedMs) / 1000.0))
                 : "0:00";
-            r.DrawTextStr(state.Discord.ChannelName, new RectangleF(x, y + 40.0f, w - 122.0f, 20.0f), 12.0f, true, theme.TextPrimary);
-            r.DrawTextStr($"{state.Discord.Members.Count} in call · {callTimer}",
-                new RectangleF(x + w - 122.0f, y + 41.0f, 122.0f, 18.0f), 8.5f, true, Color.FromArgb(255, 48, 209, 88), mono: true, hAlign: StringAlignment.Far);
+            string callMeta = $"{state.Discord.Members.Count} in call · {callTimer}";
+            float callMetaW = MeasureButtonWidth(r, state, callMeta, 8.5f, true, 10.0f, 118.0f, w * 0.46f, mono: true);
+            r.DrawTextStr(state.Discord.ChannelName, new RectangleF(x, y + 40.0f, Math.Max(90.0f, w - callMetaW - 8.0f), 20.0f), 12.0f, true, theme.TextPrimary);
+            r.DrawTextStr(callMeta,
+                new RectangleF(x + w - callMetaW, y + 41.0f, callMetaW, 18.0f), 8.5f, true, Color.FromArgb(255, 48, 209, 88), mono: true, hAlign: StringAlignment.Far);
             if (!string.IsNullOrWhiteSpace(state.Discord.GuildName))
                 r.DrawTextStr(state.Discord.GuildName, new RectangleF(x, y + 59.0f, w, 14.0f), 8.2f, false, theme.TextMuted);
 
@@ -1044,26 +1089,33 @@ namespace OpenPixel.UI
             if (state.Discord.Members.Count == 0)
                 r.DrawTextStr("You're the only one here.", new RectangleF(x, y + 82.0f, w, 18.0f), 9.2f, false, theme.TextMuted);
 
-            // Audio settings row: PTT/VAD + Krisp + Mic Vol + Out Vol
+            // Audio settings row: PTT/VAD + Krisp + Mic Vol + Out Vol (auto-measured so 100% never truncates)
             float utilY = y + 162.0f;
+            float pttW = MeasureButtonWidth(r, state, state.Discord.PushToTalk ? "PTT" : "Voice Act", 9.0f, state.Discord.PushToTalk, 14.0f, 54.0f, 78.0f);
+            float krispW = MeasureButtonWidth(r, state, "Krisp", 9.0f, state.Discord.NoiseSuppression, 14.0f, 44.0f, 58.0f);
+            float pctW = MeasureButtonWidth(r, state, "100%", 8.0f, true, 6.0f, 38.0f, 48.0f, mono: true);
+            float adjW = 36.0f;
             FeatureChip(r, state, "disc-ptt", state.Discord.PushToTalk ? "PTT" : "Voice Act",
-                new RectangleF(x, utilY, 74.0f, 24.0f), theme, state.Discord.PushToTalk, () => DiscordService.TogglePushToTalk(state));
+                new RectangleF(x, utilY, pttW, 24.0f), theme, state.Discord.PushToTalk, () => DiscordService.TogglePushToTalk(state));
             FeatureChip(r, state, "disc-krisp", "Krisp",
-                new RectangleF(x + 78.0f, utilY, 48.0f, 24.0f), theme, state.Discord.NoiseSuppression, () => DiscordService.ToggleNoiseSuppression(state));
-            // Mic input volume
+                new RectangleF(x + pttW + 4.0f, utilY, krispW, 24.0f), theme, state.Discord.NoiseSuppression, () => DiscordService.ToggleNoiseSuppression(state));
+
+            float micLeftX = x + pttW + krispW + 10.0f;
             FeatureChip(r, state, "disc-mic-dn", "Mic-",
-                new RectangleF(x + 132.0f, utilY, 38.0f, 24.0f), theme, false, () => DiscordService.AdjustInputVolume(state, -10.0f));
+                new RectangleF(micLeftX, utilY, adjW, 24.0f), theme, false, () => DiscordService.AdjustInputVolume(state, -10.0f));
             r.DrawTextStr($"{(int)MathF.Round(state.Discord.InputVolume)}%",
-                new RectangleF(x + 171.0f, utilY, 34.0f, 24.0f), 8.0f, true, theme.TextMuted, mono: true, hAlign: StringAlignment.Center);
+                new RectangleF(micLeftX + adjW, utilY, pctW, 24.0f), 8.0f, true, theme.TextMuted, mono: true, hAlign: StringAlignment.Center);
             FeatureChip(r, state, "disc-mic-up", "Mic+",
-                new RectangleF(x + 206.0f, utilY, 38.0f, 24.0f), theme, false, () => DiscordService.AdjustInputVolume(state, 10.0f));
-            // Output volume
-            FeatureChip(r, state, "disc-vol-down", "Out-",
-                new RectangleF(x + w - 114.0f, utilY, 38.0f, 24.0f), theme, false, () => DiscordService.AdjustOutputVolume(state, -10.0f));
-            r.DrawTextStr($"{(int)MathF.Round(state.Discord.OutputVolume)}%",
-                new RectangleF(x + w - 75.0f, utilY, 36.0f, 24.0f), 8.0f, true, theme.TextPrimary, mono: true, hAlign: StringAlignment.Center);
-            FeatureChip(r, state, "disc-vol-up", "Out+",
-                new RectangleF(x + w - 38.0f, utilY, 38.0f, 24.0f), theme, false, () => DiscordService.AdjustOutputVolume(state, 10.0f));
+                new RectangleF(micLeftX + adjW + pctW, utilY, adjW, 24.0f), theme, false, () => DiscordService.AdjustInputVolume(state, 10.0f));
+
+            // Output volume aligned cleanly to right edge
+            float outRightX = x + w;
+            var outUpRect = new RectangleF(outRightX - adjW, utilY, adjW, 24.0f);
+            var outPctRect = new RectangleF(outUpRect.X - pctW, utilY, pctW, 24.0f);
+            var outDnRect = new RectangleF(outPctRect.X - adjW, utilY, adjW, 24.0f);
+            FeatureChip(r, state, "disc-vol-down", "Out-", outDnRect, theme, false, () => DiscordService.AdjustOutputVolume(state, -10.0f));
+            r.DrawTextStr($"{(int)MathF.Round(state.Discord.OutputVolume)}%", outPctRect, 8.0f, true, theme.TextPrimary, mono: true, hAlign: StringAlignment.Center);
+            FeatureChip(r, state, "disc-vol-up", "Out+", outUpRect, theme, false, () => DiscordService.AdjustOutputVolume(state, 10.0f));
 
             // Main call actions: Mute, Deafen, Open, Leave Call
             float controlsY = y + 194.0f;
@@ -1157,14 +1209,15 @@ namespace OpenPixel.UI
             FeatureChip(r, state, "files-max", maxLabel, new RectangleF(x + w - 96.0f, optY, 96.0f, 24.0f),
                 theme, false, () => FeatureActions.StepMaxDimension(state));
 
-            float actionY = y + 188.0f;
+            float actionY = y + 184.0f;
             FeatureButton(r, state, "files-convert", state.Conversion.Busy
                     ? (state.Conversion.ProgressPercent >= 0 ? state.Conversion.ProgressPercent + "%" : "Converting…")
                     : "Convert",
                 new RectangleF(x, actionY, 104.0f, 32.0f), theme,
                 () => FeatureActions.ConvertFile(state), primary: true, enabled: hasSource && !state.Conversion.Busy);
+            float openDirW = MeasureButtonWidth(r, state, "Open folder", 10.0f, true, 24.0f, 100.0f, 148.0f);
             FeatureButton(r, state, "files-open", "Open folder",
-                new RectangleF(x + 112.0f, actionY, 100.0f, 32.0f), theme,
+                new RectangleF(x + 112.0f, actionY, openDirW, 32.0f), theme,
                 () => FeatureActions.OpenConversionOutput(state), enabled: hasSource || state.Conversion.LastOutputPath.Length > 0);
 
             string status = state.Conversion.Error.Length > 0 ? state.Conversion.Error
@@ -1172,20 +1225,20 @@ namespace OpenPixel.UI
                 : state.Conversion.Status;
             if (status.Length > 0)
             {
-                r.DrawTextStr(status, new RectangleF(x, y + 228.0f, w, 30.0f), 8.4f, false,
+                r.DrawTextStr(status, new RectangleF(x, y + 222.0f, w, 24.0f), 8.4f, false,
                     state.Conversion.Error.Length > 0 ? Color.FromArgb(255, 255, 112, 102) : theme.TextMuted,
                     noWrap: false);
             }
             if (!state.Conversion.Busy)
             {
                 r.DrawTextStr("Shift + right-click any file in Explorer → Convert with OpenPixel",
-                    new RectangleF(x, y + 257.0f, w, 14.0f), 8.0f, false, FeatureInk(theme, 82));
+                    new RectangleF(x, y + 246.0f, w, 16.0f), 8.0f, false, FeatureInk(theme, 88));
             }
             if (state.Conversion.Busy && state.Conversion.ProgressPercent >= 0)
             {
-                var track = new RectangleF(x, y + 260.0f, w, 3.0f);
+                var track = new RectangleF(x, y + 250.0f, w, 3.0f);
                 r.FillRoundedRect(track, 1.5f, FeatureInk(theme, 20));
-                r.FillRoundedRect(new RectangleF(x, y + 260.0f, w * state.Conversion.ProgressPercent / 100.0f, 3.0f),
+                r.FillRoundedRect(new RectangleF(x, y + 250.0f, w * state.Conversion.ProgressPercent / 100.0f, 3.0f),
                     1.5f, theme.Accent);
             }
         }
@@ -1201,13 +1254,20 @@ namespace OpenPixel.UI
         {
             WallpaperService.EnsureFiles(state);
             string folder = WallpaperService.CurrentFolder(state);
-            r.DrawTextStr("Wallpapers", new RectangleF(x, y - 1.0f, 180.0f, 24.0f), 15.0f, true, theme.TextPrimary);
-            r.DrawTextStr(ShortenPath(folder, 54), new RectangleF(x, y + 21.0f, w - 160.0f, 15.0f), 8.9f, false, theme.TextMuted);
-            FeatureChip(r, state, "wp-picker", "Desktop Picker", new RectangleF(x + w - 216.0f, y + 1.0f, 112.0f, 23.0f),
+            float wpNextW = MeasureButtonWidth(r, state, "Next", 9.0f, false, 16.0f, 44.0f, 70.0f);
+            float wpFolderW = MeasureButtonWidth(r, state, "Folder", 9.0f, false, 16.0f, 52.0f, 82.0f);
+            float wpPickerW = MeasureButtonWidth(r, state, "Desktop Picker", 9.0f, true, 20.0f, 108.0f, 152.0f);
+            var wpNextRect = new RectangleF(x + w - wpNextW, y + 1.0f, wpNextW, 23.0f);
+            var wpFolderRect = new RectangleF(wpNextRect.X - 6.0f - wpFolderW, y + 1.0f, wpFolderW, 23.0f);
+            var wpPickerRect = new RectangleF(wpFolderRect.X - 6.0f - wpPickerW, y + 1.0f, wpPickerW, 23.0f);
+
+            r.DrawTextStr("Wallpapers", new RectangleF(x, y - 1.0f, Math.Max(90.0f, wpPickerRect.X - x - 8.0f), 24.0f), 15.0f, true, theme.TextPrimary);
+            r.DrawTextStr(ShortenPath(folder, 54), new RectangleF(x, y + 21.0f, Math.Max(120.0f, w - 12.0f), 15.0f), 8.9f, false, theme.TextMuted);
+            FeatureChip(r, state, "wp-picker", "Desktop Picker", wpPickerRect,
                 theme, true, IslandMainForm.ToggleWallpaperPicker);
-            FeatureChip(r, state, "wp-folder", "Folder", new RectangleF(x + w - 98.0f, y + 1.0f, 50.0f, 23.0f),
+            FeatureChip(r, state, "wp-folder", "Folder", wpFolderRect,
                 theme, false, () => FeatureActions.PickWallpaperFolder(state));
-            FeatureChip(r, state, "wp-next", "Next", new RectangleF(x + w - 42.0f, y + 1.0f, 42.0f, 23.0f),
+            FeatureChip(r, state, "wp-next", "Next", wpNextRect,
                 theme, false, () => FeatureActions.NextWallpaper(state), state.WallpaperFiles.Count > 0);
 
             int count = state.WallpaperFiles.Count;
@@ -1266,39 +1326,42 @@ namespace OpenPixel.UI
                     theme, false, () => FeatureActions.PageWallpapers(state, 1), state.WallpaperPage < pages - 1);
             }
 
-            FeatureLabel(r, "Fit", x, y + 194.0f, 40.0f, theme);
-            float fitX = x + 38.0f;
+            FeatureLabel(r, "Fit", x, y + 194.0f, 44.0f, theme);
+            float fitX = x + 42.0f;
             foreach (string fit in WallpaperService.Fits)
             {
-                float chipW = fit == "Center" ? 54.0f : 44.0f;
+                bool activeFit = string.Equals(fit, state.Settings.WallpaperFit, StringComparison.OrdinalIgnoreCase);
+                float chipW = MeasureButtonWidth(r, state, fit, 9.0f, activeFit, 16.0f, 42.0f, 78.0f);
                 FeatureChip(r, state, "wp-fit-" + fit, fit,
                     new RectangleF(fitX, y + 190.0f, chipW, 22.0f), theme,
-                    string.Equals(fit, state.Settings.WallpaperFit, StringComparison.OrdinalIgnoreCase),
+                    activeFit,
                     () => FeatureActions.SetWallpaperFit(state, fit));
                 fitX += chipW + 5.0f;
             }
 
-            FeatureLabel(r, "Rotate", x, y + 226.0f, 62.0f, theme);
-            float rotX = x + 58.0f;
+            FeatureLabel(r, "Rotate", x, y + 225.0f, 64.0f, theme);
+            float rotX = x + 62.0f;
             (string Label, int Minutes)[] rotations = { ("Off", 0), ("15m", 15), ("1h", 60), ("1d", 1440) };
             foreach (var rotation in rotations)
             {
+                bool activeRot = state.Settings.WallpaperRotationMinutes == rotation.Minutes;
+                float rotW = MeasureButtonWidth(r, state, rotation.Label, 9.0f, activeRot, 16.0f, 42.0f, 68.0f);
                 FeatureChip(r, state, "wp-rot-" + rotation.Minutes, rotation.Label,
-                    new RectangleF(rotX, y + 222.0f, 42.0f, 22.0f), theme,
-                    state.Settings.WallpaperRotationMinutes == rotation.Minutes,
+                    new RectangleF(rotX, y + 221.0f, rotW, 22.0f), theme,
+                    activeRot,
                     () => FeatureActions.SetWallpaperRotation(state, rotation.Minutes));
-                rotX += 47.0f;
+                rotX += rotW + 5.0f;
             }
 
             if (state.WallpaperError.Length > 0)
             {
-                r.DrawTextStr(state.WallpaperError, new RectangleF(x, y + 250.0f, w, 16.0f), 8.2f, false,
+                r.DrawTextStr(state.WallpaperError, new RectangleF(x, y + 249.0f, w, 16.0f), 8.2f, false,
                     Color.FromArgb(255, 255, 112, 102));
             }
             else
             {
                 r.DrawTextStr("Click a thumbnail to set it. Stills replace live video.",
-                    new RectangleF(x, y + 250.0f, w, 14.0f), 7.5f, false, FeatureInk(theme, 90));
+                    new RectangleF(x, y + 249.0f, w, 15.0f), 7.6f, false, FeatureInk(theme, 90));
             }
         }
 

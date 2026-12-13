@@ -959,11 +959,29 @@ namespace OpenPixel.Rendering
                 SpringPresets.SnapDipToWholePixel(y2, _dpiScale));
         }
 
-        public float MeasureTextEndX(string text, RectangleF rect, float fontSizeDip, bool bold = false, bool mono = false)
+        public float MeasureTextWidth(string text, float fontSizeDip, bool bold = false, bool mono = false)
         {
-            if (_g == null || string.IsNullOrEmpty(text)) return rect.X;
+            if (_g == null || string.IsNullOrEmpty(text)) return 0.0f;
+            Font font = ResolveMeasuredFont(fontSizeDip, bold, mono);
+            var formatKey = (H: StringAlignment.Near, V: StringAlignment.Center, NoWrap: true);
+            if (!_formatCache.TryGetValue(formatKey, out StringFormat sf))
+            {
+                sf = new StringFormat
+                {
+                    Alignment = StringAlignment.Near,
+                    LineAlignment = StringAlignment.Center,
+                    Trimming = StringTrimming.EllipsisCharacter,
+                    FormatFlags = StringFormatFlags.NoWrap
+                };
+                _formatCache[formatKey] = sf;
+            }
+            return MathF.Ceiling(_g.MeasureString(text, font, int.MaxValue, sf).Width) + 2.0f;
+        }
+
+        private Font ResolveMeasuredFont(float fontSizeDip, bool bold, bool mono)
+        {
             float scale = Math.Clamp(GlobalAppState.Instance.Settings.TextScale, 0.85f, 1.5f);
-            float surfaceDpi = _g.DpiY > 1.0f ? _g.DpiY : 96.0f;
+            float surfaceDpi = _g != null && _g.DpiY > 1.0f ? _g.DpiY : 96.0f;
             float dipToPoints = UiFonts.IsGeist ? 0.77f : 0.80f;
             float effectiveDip = fontSizeDip < 11.0f ? (fontSizeDip * 1.08f) : fontSizeDip;
             float sz = Math.Max(7.5f, effectiveDip * scale * Math.Clamp(TextScaleMultiplier, 0.72f, 2.2f) * dipToPoints * (96.0f / surfaceDpi));
@@ -971,9 +989,21 @@ namespace OpenPixel.Rendering
             var fontKey = (FontIndex: activeFontIdx, Mono: mono, Size: MathF.Round(sz * 10.0f) / 10.0f, Bold: bold);
             if (!_fontCache.TryGetValue(fontKey, out Font font))
             {
+                if (_fontCache.Count >= 96)
+                {
+                    foreach (Font cached in _fontCache.Values) cached.Dispose();
+                    _fontCache.Clear();
+                }
                 font = UiFonts.Get(fontKey.Size, bold, mono);
                 _fontCache[fontKey] = font;
             }
+            return font;
+        }
+
+        public float MeasureTextEndX(string text, RectangleF rect, float fontSizeDip, bool bold = false, bool mono = false)
+        {
+            if (_g == null || string.IsNullOrEmpty(text)) return rect.X;
+            Font font = ResolveMeasuredFont(fontSizeDip, bold, mono);
             using var sf = new StringFormat(StringFormat.GenericTypographic)
             {
                 FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces
@@ -1334,6 +1364,31 @@ namespace OpenPixel.Rendering
                                  cx + MathF.Cos(a) * r * 0.85f, cy + MathF.Sin(a) * r * 0.85f, color, strokeWidth);
                     }
                     break;
+                case "cloud":
+                {
+                    using var cp = new GraphicsPath();
+                    cp.AddArc(cx - r * 0.82f, cy - r * 0.05f, r * 0.72f, r * 0.72f, 90, 180);
+                    cp.AddArc(cx - r * 0.44f, cy - r * 0.56f, r * 0.96f, r * 0.96f, 185, 165);
+                    cp.AddArc(cx + r * 0.22f, cy - r * 0.02f, r * 0.62f, r * 0.68f, 270, 180);
+                    cp.CloseFigure();
+                    _paintPen.Color = ApplyOpacity(color);
+                    _paintPen.Width = strokeWidth;
+                    _g.DrawPath(_paintPen, cp);
+                    break;
+                }
+                case "cloud-sun":
+                {
+                    DrawCircle(cx + r * 0.34f, cy - r * 0.30f, r * 0.28f, color, strokeWidth);
+                    using var cp = new GraphicsPath();
+                    cp.AddArc(cx - r * 0.82f, cy - r * 0.02f, r * 0.68f, r * 0.68f, 90, 180);
+                    cp.AddArc(cx - r * 0.48f, cy - r * 0.44f, r * 0.86f, r * 0.86f, 185, 165);
+                    cp.AddArc(cx + r * 0.14f, cy + r * 0.02f, r * 0.58f, r * 0.62f, 270, 180);
+                    cp.CloseFigure();
+                    _paintPen.Color = ApplyOpacity(color);
+                    _paintPen.Width = strokeWidth;
+                    _g.DrawPath(_paintPen, cp);
+                    break;
+                }
                 case "calendar":
                     DrawRoundedRect(new RectangleF(cx - r * 0.75f, cy - r * 0.60f, r * 1.50f, r * 1.35f), 2.5f, color, strokeWidth);
                     DrawLine(cx - r * 0.75f, cy - r * 0.15f, cx + r * 0.75f, cy - r * 0.15f, color, strokeWidth);
@@ -1480,6 +1535,10 @@ namespace OpenPixel.Rendering
                 case "chevron-right":
                     DrawLine(cx - r * 0.22f, cy - r * 0.5f, cx + r * 0.3f, cy, color, strokeWidth);
                     DrawLine(cx + r * 0.3f, cy, cx - r * 0.22f, cy + r * 0.5f, color, strokeWidth);
+                    break;
+                case "chevron-left":
+                    DrawLine(cx + r * 0.22f, cy - r * 0.5f, cx - r * 0.3f, cy, color, strokeWidth);
+                    DrawLine(cx - r * 0.3f, cy, cx + r * 0.22f, cy + r * 0.5f, color, strokeWidth);
                     break;
                 case "chevron-up":
                     DrawLine(cx - r * 0.5f, cy + r * 0.18f, cx, cy - r * 0.32f, color, strokeWidth);

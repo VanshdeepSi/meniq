@@ -783,9 +783,10 @@ namespace OpenPixel
                     _state.ShownPanel = _state.ActivePanel;
                     _state.PanelSpring.Snap(100.0f);
                 }
-                float targetH = ThemeSpec.GetExpandedHeight(_state.ShownPanel)
-                              + (_state.ShownPanel == PanelId.Music && _state.ShowLyricsInIsland ? 76.0f : 0.0f);
+                IslandTabsRenderer.GetTargetCardSize(_state, _state.ShownPanel, out float targetW, out float targetH);
+                _state.CardWidthSpring.SetTarget(targetW, _state.Settings.ReduceMotion);
                 _state.CardHeightSpring.SetTarget(targetH, _state.Settings.ReduceMotion);
+                _state.TabBarEnsureVisible = true;
                 _state.IslandOpen = true;
                 _state.OpenSpring.SetTarget(100.0f, _state.Settings.ReduceMotion);
                 _state.FadeSpring.SetTarget(100.0f, _state.Settings.ReduceMotion);
@@ -865,15 +866,7 @@ namespace OpenPixel
                 if (_state.ActivePanel != _state.ShownPanel && _state.PanelSpring.Value < 18.0f)
                 {
                     _state.ShownPanel = _state.ActivePanel;
-                    float targetW = _state.ShownPanel switch
-                    {
-                        PanelId.Terminal => DipMetrics.CardWTerminal,
-                        PanelId.GitHub => DipMetrics.CardWGitHub,
-                        PanelId.Music when _state.ShowLyricsInIsland => 560.0f,
-                        _ => 492.0f
-                    };
-                    float targetH = ThemeSpec.GetExpandedHeight(_state.ShownPanel)
-                                  + (_state.ShownPanel == PanelId.Music && _state.ShowLyricsInIsland ? 140.0f : 0.0f);
+                    IslandTabsRenderer.GetTargetCardSize(_state, _state.ShownPanel, out float targetW, out float targetH);
                     _state.CardWidthSpring.SetTarget(targetW, red);
                     _state.CardHeightSpring.SetTarget(targetH, red);
                     _state.PanelSpring.SetTarget(100.0f, red);
@@ -991,6 +984,12 @@ namespace OpenPixel
                 moving |= _state.PillHeightSpring.Step(dt, in pillMorphSpec, speed, red);
                 _state.ToastSpring.SetTarget(_state.ToastActive ? 100.0f : 0.0f, red);
                 moving |= _state.ToastSpring.Step(dt, in SpringPresets.Fade, speed, red);
+                if (_state.TabPillInitialized)
+                {
+                    var tabPillSpec = new SpringSpec(420.0f, 36.0f, 1.0f);
+                    moving |= _state.TabPillXSpring.Step(dt, in tabPillSpec, speed, red);
+                    moving |= _state.TabPillWSpring.Step(dt, in tabPillSpec, speed, red);
+                }
                 moving |= _state.IsThemeBlending;
 
                 float hoverLerp = red ? 1.0f : 1.0f - MathF.Exp(-dt * 12.0f * speed);
@@ -1230,12 +1229,27 @@ namespace OpenPixel
         protected override void WndProc(ref Message m)
         {
             const int WM_NCHITTEST = 0x0084;
+            const int WM_MOUSEHWHEEL = 0x020E;
             const int WM_DEVICECHANGE = 0x0219;
             const int WM_DROPFILES = 0x0233;
             const int WM_HOTKEY = 0x0312;
             const int WM_CLIPBOARDUPDATE = 0x031D;
             const int HTTRANSPARENT = -1;
             const int HTCLIENT = 1;
+
+            if (m.Msg == WM_MOUSEHWHEEL && _state.IslandOpen)
+            {
+                int delta = (short)(((long)m.WParam >> 16) & 0xFFFF);
+                if (delta != 0)
+                {
+                    // Tilt/swipe right (+delta) -> next tab (+1), left (-delta) -> previous tab (-1)
+                    if (HandleTabWheelDelta(delta, forceTabCycle: true, isHorizontal: true))
+                    {
+                        m.Result = IntPtr.Zero;
+                        return;
+                    }
+                }
+            }
 
             if (m.Msg == WM_DEVICECHANGE)
             {
@@ -1584,6 +1598,28 @@ namespace OpenPixel
                     return true;
                 }
             }
+            if (_state.IslandOpen)
+            {
+                if (keyData == (Keys.Control | Keys.Tab))
+                {
+                    CycleIslandTab(1);
+                    return true;
+                }
+                if (keyData == (Keys.Control | Keys.Shift | Keys.Tab))
+                {
+                    CycleIslandTab(-1);
+                    return true;
+                }
+                if ((keyData & Keys.Modifiers) == Keys.Alt && !_state.InlineInputActive && !_state.ReminderComposerOpen)
+                {
+                    Keys kc = keyData & Keys.KeyCode;
+                    int slot = kc >= Keys.D1 && kc <= Keys.D9
+                        ? (kc - Keys.D1)
+                        : (kc >= Keys.NumPad1 && kc <= Keys.NumPad9 ? (kc - Keys.NumPad1) : -1);
+                    if (slot >= 0 && SelectIslandTabByIndex(slot))
+                        return true;
+                }
+            }
             if (keyData == (Keys.Control | Keys.C) && _state.IslandOpen && _state.ActivePanel == PanelId.Shelf && _state.ShelfFiles.Count > 0)
             {
                 if (WindowsSystemHooks.CopyShelfSelectionToClipboard(_state))
@@ -1698,7 +1734,7 @@ namespace OpenPixel
                             else
                             {
                                 IslandTabsRenderer.ComputeCurrentIslandGeometry(_state, Width, out float il, out float it, out float iw, out float ih, out _);
-                                RectangleF[] wSlots = IslandTabsRenderer.GetIslandWidgetSlotRects(il + 18.0f, it + 32.0f, iw - 36.0f, ih);
+                                RectangleF[] wSlots = IslandTabsRenderer.GetIslandWidgetSlotRects(il + 18.0f, it + 42.0f, iw - 36.0f, ih, includeHeaderOffset: !_state.Settings.WidgetsTabbedMode);
                                 for (int si = 0; si < wSlots.Length && si < chosen.Count; ++si)
                                 {
                                     if (wSlots[si].Contains(e.X, e.Y))
@@ -1734,15 +1770,18 @@ namespace OpenPixel
             }
             else
             {
+                string clickedId = _renderer.HoverId(e.X, e.Y) ?? "";
                 try
                 {
                     bool hitScrub = _state.ActivePanel == PanelId.Music &&
-                                    string.Equals(_renderer.HoverId(e.X, e.Y), "music-scrub", StringComparison.Ordinal);
+                                    string.Equals(clickedId, "music-scrub", StringComparison.Ordinal);
                     if (_renderer.DispatchClick(e.X, e.Y) && hitScrub)
                         _pendingMusicSeek = true;
                 }
                 catch { /* island actions must never crash the host */ }
-                if (_state.ReminderComposerOpen || _state.InlineInputActive)
+                if (_state.ReminderComposerOpen || _state.InlineInputActive ||
+                    clickedId.StartsWith("tab-", StringComparison.Ordinal) ||
+                    clickedId.StartsWith("pinw-", StringComparison.Ordinal))
                 {
                     try { Win32Layered.SetForegroundWindow(Handle); Activate(); Focus(); } catch { }
                 }
@@ -1756,15 +1795,92 @@ namespace OpenPixel
         private long _lastTabWheelMs;
         private long _lastTabSwitchMs;
 
+        private bool HandleTabWheelDelta(int delta, bool forceTabCycle, bool isHorizontal = false)
+        {
+            if (!_state.IslandOpen || delta == 0) return false;
+            float speed = Math.Clamp(_state.Settings.TabScrollSpeed, 0.25f, 2.0f);
+            long nowMs = ConfigManager.GetTickMs();
+            int cooldownMs = Math.Clamp((int)MathF.Round(115.0f / speed), 40, 320);
+
+            if (nowMs - _lastTabWheelMs > 350 || (_tabWheelAccum != 0 && Math.Sign(_tabWheelAccum) != Math.Sign(delta)))
+                _tabWheelAccum = 0;
+            _lastTabWheelMs = nowMs;
+
+            if (nowMs - _lastTabSwitchMs < cooldownMs)
+            {
+                _tabWheelAccum = 0;
+                return false;
+            }
+
+            _tabWheelAccum += delta;
+            if (Math.Abs(_tabWheelAccum) < 100)
+                return forceTabCycle;
+
+            int step = isHorizontal ? (_tabWheelAccum > 0 ? 1 : -1) : (_tabWheelAccum < 0 ? 1 : -1);
+            _tabWheelAccum = 0;
+            _lastTabSwitchMs = nowMs;
+            return CycleIslandTab(step);
+        }
+
+        private bool CycleIslandTab(int step)
+        {
+            var order = _state.Settings.PanelOrder;
+            var pinned = _state.Settings.PinnedNotchWidgets;
+            int baseCount = order?.Count ?? 0;
+            int pinCount = pinned?.Count ?? 0;
+            int total = baseCount + pinCount;
+            if (total <= 1) return false;
+
+            int curIdx = -1;
+            if (_state.ActivePanel == PanelId.Widgets && !string.IsNullOrEmpty(_state.ActivePinnedWidgetId) && pinned != null)
+            {
+                int pIdx = pinned.FindIndex(w => string.Equals(w, _state.ActivePinnedWidgetId, StringComparison.OrdinalIgnoreCase));
+                if (pIdx >= 0) curIdx = baseCount + pIdx;
+            }
+            if (curIdx < 0 && order != null)
+                curIdx = order.IndexOf(_state.ActivePanel);
+            if (curIdx < 0) curIdx = 0;
+
+            int nextIdx = (curIdx + step + total) % total;
+            return SelectIslandTabByIndex(nextIdx);
+        }
+
+        private bool SelectIslandTabByIndex(int idx)
+        {
+            var order = _state.Settings.PanelOrder;
+            var pinned = _state.Settings.PinnedNotchWidgets;
+            int baseCount = order?.Count ?? 0;
+            int pinCount = pinned?.Count ?? 0;
+            int total = baseCount + pinCount;
+            if (idx < 0 || idx >= total) return false;
+
+            lock (_state.SyncRoot)
+            {
+                if (idx < baseCount && order != null)
+                {
+                    _state.ShowCalendarInIsland = false;
+                    _state.SelectPanel(order[idx]);
+                }
+                else if (pinned != null && idx - baseCount < pinned.Count)
+                {
+                    _state.SelectPinnedWidget(pinned[idx - baseCount]);
+                }
+            }
+            StartAnimTimer();
+            StepSpringsAndRender();
+            return true;
+        }
+
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             if (_state.IslandOpen && e.Delta != 0)
             {
                 float dipX = e.X / Math.Max(1.0f, _renderer.DpiScale);
                 float dipY = e.Y / Math.Max(1.0f, _renderer.DpiScale);
-                bool inTabBar = dipY <= (_state.Settings.TopEdgeDistanceDip + 58.0f);
+                bool shiftHeld = (ModifierKeys & Keys.Shift) != 0;
+                bool inTabBar = _state.TabBarViewportRect.Contains(dipX, dipY) || dipY <= (_state.Settings.TopEdgeDistanceDip + 46.0f);
 
-                if (!inTabBar)
+                if (!inTabBar && !shiftHeld)
                 {
                     if (_state.ActivePanel == PanelId.AiChat && _state.AiChatMessages.Count > 4)
                     {
@@ -1805,67 +1921,9 @@ namespace OpenPixel
                     }
                 }
 
-                // Scroll wheel over the tab bar (or any non-scrollable tab) cycles cleanly through all notch tabs + pinned widgets.
-                // Standard notched wheels (|Delta| >= 120) always advance 1 tab per notch (never frozen by sub-threshold math),
-                // paced smoothly by TabScrollSpeed cooldown so fast wheels & precision trackpads feel silky and wrap instantly.
-                float speed = Math.Clamp(_state.Settings.TabScrollSpeed, 0.25f, 2.0f);
-                long nowMs = ConfigManager.GetTickMs();
-                int cooldownMs = Math.Clamp((int)MathF.Round(115.0f / speed), 40, 320);
-
-                if (nowMs - _lastTabWheelMs > 350 || (_tabWheelAccum != 0 && Math.Sign(_tabWheelAccum) != Math.Sign(e.Delta)))
-                    _tabWheelAccum = 0;
-                _lastTabWheelMs = nowMs;
-
-                if (nowMs - _lastTabSwitchMs < cooldownMs)
-                {
-                    _tabWheelAccum = 0;
+                // Shift+Wheel over body maps tilt direction identically to horizontal wheel
+                if (HandleTabWheelDelta(e.Delta, forceTabCycle: inTabBar || shiftHeld, isHorizontal: false))
                     return;
-                }
-
-                _tabWheelAccum += e.Delta;
-                if (Math.Abs(_tabWheelAccum) < 100)
-                    return;
-
-                int step = _tabWheelAccum < 0 ? 1 : -1;
-                _tabWheelAccum = 0;
-                _lastTabSwitchMs = nowMs;
-
-                var order = _state.Settings.PanelOrder;
-                var pinned = _state.Settings.PinnedNotchWidgets;
-                int baseCount = order?.Count ?? 0;
-                int pinCount = pinned?.Count ?? 0;
-                int total = baseCount + pinCount;
-                if (total > 1)
-                {
-                    int curIdx = -1;
-                    if (_state.ActivePanel == PanelId.Widgets && !string.IsNullOrEmpty(_state.ActivePinnedWidgetId) && pinned != null)
-                    {
-                        int pIdx = pinned.FindIndex(w => string.Equals(w, _state.ActivePinnedWidgetId, StringComparison.OrdinalIgnoreCase));
-                        if (pIdx >= 0) curIdx = baseCount + pIdx;
-                    }
-                    if (curIdx < 0 && order != null)
-                    {
-                        curIdx = order.IndexOf(_state.ActivePanel);
-                    }
-                    if (curIdx < 0) curIdx = 0;
-
-                    int nextIdx = (curIdx + step + total) % total;
-                    lock (_state.SyncRoot)
-                    {
-                        if (nextIdx < baseCount && order != null)
-                        {
-                            _state.ShowCalendarInIsland = false;
-                            _state.SelectPanel(order[nextIdx]);
-                        }
-                        else if (pinned != null && nextIdx - baseCount < pinned.Count)
-                        {
-                            _state.SelectPinnedWidget(pinned[nextIdx - baseCount]);
-                        }
-                    }
-                    StartAnimTimer();
-                    StepSpringsAndRender();
-                    return;
-                }
             }
             base.OnMouseWheel(e);
         }

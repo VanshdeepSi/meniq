@@ -17,24 +17,24 @@ namespace OpenPixel.Core
         public const float TopOffsetIsland = 6.0f;
         public const float TopOffsetNotch = 0.0f;
 
-        public const float HMusic = 178.0f;
-        public const float HChat = 172.0f;
-        public const float HShelf = 212.0f;
-        public const float HLauncher = 192.0f;
-        public const float HCalls = 204.0f;
-        public const float HWidgets = 228.0f;
-        public const float HClipboard = 228.0f;
-        public const float HControls = 238.0f;
-        public const float HNotifications = 262.0f;
-        public const float HWeb = 248.0f;
-        public const float HTerminal = 390.0f;
+        public const float HMusic = 190.0f;
+        public const float HChat = 184.0f;
+        public const float HShelf = 224.0f;
+        public const float HLauncher = 204.0f;
+        public const float HCalls = 216.0f;
+        public const float HWidgets = 252.0f;
+        public const float HClipboard = 240.0f;
+        public const float HControls = 250.0f;
+        public const float HNotifications = 274.0f;
+        public const float HWeb = 262.0f;
+        public const float HTerminal = 402.0f;
         public const float HGitHub = 296.0f;
-        public const float HAiChat = 344.0f;
-        public const float HAiUsage = 308.0f;
-        public const float HDiscord = 268.0f;
-        public const float HFiles = 300.0f;
-        public const float HWallpapers = 300.0f;
-        public const float HMemory = 308.0f;
+        public const float HAiChat = 356.0f;
+        public const float HAiUsage = 320.0f;
+        public const float HDiscord = 282.0f;
+        public const float HFiles = 318.0f;
+        public const float HWallpapers = 316.0f;
+        public const float HMemory = 324.0f;
     }
 
     public enum IslandShape { Island = 0, Notch = 1 }
@@ -424,7 +424,7 @@ namespace OpenPixel.Core
             PanelId.Controls => DipMetrics.HControls,
             PanelId.Launcher => DipMetrics.HLauncher,
             PanelId.Calls => DipMetrics.HCalls,
-            PanelId.PhoneDeck => 218.0f,
+            PanelId.PhoneDeck => 230.0f,
             PanelId.Terminal => DipMetrics.HTerminal,
             PanelId.GitHub => DipMetrics.HGitHub,
             PanelId.AiChat => DipMetrics.HAiChat,
@@ -435,6 +435,25 @@ namespace OpenPixel.Core
             PanelId.Memory => DipMetrics.HMemory,
             _ => DipMetrics.HMusic
         };
+
+        /// <summary>
+        /// Computes dynamic expanded notch height for the current state (eliminating empty voids in dynamic panels like GitHub).
+        /// </summary>
+        public static float ComputeDynamicGitHubHeight(bool showReposView, bool hasUser, bool loadingInitial, bool hasError, int repoCount, int pinnedCount)
+        {
+            if (string.IsNullOrWhiteSpace(hasUser ? "u" : "") || !hasUser)
+                return 252.0f;
+            if (showReposView)
+            {
+                if (loadingInitial || repoCount == 0) return 240.0f;
+                int rows = Math.Min(4, repoCount);
+                return Math.Clamp(116.0f + rows * 43.0f, 200.0f, 304.0f);
+            }
+            if (hasError)
+                return 256.0f;
+            // Graph view: compact when no pinned repos are rendered below stats, expanded when pinned strip is shown
+            return pinnedCount > 0 ? 296.0f : 250.0f;
+        }
     }
 
     // ========================================================================

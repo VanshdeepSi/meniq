@@ -482,6 +482,16 @@ namespace OpenPixel.Core
         public long HoveredHitSinceMs = 0;
         public RectangleF HoveredHitRect = RectangleF.Empty;
 
+        // Top nav sliding Liquid Glass highlight pill springs + horizontal scroll state
+        public readonly Spring TabPillXSpring = new(0.0f);
+        public readonly Spring TabPillWSpring = new(32.0f);
+        public bool TabPillInitialized = false;
+        public float TabBarScrollOffset = 0.0f;
+        public float TabBarMaxScroll = 0.0f;
+        public bool TabBarEnsureVisible = false;
+        public string LastRenderedNavHitId = "";
+        public RectangleF TabBarViewportRect = RectangleF.Empty;
+
         public void SelectPanel(PanelId pid)
         {
             ActivePinnedWidgetId = "";
@@ -491,11 +501,12 @@ namespace OpenPixel.Core
             InlineInputKind = NotchInputKind.None;
             PreviousPanel = ActivePanel;
             ActivePanel = pid;
+            TabBarEnsureVisible = true;
             if (Settings.ReduceMotion)
             {
                 ShownPanel = pid;
                 PanelSpring.Snap(100.0f);
-                float h = ThemeSpec.GetExpandedHeight(pid) + (pid == PanelId.Music && ShowLyricsInIsland ? 76.0f : 0.0f);
+                float h = ThemeSpec.GetExpandedHeight(pid) + (pid == PanelId.Music && ShowLyricsInIsland ? 140.0f : 0.0f);
                 CardHeightSpring.Snap(h);
             }
             else
@@ -516,6 +527,7 @@ namespace OpenPixel.Core
             PreviousPanel = ActivePanel;
             ActivePanel = PanelId.Widgets;
             ActivePinnedWidgetId = widgetId;
+            TabBarEnsureVisible = true;
             ShowCalendarInIsland = false;
             ShowRemindersInWidgets = false;
             if (Settings.ReduceMotion)

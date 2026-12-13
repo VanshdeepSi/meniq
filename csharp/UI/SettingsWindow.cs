@@ -177,7 +177,7 @@ namespace OpenPixel.UI
             new("Show song title in closed island", "Display track name between cover art and equalizer bars", SettingsCategory.Island, "song title track name closed pill"),
             new("Show live lyrics on resting notch", "Display synced Spotify lyrics directly on the resting notch", SettingsCategory.Island, "lyrics spotify resting notch live"),
             new("Screenshot mode & Privacy", "Lock notch open (Ctrl+Alt+P), mockup music, or hide from screenshots/OBS", SettingsCategory.Island, "screenshot privacy hide obs discord lock open mockup"),
-            new("Notch modules (Reorder & Toggle)", "Enable, disable, and drag-reorder tabs in the notch", SettingsCategory.Island, "modules tabs reorder drag calendar focus weather stocks notes todo ram storage terminal"),
+            new("Customize Notch Tabs (Reorder & Hide)", "Show, hide, and drag-reorder tabs in the notch navigation bar (Alt+1-9 / Ctrl+Tab)", SettingsCategory.Island, "customize notch tabs modules reorder hide show drag calendar focus weather todo ram storage terminal"),
 
             // Notifications
             new("Notifications in the island", "Show incoming Windows & phone notifications in the notch", SettingsCategory.Panels, "notifications alerts banner popup toast"),
@@ -1476,7 +1476,7 @@ namespace OpenPixel.UI
                             });
 
                         py += 8.0f;
-                        Section("NOTCH MODULES (REORDER & TOGGLE)", paneX, ref py, contentTheme);
+                        Section("CUSTOMIZE NOTCH TABS (REORDER & HIDE)", paneX, ref py, contentTheme);
                         var modLookup = new Dictionary<PanelId, (string Name, string Sub)>
                         {
                             [PanelId.Music]         = ("Music",         "Now playing controls, album art & synced lyrics"),
@@ -1491,12 +1491,13 @@ namespace OpenPixel.UI
                             [PanelId.PhoneDeck]     = ("Phone Deck",    "QR pairing & phone companion"),
                             [PanelId.Calls]         = ("Mic",           "Microphone mute, level meter & calls"),
                             [PanelId.Memory]        = ("RAM Optimizer", "Live memory usage, per-app trim & deep RAM cleaner"),
-                            [PanelId.Terminal]      = ("Terminal",      "Expanded inline command shell (off by default)"),
-                            [PanelId.GitHub]        = ("GitHub",        "Full-year contribution graph & year switcher (off by default)"),
-                            [PanelId.AiChat]        = ("AI Assistant",  "Direct local AI chat (off by default)"),
-                            [PanelId.AiUsage]       = ("AI Usage",      "Token & usage monitor for installed AI tools (off by default)"),
-                            [PanelId.Discord]       = ("Discord",       "Discord voice & call status (off by default)"),
-                            [PanelId.Wallpapers]    = ("Wallpapers",    "Quick wallpaper controls & desktop picker (off by default)")
+                            [PanelId.Terminal]      = ("Terminal",      "Expanded inline command shell"),
+                            [PanelId.GitHub]        = ("GitHub",        "Full-year contribution graph & pinned repos"),
+                            [PanelId.AiChat]        = ("AI Assistant",  "Direct local AI chat"),
+                            [PanelId.AiUsage]       = ("AI Usage",      "Token & usage monitor for installed AI tools"),
+                            [PanelId.Discord]       = ("Discord",       "Discord voice & call status"),
+                            [PanelId.Files]         = ("File Converter","Convert images & PDFs locally"),
+                            [PanelId.Wallpapers]    = ("Wallpapers",    "Quick wallpaper controls & desktop picker")
                         };
 
                         // Build display order: enabled modules in their exact user order first, then disabled modules
@@ -1562,7 +1563,8 @@ namespace OpenPixel.UI
                                     }
 
                                     float rightPad = (on ? 126.0f : 74.0f) + (textLeft - paneX);
-                                    _renderer.DrawTextStr(info.Name, new RectangleF(textLeft, py + 6, paneW - rightPad, 20), 11.2f, true, Color.FromArgb(255, 245, 245, 247));
+                                    string nameDisp = (on && orderPos >= 0 && orderPos < 9) ? $"{info.Name}  (Alt+{orderPos + 1})" : info.Name;
+                                    _renderer.DrawTextStr(nameDisp, new RectangleF(textLeft, py + 6, paneW - rightPad, 20), 11.2f, true, Color.FromArgb(255, 245, 245, 247));
                                     _renderer.DrawTextStr(info.Sub, new RectangleF(textLeft, py + 28, paneW - rightPad, 18), 9.3f, false, Color.FromArgb(255, 152, 152, 158));
 
                                     if (on)
@@ -1605,6 +1607,7 @@ namespace OpenPixel.UI
                                         {
                                             if (s.PanelOrder.Contains(capPid))
                                             {
+                                                if (s.PanelOrder.Count <= 1) return; // Always keep at least one visible notch tab
                                                 s.PanelOrder.RemoveAll(p => p == capPid);
                                                 if (_state.ActivePanel == capPid && s.PanelOrder.Count > 0)
                                                     _state.SelectPanel(s.PanelOrder[0]);
@@ -1614,6 +1617,7 @@ namespace OpenPixel.UI
                                                 s.PanelOrder.Add(capPid);
                                             }
                                             _toggleTarget[$"mod-{capPid}"] = s.PanelOrder.Contains(capPid) ? 1.0f : 0.0f;
+                                            _state.TabBarEnsureVisible = true;
                                             ConfigManager.SaveAtomic(_state);
                                             NotifyChanged();
                                         });
@@ -1642,10 +1646,11 @@ namespace OpenPixel.UI
                             _renderer.DrawTextStr(_dragModuleSub, new RectangleF(floatRect.X + 28.0f, floatRect.Y + 28.0f, floatRect.Width - 100.0f, 18.0f),
                                 9.3f, false, Color.FromArgb(255, 178, 182, 192));
                         }
-                        SmallButton("Reset modules to defaults", paneX, py + 4.0f, 200.0f, contentTheme, () =>
+                        SmallButton("Reset notch tabs to defaults", paneX, py + 4.0f, 224.0f, contentTheme, () =>
                         {
                             s.PanelOrder = new List<PanelId>(AppSettings.DefaultPanelOrder);
                             if (!s.PanelOrder.Contains(_state.ActivePanel)) _state.SelectPanel(PanelId.Music);
+                            _state.TabBarEnsureVisible = true;
                             NotifyChanged();
                         });
                         py += 44.0f;

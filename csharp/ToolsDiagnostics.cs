@@ -195,7 +195,7 @@ namespace OpenPixel
             {
                 PanelId.Music, PanelId.Web, PanelId.Notifications, PanelId.Chat, PanelId.Shelf,
                 PanelId.Clipboard, PanelId.Widgets, PanelId.Controls, PanelId.Launcher, PanelId.PhoneDeck,
-                PanelId.Calls, PanelId.Terminal, PanelId.GitHub, PanelId.AiChat, PanelId.AiUsage,
+                PanelId.Calls, PanelId.Memory, PanelId.Terminal, PanelId.GitHub, PanelId.AiChat, PanelId.AiUsage,
                 PanelId.Discord, PanelId.Files, PanelId.Wallpapers
             };
             state.Media.HasSession = false;
@@ -283,8 +283,8 @@ namespace OpenPixel
 
             PanelId[] panels =
             {
-                PanelId.Terminal, PanelId.GitHub, PanelId.AiChat, PanelId.AiUsage,
-                PanelId.Discord, PanelId.Files, PanelId.Wallpapers
+                PanelId.PhoneDeck, PanelId.Memory, PanelId.Terminal, PanelId.GitHub, PanelId.AiChat,
+                PanelId.AiUsage, PanelId.Discord, PanelId.Files, PanelId.Wallpapers
             };
             int failedShots = 0;
             foreach (PanelId panel in panels)
@@ -296,12 +296,15 @@ namespace OpenPixel
                 state.OpenSpring.Snap(100.0f);
                 state.FadeSpring.Snap(100.0f);
                 state.NotchSpring.Snap(100.0f);
-                state.CardWidthSpring.Snap(DipMetrics.CardW);
-                state.CardHeightSpring.Snap(ThemeSpec.GetExpandedHeight(panel));
+                IslandTabsRenderer.GetTargetCardSize(state, panel, out float tw, out float th);
+                state.CardWidthSpring.Snap(tw);
+                state.CardHeightSpring.Snap(th);
 
+                int snapW = Math.Max(520, (int)MathF.Ceiling(tw) + 40);
+                int snapH = Math.Max(440, (int)MathF.Ceiling(th) + 48);
                 using var renderer = new LiquidGlassRenderer();
-                if (!renderer.BeginLayeredFrame(520, 440, 1.0f)) { ++failedShots; continue; }
-                IslandTabsRenderer.RenderIslandFrame(renderer, state, new Rectangle(1000, 0, 520, 440), 520, 440, 1.0f, () => { }, _ => { });
+                if (!renderer.BeginLayeredFrame(snapW, snapH, 1.0f)) { ++failedShots; continue; }
+                IslandTabsRenderer.RenderIslandFrame(renderer, state, new Rectangle(1000, 0, snapW, snapH), snapW, snapH, 1.0f, () => { }, _ => { });
                 renderer.EndLayeredFrame(IntPtr.Zero, new Point(1000, 0), 255);
                 string path = Path.Combine(dir, panel.ToString().ToLowerInvariant() + ".png");
                 if (!renderer.SaveSurfacePng(path)) ++failedShots;
@@ -316,14 +319,16 @@ namespace OpenPixel
             state.OpenSpring.Snap(100.0f);
             state.FadeSpring.Snap(100.0f);
             state.NotchSpring.Snap(100.0f);
-            state.CardWidthSpring.Snap(DipMetrics.CardW);
-            state.CardHeightSpring.Snap(ThemeSpec.GetExpandedHeight(PanelId.GitHub));
+            IslandTabsRenderer.GetTargetCardSize(state, PanelId.GitHub, out float gtw, out float gth);
+            state.CardWidthSpring.Snap(gtw);
+            state.CardHeightSpring.Snap(gth);
             using (var compactRenderer = new LiquidGlassRenderer())
             {
-                if (!compactRenderer.BeginLayeredFrame(520, 440, 1.0f)) ++failedShots;
+                int cw = Math.Max(520, (int)MathF.Ceiling(gtw) + 60);
+                if (!compactRenderer.BeginLayeredFrame(cw, 440, 1.0f)) ++failedShots;
                 else
                 {
-                    IslandTabsRenderer.RenderIslandFrame(compactRenderer, state, new Rectangle(1000, 0, 520, 440), 520, 440, 1.0f, () => { }, _ => { });
+                    IslandTabsRenderer.RenderIslandFrame(compactRenderer, state, new Rectangle(1000, 0, cw, 440), cw, 440, 1.0f, () => { }, _ => { });
                     compactRenderer.EndLayeredFrame(IntPtr.Zero, new Point(1000, 0), 255);
                     string compactPath = Path.Combine(dir, "compact.png");
                     if (!compactRenderer.SaveSurfacePng(compactPath)) ++failedShots;
