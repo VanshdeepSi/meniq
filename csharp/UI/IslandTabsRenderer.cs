@@ -2913,7 +2913,9 @@ namespace OpenPixel.UI
                         ("Snippets", ClipboardCategory.Snippets)
                     };
                     float clearChipW = MeasureButtonWidth(r, state, "Clear", 11.4f, false, 16.0f, 48.0f, 88.0f);
-                    float rightToolsW = clearChipW + 28.0f; // Clear pill + grid icon
+                    float ocrChipW = MeasureButtonWidth(r, state, "OCR", 10.6f, true, 16.0f, 42.0f, 64.0f);
+                    float pickChipW = MeasureButtonWidth(r, state, "Pick", 10.6f, true, 16.0f, 44.0f, 66.0f);
+                    float rightToolsW = clearChipW + ocrChipW + pickChipW + 38.0f;
                     float availChipsW = Math.Max(140.0f, bodyW - rightToolsW - 8.0f);
                     float chipFont = 11.4f;
                     float chipPad = 20.0f;
@@ -2957,6 +2959,18 @@ namespace OpenPixel.UI
                         });
                         chipX += cw + chipGap;
                     }
+
+                    var pickHit = new RectangleF(bodyLeft + bodyW - 26.0f - clearChipW - 6.0f - pickChipW, bodyTop - 2.0f, pickChipW, 25.0f);
+                    float pickHov = EaseHover(state, "clip-pick", r.IsHovered(pickHit, state.PointerDipX, state.PointerDipY));
+                    r.FillRoundedRect(pickHit, 12.5f, Color.FromArgb((int)(20 + 22 * pickHov), 255, 255, 255));
+                    r.DrawTextStr("Pick", pickHit, 10.4f, true, theme.Accent, hAlign: StringAlignment.Center);
+                    r.AddHitRegion("clip-pick", pickHit, () => WindowsSystemHooks.LaunchInteractiveColorLoupe(state));
+
+                    var ocrHit = new RectangleF(pickHit.X - 6.0f - ocrChipW, bodyTop - 2.0f, ocrChipW, 25.0f);
+                    float ocrHov = EaseHover(state, "clip-ocr", r.IsHovered(ocrHit, state.PointerDipX, state.PointerDipY));
+                    r.FillRoundedRect(ocrHit, 12.5f, Color.FromArgb((int)(20 + 22 * ocrHov), 255, 255, 255));
+                    r.DrawTextStr("OCR", ocrHit, 10.4f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
+                    r.AddHitRegion("clip-ocr", ocrHit, () => WindowsSystemHooks.CaptureOcrTextSnip(state));
 
                     var clearHit = new RectangleF(bodyLeft + bodyW - 26.0f - clearChipW, bodyTop - 2.0f, clearChipW, 25.0f);
                     float clipClrHov = EaseHover(state, "clip-clear", r.IsHovered(clearHit, state.PointerDipX, state.PointerDipY));
@@ -3159,8 +3173,63 @@ namespace OpenPixel.UI
                         string footer = item.Category == ClipboardCategory.Images
                             ? imageDims
                             : (!string.IsNullOrWhiteSpace(item.SourceInfo) ? item.SourceInfo : $"{(item.Text?.Length ?? 0)} chars");
-                        r.DrawTextStr(footer, new RectangleF(card.X + 12.0f, card.Bottom - 20.0f, card.Width - 24.0f, 17.0f), 11.2f, false,
-                            item.Category == ClipboardCategory.Images ? theme.TextPrimary : theme.TextMuted);
+                        bool showChips = (item.Category == ClipboardCategory.Text || item.Category == ClipboardCategory.Links || item.Category == ClipboardCategory.Snippets)
+                                         && !string.IsNullOrWhiteSpace(item.Text)
+                                         && (cHov > 0.15f || item.IsCurrent);
+                        if (showChips)
+                        {
+                            string rawTxt = item.Text ?? "";
+                            string[] chipLbls = { "Plain", "JSON", "Phone", item.IsPinned ? "Unpin" : "Pin" };
+                            float chW = (card.Width - 18.0f - 9.0f) / 4.0f;
+                            for (int ci = 0; ci < 4; ++ci)
+                            {
+                                var cr = new RectangleF(card.X + 9.0f + ci * (chW + 3.0f), card.Bottom - 23.0f, chW, 18.0f);
+                                float sHov = EaseHover(state, $"clip-act-{i}-{ci}", r.IsHovered(cr, state.PointerDipX, state.PointerDipY));
+                                r.FillRoundedRect(cr, 6.0f, Color.FromArgb((int)(34 + 26 * sHov), 255, 255, 255));
+                                r.DrawTextStr(chipLbls[ci], cr, 8.2f, true, ci == 2 ? theme.Accent : theme.TextPrimary, hAlign: StringAlignment.Center);
+                                int capAction = ci;
+                                ClipboardEntry capEntry = item;
+                                r.AddHitRegion($"clip-act-{i}-{ci}", cr, () =>
+                                {
+                                    if (capAction == 0) // Plain text
+                                    {
+                                        string plain = System.Text.RegularExpressions.Regex.Replace(rawTxt, @"\s+", " ").Trim();
+                                        try { WindowsSystemHooks.SuppressNextClipboardUpdate(600); Clipboard.SetText(plain); } catch { }
+                                    }
+                                    else if (capAction == 1) // Format JSON
+                                    {
+                                        try
+                                        {
+                                            using var jdoc = System.Text.Json.JsonDocument.Parse(rawTxt);
+                                            string pretty = System.Text.Json.JsonSerializer.Serialize(jdoc.RootElement, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                                            WindowsSystemHooks.SuppressNextClipboardUpdate(600);
+                                            Clipboard.SetText(pretty);
+                                            capEntry.Text = pretty;
+                                            capEntry.Preview = pretty.Length > 72 ? pretty.Substring(0, 72) : pretty;
+                                        }
+                                        catch { }
+                                    }
+                                    else if (capAction == 2) // Push to Phone
+                                    {
+                                        WindowsSystemHooks.RecordPhoneClipboardText(state, rawTxt, ConfigManager.GetTickMs());
+                                        MeniqLinkProtocol.BroadcastSnapshot(state, "clipboard");
+                                    }
+                                    else // Pin / Unpin
+                                    {
+                                        capEntry.IsPinned = !capEntry.IsPinned;
+                                        ConfigManager.FlushPersistentCollectionsIfChanged(state);
+                                    }
+                                    _clipCopiedEntry = capEntry;
+                                    _clipCopiedUntilMs = ConfigManager.GetTickMs() + 1200;
+                                    WindowsSystemHooks.RequestUiWake();
+                                });
+                            }
+                        }
+                        else
+                        {
+                            r.DrawTextStr(footer, new RectangleF(card.X + 12.0f, card.Bottom - 20.0f, card.Width - 24.0f, 17.0f), 11.2f, false,
+                                item.Category == ClipboardCategory.Images ? theme.TextPrimary : theme.TextMuted);
+                        }
 
                         if (item.IsCurrent)
                         {
@@ -5230,6 +5299,20 @@ namespace OpenPixel.UI
                         state.FocusTimerTotalMin = Math.Min(90, state.FocusTimerTotalMin + 5);
                         if (!state.FocusTimerRunning) state.FocusTimerRemainingSec = state.FocusTimerTotalMin * 60;
                     });
+
+                    var ambMode = AmbientSoundService.CurrentMode;
+                    float ambX = plusRect.Right + fBtnGap;
+                    float ambW = Math.Max(42.0f, t.Right - ambX - 8.0f);
+                    if (ambW >= 40.0f)
+                    {
+                        var ambRect = new RectangleF(ambX, btnY - 9, ambW, 19);
+                        r.FillRoundedRect(ambRect, 6.0f, ambMode != AmbientSoundMode.Off
+                            ? Color.FromArgb(46, theme.Accent.R, theme.Accent.G, theme.Accent.B)
+                            : Color.FromArgb(24, 255, 255, 255));
+                        r.DrawTextStr(ambMode == AmbientSoundMode.Off ? "Sound" : AmbientSoundService.DisplayName(ambMode),
+                            ambRect, 8.6f, true, ambMode != AmbientSoundMode.Off ? theme.Accent : theme.TextMuted, hAlign: StringAlignment.Center);
+                        r.AddHitRegion("w-focus-amb", ambRect, () => AmbientSoundService.CycleMode());
+                    }
                     break;
                 }
 

@@ -87,6 +87,8 @@ namespace OpenPixel
         private const int HK_RADIAL_SECRET = 1009;
         private const int HK_QUICK_START  = 1010; // Alt+Space (customizable)
         private const int HK_SLOT_BASE    = 1011; // Ctrl+Alt+1..6
+        private const int HK_OCR_SNIP     = 1018; // Ctrl+Shift+O
+        private const int HK_COLOR_LOUPE  = 1019; // Ctrl+Shift+C
 
         public IslandMainForm(bool forceOnboarding = false)
         {
@@ -582,6 +584,8 @@ namespace OpenPixel
         {
             for (int id = HK_OPEN_ISLAND; id <= HK_QUICK_START; ++id)
                 Win32Layered.UnregisterHotKey(Handle, id);
+            Win32Layered.UnregisterHotKey(Handle, HK_OCR_SNIP);
+            Win32Layered.UnregisterHotKey(Handle, HK_COLOR_LOUPE);
             var s = _state.Settings;
             void Reg(int id, string spec, uint fallbackMods, uint fallbackVk)
             {
@@ -601,6 +605,8 @@ namespace OpenPixel
             Win32Layered.RegisterHotKey(Handle, HK_RADIAL_SECRET, 0x4003, (uint)Keys.Space);
             if (s.QuickStartEnabled)
                 Reg(HK_QUICK_START, s.HotkeyQuickStart, 0x4001, (uint)Keys.Space);
+            Reg(HK_OCR_SNIP, s.HotkeyOcrSnip, 0x4006, (uint)Keys.O);
+            Win32Layered.RegisterHotKey(Handle, HK_COLOR_LOUPE, 0x4006 /* MOD_CTRL|MOD_SHIFT|MOD_NOREPEAT */, (uint)Keys.C);
         }
 
         private IntPtr _usbNotifyHandle = IntPtr.Zero;
@@ -1322,7 +1328,8 @@ namespace OpenPixel
                     else { Show(); RenderIslandNow(); }
                 }
                 else if (id == HK_SCREENSHOT) { WindowsSystemHooks.CaptureFullScreenshot(_state); RenderIslandNow(); }
-                else if (id == HK_COLOR_PICKER) { WindowsSystemHooks.PickScreenColorUnderCursor(_state); RenderIslandNow(); }
+                else if (id == HK_COLOR_PICKER || id == HK_COLOR_LOUPE) { WindowsSystemHooks.LaunchInteractiveColorLoupe(_state); RenderIslandNow(); }
+                else if (id == HK_OCR_SNIP) { WindowsSystemHooks.CaptureOcrTextSnip(_state); RenderIslandNow(); }
                 else if (id == HK_PHOTO_MODE)
                 {
                     bool nowOn;
@@ -2067,6 +2074,8 @@ namespace OpenPixel
             Win32Layered.UnregisterHotKey(Handle, HK_HIDE_ISLAND);
             Win32Layered.UnregisterHotKey(Handle, HK_SCREENSHOT);
             Win32Layered.UnregisterHotKey(Handle, HK_COLOR_PICKER);
+            Win32Layered.UnregisterHotKey(Handle, HK_OCR_SNIP);
+            Win32Layered.UnregisterHotKey(Handle, HK_COLOR_LOUPE);
             Win32Layered.UnregisterHotKey(Handle, HK_PHOTO_MODE);
             Win32Layered.UnregisterHotKey(Handle, HK_WALLPAPER_PK);
             Win32Layered.UnregisterHotKey(Handle, HK_RADIAL_SECRET);
@@ -2960,6 +2969,17 @@ namespace OpenPixel
                     ForwardCliLoopbackCommand(rel);
                     return 0;
                 }
+                if (args[i] == "--convert" && i + 1 < args.Length)
+                {
+                    startupConvertPath = args[++i];
+                }
+                if (args[i] == "--uri" && i + 1 < args.Length)
+                {
+                    string uriArg = args[++i];
+                    if (TryForwardCliLoopbackCommand("/uri?url=" + Uri.EscapeDataString(uriArg)))
+                        return 0;
+                    startupConvertPath = "URI:" + uriArg;
+                }
             }
 
             // If launched from Downloads/Desktop as a standalone single-file EXE, automatically
@@ -2974,10 +2994,11 @@ namespace OpenPixel
             WindowsSystemHooks.Initialize(state);
             PowerAndDisplayProfile.RefreshDisplayRefreshRate(state);
 
-            // Explorer's Shift-only "Convert with OpenPixel" verb hands us a file.
+            // Explorer's Shift-only "Convert with meniq" verb hands us a file.
             // Try the already-running island before opening our own loopback port,
             // otherwise we would forward the request to ourselves.
             if (!string.IsNullOrWhiteSpace(startupConvertPath) &&
+                !startupConvertPath.StartsWith("URI:", StringComparison.Ordinal) &&
                 TryForwardCliLoopbackCommand("/convert?path=" + Uri.EscapeDataString(startupConvertPath)))
             {
                 return 0;
@@ -2987,6 +3008,7 @@ namespace OpenPixel
             _ = Task.Run(() =>
             {
                 try { ConfigManager.ApplyLaunchAtStartup(state.Settings.LaunchAtStartup); } catch { }
+                try { ConfigManager.ApplyUriProtocolRegistration(); } catch { }
                 try { LocalNetworkServers.Start(state); } catch { }
             });
 
@@ -2996,10 +3018,19 @@ namespace OpenPixel
             if (!string.IsNullOrWhiteSpace(startupConvertPath))
             {
                 string convertPath = startupConvertPath;
-                mainForm.Shown += (_, __) => IslandMainForm.ShowConverterForPath(convertPath);
+                if (convertPath.StartsWith("URI:", StringComparison.Ordinal))
+                {
+                    string rawUri = convertPath.Substring(4);
+                    mainForm.Shown += (_, __) => DesktopTemplateService.InstallTemplateFromUriAsync(state, rawUri);
+                }
+                else
+                {
+                    mainForm.Shown += (_, __) => IslandMainForm.ShowConverterForPath(convertPath);
+                }
             }
             Application.Run(mainForm);
 
+            AmbientSoundService.Stop();
             LocalNetworkServers.Stop();
             MeniqTunnelAndFirewall.Shutdown(state);
             ConfigManager.SaveAtomic(state);
@@ -3577,8 +3608,11 @@ namespace OpenPixel
             // Built-in templates & compressed WebP wallpapers check
             var builtInTpls = DesktopTemplateService.GetBuiltInTemplates();
             bool wallpapersExtracted = DesktopTemplateService.BuiltInWallpapers.All(w => File.Exists(DesktopTemplateService.GetBuiltInWallpaperPath(w.FileName)));
-            Check($"Desktop Templates & Built-in Wallpapers: {builtInTpls.Count} templates & {DesktopTemplateService.BuiltInWallpapers.Length} crisp WebP assets OK",
-                builtInTpls.Count == 6 && wallpapersExtracted);
+            var moonTest = DesktopTemplateService.ComputeMoonPhase(DateTime.UtcNow);
+            ConfigManager.ApplyUriProtocolRegistration();
+            bool uriRegOk = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\meniq\shell\open\command") != null;
+            Check($"Desktop Templates, Wallpapers, Moon Phase ({moonTest.PhaseName} {moonTest.IlluminationPercent}%) & meniq:// URI protocol",
+                builtInTpls.Count == 6 && wallpapersExtracted && uriRegOk && AmbientSoundService.DisplayName(AmbientSoundMode.SoftRain) == "Rain");
 
             // Rapid 10x WorkerW + ClickThrough + Layout transition safety check
             bool rapidToggleOk = true;

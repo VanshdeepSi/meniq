@@ -893,7 +893,8 @@ namespace OpenPixel.UI
                     int tempF = (int)Math.Round(s.WeatherTempC * 9.0 / 5.0 + 32.0);
                     _renderer.DrawTextStr(city, new RectangleF(sunCx + 24.0f * k, botY + 8.0f * k, 150.0f * k, 18.0f * k),
                         11.5f * k, true, ink, hAlign: StringAlignment.Near);
-                    _renderer.DrawTextStr($"{cond} {tempF}°F", new RectangleF(sunCx + 24.0f * k, botY + 25.0f * k, 150.0f * k, 16.0f * k),
+                    var moon = DesktopTemplateService.ComputeMoonPhase(now.ToUniversalTime());
+                    _renderer.DrawTextStr($"{cond} {tempF}°F \u00B7 {moon.Glyph} {moon.IlluminationPercent}%", new RectangleF(sunCx + 24.0f * k, botY + 25.0f * k, 182.0f * k, 16.0f * k),
                         9.0f * k, false, muted, hAlign: StringAlignment.Near);
                 }
 

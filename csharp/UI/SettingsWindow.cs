@@ -4766,6 +4766,15 @@ namespace OpenPixel.UI
                         }
                     });
                 }
+                ToolPill("tpl-browse", "Browse Online Templates", false, () =>
+                {
+                    try
+                    {
+                        string hubUrl = string.IsNullOrWhiteSpace(s.MeniqHubUrl) ? "http://localhost:5173" : s.MeniqHubUrl;
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(hubUrl) { UseShellExecute = true });
+                    }
+                    catch { }
+                });
                 py = rowY + btnH + 12.0f;
             }
 

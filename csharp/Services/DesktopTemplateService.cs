@@ -493,5 +493,108 @@ namespace OpenPixel.Services
             string res = sb.ToString().Trim('-');
             return string.IsNullOrEmpty(res) ? "custom-" + DateTimeOffset.UtcNow.ToUnixTimeSeconds() : res;
         }
+
+        public static (string PhaseName, int IlluminationPercent, string Glyph) ComputeMoonPhase(DateTime utcNow)
+        {
+            // Reference New Moon: 2000-01-06 18:14 UTC
+            var refNew = new DateTime(2000, 1, 6, 18, 14, 0, DateTimeKind.Utc);
+            const double synodic = 29.53058867;
+            double days = (utcNow - refNew).TotalDays;
+            double cycle = ((days % synodic) + synodic) % synodic;
+            double phase = cycle / synodic; // 0..1
+            int illum = (int)Math.Round((1.0 - Math.Cos(phase * 2.0 * Math.PI)) * 50.0);
+
+            string name, glyph;
+            if (phase < 0.03 || phase > 0.97) { name = "New Moon"; glyph = "\uD83C\uDF11"; }
+            else if (phase < 0.22) { name = "Waxing Crescent"; glyph = "\uD83C\uDF12"; }
+            else if (phase < 0.28) { name = "First Quarter"; glyph = "\uD83C\uDF13"; }
+            else if (phase < 0.47) { name = "Waxing Gibbous"; glyph = "\uD83C\uDF14"; }
+            else if (phase < 0.53) { name = "Full Moon"; glyph = "\uD83C\uDF15"; }
+            else if (phase < 0.72) { name = "Waning Gibbous"; glyph = "\uD83C\uDF16"; }
+            else if (phase < 0.78) { name = "Last Quarter"; glyph = "\uD83C\uDF17"; }
+            else { name = "Waning Crescent"; glyph = "\uD83C\uDF18"; }
+            return (name, Math.Clamp(illum, 0, 100), glyph);
+        }
+
+        public static void InstallTemplateFromUriAsync(GlobalAppState state, string rawUri)
+        {
+            if (state == null || string.IsNullOrWhiteSpace(rawUri)) return;
+            System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    if (!Uri.TryCreate(rawUri.Trim(), UriKind.Absolute, out Uri parsed)) return;
+                    if (!string.Equals(parsed.Scheme, "meniq", StringComparison.OrdinalIgnoreCase)) return;
+
+                    var qParams = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    string q = (parsed.Query ?? "").TrimStart('?');
+                    foreach (string part in q.Split('&', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        int eq = part.IndexOf('=');
+                        if (eq <= 0) continue;
+                        qParams[Uri.UnescapeDataString(part.Substring(0, eq))] = Uri.UnescapeDataString(part.Substring(eq + 1));
+                    }
+
+                    DesktopTemplateSpec chosen = null;
+                    if (qParams.TryGetValue("url", out string tplUrl) && !string.IsNullOrWhiteSpace(tplUrl) &&
+                        (tplUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || tplUrl.StartsWith("http://localhost", StringComparison.OrdinalIgnoreCase) || tplUrl.StartsWith("http://127.0.0.1", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+                        string json = await http.GetStringAsync(tplUrl).ConfigureAwait(false);
+                        chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(json);
+                    }
+                    else if (qParams.TryGetValue("id", out string tplId) && !string.IsNullOrWhiteSpace(tplId))
+                    {
+                        foreach (var bt in GetBuiltInTemplates())
+                        {
+                            if (string.Equals(bt.Id, tplId, StringComparison.OrdinalIgnoreCase))
+                            {
+                                chosen = bt;
+                                break;
+                            }
+                        }
+                        if (chosen == null)
+                        {
+                            string hubBase = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
+                            try
+                            {
+                                using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+                                string json = await http.GetStringAsync($"{hubBase}/templates/{Uri.EscapeDataString(tplId)}.meniqtemplate").ConfigureAwait(false);
+                                chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(json);
+                            }
+                            catch { }
+                        }
+                    }
+
+                    if (chosen == null) return;
+                    if (string.IsNullOrWhiteSpace(chosen.Id)) chosen.Id = SanitizeSlug(chosen.Name);
+
+                    string safeDir = ConfigManager.GetTemplatesDirectory(state.Settings);
+                    string savedFile = Path.Combine(safeDir, SanitizeSlug(chosen.Name) + ".meniqtemplate");
+                    try { File.WriteAllText(savedFile, JsonSerializer.Serialize(chosen, JsonOpts), Encoding.UTF8); } catch { }
+
+                    ApplyTemplate(state, chosen, recordUndo: true);
+                    MeniqLinkProtocol.BroadcastSnapshot(state, "template");
+                    lock (state.SyncRoot)
+                    {
+                        long nowMs = ConfigManager.GetTickMs();
+                        state.ToastPopupType = TopPopupType.Notice;
+                        state.ToastTitle = "Template Applied";
+                        state.ToastSubtitle = chosen.Name;
+                        state.ToastAccent = Color.FromArgb(255, 43, 228, 234);
+                        state.ToastAppName = "meniq Hub";
+                        state.ToastIsReminder = false;
+                        state.ToastStartMs = nowMs;
+                        state.ToastExpireMs = nowMs + 3400;
+                        state.ToastActive = true;
+                    }
+                    WindowsSystemHooks.RequestUiWake();
+                }
+                catch (Exception ex)
+                {
+                    ConfigManager.LogCrash("DesktopTemplateService.InstallFromUri", ex);
+                }
+            });
+        }
     }
 }

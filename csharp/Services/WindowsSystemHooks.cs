@@ -5109,15 +5109,149 @@ namespace OpenPixel.Services
             lock (state.SyncRoot)
             {
                 state.LastPickedColorHex = hex;
+                state.RecentColorSwatches.RemoveAll(c => string.Equals(c, hex, StringComparison.OrdinalIgnoreCase));
+                state.RecentColorSwatches.Insert(0, hex);
+                while (state.RecentColorSwatches.Count > 6) state.RecentColorSwatches.RemoveAt(state.RecentColorSwatches.Count - 1);
                 state.ToastPopupType = TopPopupType.ColorPicker;
                 state.ToastTitle = $"Copied {hex}";
-                state.ToastSubtitle = "Colour Picker";
+                state.ToastSubtitle = $"RGB({r},{g},{b})";
                 state.ToastAccent = Color.FromArgb(255, r, g, b);
                 state.ToastIsReminder = false;
                 state.ToastActive = true;
                 state.ToastExpireMs = ConfigManager.GetTickMs() + 3200;
             }
+            RequestUiWake();
             return hex;
+        }
+
+        public static void LaunchInteractiveColorLoupe(GlobalAppState state)
+        {
+            if (state == null) return;
+            var th = new Thread(() =>
+            {
+                try
+                {
+                    Screen scr = GetTargetScreen(state);
+                    Rectangle bounds = scr?.Bounds ?? Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
+                    using var snap = new Bitmap(bounds.Width, bounds.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                    using (var g = Graphics.FromImage(snap))
+                        g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
+
+                    using var form = new ColorLoupeOverlayForm(bounds, snap);
+                    if (form.ShowDialog() == DialogResult.OK && !string.IsNullOrEmpty(form.PickedHex))
+                    {
+                        Color col = form.PickedColor;
+                        try
+                        {
+                            SuppressNextClipboardUpdate(800);
+                            Clipboard.SetText(form.PickedHex);
+                        }
+                        catch { }
+                        lock (state.SyncRoot)
+                        {
+                            state.LastPickedColorHex = form.PickedHex;
+                            state.RecentColorSwatches.RemoveAll(c => string.Equals(c, form.PickedHex, StringComparison.OrdinalIgnoreCase));
+                            state.RecentColorSwatches.Insert(0, form.PickedHex);
+                            while (state.RecentColorSwatches.Count > 6) state.RecentColorSwatches.RemoveAt(state.RecentColorSwatches.Count - 1);
+                            state.ToastPopupType = TopPopupType.ColorPicker;
+                            state.ToastTitle = $"Copied {form.PickedHex}";
+                            state.ToastSubtitle = form.ReadoutSub;
+                            state.ToastAccent = col;
+                            state.ToastIsReminder = false;
+                            state.ToastStartMs = ConfigManager.GetTickMs();
+                            state.ToastExpireMs = state.ToastStartMs + 3400;
+                            state.ToastActive = true;
+                        }
+                        RequestUiWake();
+                    }
+                }
+                catch { }
+            });
+            th.SetApartmentState(ApartmentState.STA);
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        public static void CaptureOcrTextSnip(GlobalAppState state)
+        {
+            if (state == null) return;
+            var th = new Thread(() =>
+            {
+                try
+                {
+                    Screen scr = GetTargetScreen(state);
+                    Rectangle bounds = scr?.Bounds ?? Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
+                    using var overlay = new RegionSnipOverlayForm(bounds);
+                    if (overlay.ShowDialog() != DialogResult.OK) return;
+                    Rectangle sel = overlay.SelectedScreenRect;
+                    if (sel.Width < 4 || sel.Height < 4) return;
+
+                    using var regionBmp = new Bitmap(sel.Width, sel.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    using (var g = Graphics.FromImage(regionBmp))
+                        g.CopyFromScreen(sel.Location, Point.Empty, sel.Size);
+
+                    using var ms = new MemoryStream();
+                    regionBmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                    ms.Position = 0;
+
+                    var engine = OcrEngine.TryCreateFromUserProfileLanguages();
+                    if (engine == null) return;
+
+                    using var ras = ms.AsRandomAccessStream();
+                    var decoder = BitmapDecoder.CreateAsync(ras).AsTask().GetAwaiter().GetResult();
+                    using var swBmp = decoder.GetSoftwareBitmapAsync().AsTask().GetAwaiter().GetResult();
+                    var ocrRes = engine.RecognizeAsync(swBmp).AsTask().GetAwaiter().GetResult();
+                    string recognized = (ocrRes?.Text ?? "").Trim();
+
+                    if (!string.IsNullOrWhiteSpace(recognized))
+                    {
+                        try
+                        {
+                            SuppressNextClipboardUpdate(1600);
+                            Clipboard.SetText(recognized);
+                        }
+                        catch { }
+                        long nowMs = ConfigManager.GetTickMs();
+                        RecordPhoneClipboardText(state, recognized, nowMs);
+                        MeniqLinkProtocol.BroadcastSnapshot(state, "clipboard");
+
+                        lock (state.SyncRoot)
+                        {
+                            state.ToastPopupType = TopPopupType.Notice;
+                            state.ToastTitle = "OCR Snip Copied";
+                            string cleanPrev = recognized.Replace("\r", "").Replace("\n", " ");
+                            state.ToastSubtitle = cleanPrev.Length > 46 ? cleanPrev.Substring(0, 46) + "\u2026" : cleanPrev;
+                            state.ToastAccent = Color.FromArgb(255, 43, 228, 234);
+                            state.ToastAppName = "Native OCR";
+                            state.ToastIsReminder = false;
+                            state.ToastStartMs = nowMs;
+                            state.ToastExpireMs = nowMs + 3400;
+                            state.ToastActive = true;
+                        }
+                    }
+                    else
+                    {
+                        lock (state.SyncRoot)
+                        {
+                            long nowMs = ConfigManager.GetTickMs();
+                            state.ToastPopupType = TopPopupType.Notice;
+                            state.ToastTitle = "OCR Snip";
+                            state.ToastSubtitle = "No readable text found in selection";
+                            state.ToastAccent = Color.FromArgb(255, 255, 190, 40);
+                            state.ToastAppName = "Native OCR";
+                            state.ToastIsReminder = false;
+                            state.ToastStartMs = nowMs;
+                            state.ToastExpireMs = nowMs + 2400;
+                            state.ToastActive = true;
+                        }
+                    }
+                    RequestUiWake();
+                }
+                catch { }
+            });
+            th.SetApartmentState(ApartmentState.STA);
+            th.IsBackground = true;
+            th.Start();
         }
 
         public static void CaptureFullScreenshot(GlobalAppState state)
@@ -5611,6 +5745,131 @@ namespace OpenPixel.Services
                     using var pen = new Pen(Color.White, 2.0f);
                     e.Graphics.FillRectangle(fill, rc);
                     e.Graphics.DrawRectangle(pen, rc);
+                }
+            }
+        }
+
+        private sealed class ColorLoupeOverlayForm : Form
+        {
+            private readonly Bitmap _screenSnap;
+            private Point _cursorPt;
+            public string PickedHex { get; private set; } = "";
+            public Color PickedColor { get; private set; } = Color.White;
+            public string ReadoutSub { get; private set; } = "";
+
+            public ColorLoupeOverlayForm(Rectangle monitorBounds, Bitmap snap)
+            {
+                _screenSnap = snap;
+                FormBorderStyle = FormBorderStyle.None;
+                StartPosition = FormStartPosition.Manual;
+                Bounds = monitorBounds;
+                TopMost = true;
+                ShowInTaskbar = false;
+                DoubleBuffered = true;
+                Cursor = Cursors.Cross;
+                KeyPreview = true;
+                BackgroundImage = snap;
+                _cursorPt = PointToClient(Cursor.Position);
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                _cursorPt = e.Location;
+                Invalidate();
+                base.OnMouseMove(e);
+            }
+
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Right)
+                {
+                    DialogResult = DialogResult.Cancel;
+                    Close();
+                    return;
+                }
+                if (e.Button == MouseButtons.Left)
+                {
+                    CommitCurrentColor();
+                }
+                base.OnMouseDown(e);
+            }
+
+            protected override void OnKeyDown(KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); }
+                else if (e.KeyCode == Keys.Enter) CommitCurrentColor();
+                base.OnKeyDown(e);
+            }
+
+            private void CommitCurrentColor()
+            {
+                int px = Math.Clamp(_cursorPt.X, 0, _screenSnap.Width - 1);
+                int py = Math.Clamp(_cursorPt.Y, 0, _screenSnap.Height - 1);
+                Color c = _screenSnap.GetPixel(px, py);
+                PickedColor = c;
+                PickedHex = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+                float h = c.GetHue();
+                float s = c.GetSaturation() * 100f;
+                float l = c.GetBrightness() * 100f;
+                ReadoutSub = $"RGB({c.R},{c.G},{c.B}) · HSL({h:F0},{s:F0}%,{l:F0}%)";
+                DialogResult = DialogResult.OK;
+                Close();
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                var g = e.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                int px = Math.Clamp(_cursorPt.X, 0, _screenSnap.Width - 1);
+                int py = Math.Clamp(_cursorPt.Y, 0, _screenSnap.Height - 1);
+                Color c = _screenSnap.GetPixel(px, py);
+                string hex = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+
+                const int grid = 11;
+                const int half = grid / 2;
+                const int cell = 11;
+                const int loupeSize = grid * cell; // 121px
+                int lx = px + 24 + loupeSize > Width ? px - loupeSize - 24 : px + 24;
+                int ly = py - loupeSize / 2;
+                if (ly < 10) ly = 10;
+                if (ly + loupeSize + 44 > Height) ly = Height - loupeSize - 48;
+
+                var circleRect = new Rectangle(lx, ly, loupeSize, loupeSize);
+                using (var gp = new System.Drawing.Drawing2D.GraphicsPath())
+                {
+                    gp.AddEllipse(circleRect);
+                    var prevClip = g.Clip;
+                    g.SetClip(gp);
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                    for (int dy = -half; dy <= half; ++dy)
+                    {
+                        for (int dx = -half; dx <= half; ++dx)
+                        {
+                            int sx = Math.Clamp(px + dx, 0, _screenSnap.Width - 1);
+                            int sy = Math.Clamp(py + dy, 0, _screenSnap.Height - 1);
+                            using var br = new SolidBrush(_screenSnap.GetPixel(sx, sy));
+                            g.FillRectangle(br, lx + (dx + half) * cell, ly + (dy + half) * cell, cell, cell);
+                        }
+                    }
+                    g.Clip = prevClip;
+                    using var rimPen = new Pen(Color.FromArgb(235, 255, 255, 255), 2.2f);
+                    g.DrawEllipse(rimPen, circleRect);
+                    using var centerPen = new Pen(Color.FromArgb(245, 43, 228, 234), 1.6f);
+                    g.DrawRectangle(centerPen, lx + half * cell, ly + half * cell, cell, cell);
+                }
+
+                var pillRect = new Rectangle(lx - 12, ly + loupeSize + 8, loupeSize + 24, 30);
+                using (var pBr = new SolidBrush(Color.FromArgb(230, 12, 14, 20)))
+                using (var pRim = new Pen(Color.FromArgb(140, 255, 255, 255), 1.0f))
+                using (var swBr = new SolidBrush(c))
+                using (var txtBr = new SolidBrush(Color.White))
+                using (var fnt = new Font("Consolas", 9.5f, FontStyle.Bold))
+                {
+                    g.FillRectangle(pBr, pillRect);
+                    g.DrawRectangle(pRim, pillRect);
+                    g.FillRectangle(swBr, pillRect.X + 7, pillRect.Y + 7, 16, 16);
+                    g.DrawString(hex, fnt, txtBr, pillRect.X + 29, pillRect.Y + 7);
                 }
             }
         }

@@ -569,6 +569,17 @@ namespace OpenPixel.Services
                 return true;
             }
 
+            if (q.Contains("/uri", StringComparison.OrdinalIgnoreCase))
+            {
+                string uri = Extract("url");
+                if (!string.IsNullOrWhiteSpace(uri))
+                    DesktopTemplateService.InstallTemplateFromUriAsync(state, uri);
+                outJson = !string.IsNullOrWhiteSpace(uri)
+                    ? "{\"ok\":true,\"endpoint\":\"uri\"}"
+                    : "{\"ok\":false,\"endpoint\":\"uri\",\"error\":\"missing-url\"}";
+                return true;
+            }
+
             if (q.Contains("/notify", StringComparison.OrdinalIgnoreCase))
             {
                 string title = Extract("title");

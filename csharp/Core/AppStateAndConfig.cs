@@ -183,6 +183,7 @@ namespace OpenPixel.Core
         public string HotkeyHideIsland { get; set; } = "Ctrl+Alt+H";
         public string HotkeyScreenshot { get; set; } = "Ctrl+Alt+S";
         public string HotkeyColorPicker { get; set; } = "Ctrl+Alt+C";
+        public string HotkeyOcrSnip { get; set; } = "Ctrl+Shift+O";
         public bool SyncThemeToAudioColor { get; set; } = false;
 
         // 7. Streaming
@@ -248,6 +249,7 @@ namespace OpenPixel.Core
         public string PhoneDropsDirectory { get; set; } = "";
         public string TemplatesDirectory { get; set; } = "";
         public bool DeletePhoneShelfOnClear { get; set; } = true;
+        public string MeniqHubUrl { get; set; } = "http://localhost:5173";
 
         // 10. Built-in tools (Terminal, GitHub, AI chat/usage, Discord, conversion, wallpapers)
         public string GitHubUsername { get; set; } = "";
@@ -720,6 +722,7 @@ namespace OpenPixel.Core
         public int FocusTimerBreakMin = 5;
         public int FocusTimerRemainingSec = 25 * 60;
         public bool ShowRemindersInWidgets = false;
+        public readonly List<string> RecentColorSwatches = new();
 
         // OBS & Drawers
         public bool ObsRecordingActive = false;
@@ -956,6 +959,31 @@ namespace OpenPixel.Core
             string dir = Path.Combine(GetAppDataDirectory(), "PhoneShelf");
             try { Directory.CreateDirectory(dir); } catch { }
             return dir;
+        }
+
+        public static void ApplyUriProtocolRegistration()
+        {
+            try
+            {
+                string exe = Environment.ProcessPath;
+                if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+                    exe = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
+                if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+                    exe = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "Programs", "meniq", "meniq.exe");
+                if (string.IsNullOrWhiteSpace(exe)) return;
+
+                using var root = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\meniq");
+                if (root == null) return;
+                root.SetValue(null, "URL:meniq Protocol");
+                root.SetValue("URL Protocol", "");
+                using var iconKey = root.CreateSubKey("DefaultIcon");
+                iconKey?.SetValue(null, $"\"{exe}\",0");
+                using var cmdKey = root.CreateSubKey(@"shell\open\command");
+                cmdKey?.SetValue(null, $"\"{exe}\" --uri \"%1\"");
+            }
+            catch { }
         }
 
         // Launch-at-startup points exclusively to the meniq executable (Environment.ProcessPath)
