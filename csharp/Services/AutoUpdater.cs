@@ -6,9 +6,9 @@ using OpenPixel.Core;
 namespace OpenPixel.Services
 {
     /// <summary>
-    /// Version metadata holder for OpenPixel Ultimate.
+    /// Version metadata holder for AuraDesk.
     /// Upstream GitHub Releases OTA auto-updating is permanently disabled so
-    /// official releases can never overwrite this custom build.
+    /// external releases can never overwrite this private personal build.
     /// </summary>
     public static class AutoUpdater
     {
@@ -20,7 +20,7 @@ namespace OpenPixel.Services
 
         private static string UpdateDataRoot => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "OpenPixel");
+            "AuraDesk");
 
         public static void ShowInstalledUpdateNotice(GlobalAppState state)
         {

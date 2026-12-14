@@ -1,0 +1,497 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Windows.Forms;
+using OpenPixel.Core;
+using OpenPixel.Rendering;
+using OpenPixel.UI;
+
+namespace OpenPixel.Services
+{
+    public sealed class TemplateWidgetSpec
+    {
+        public int Type { get; set; }
+        public double NormX { get; set; }
+        public double NormY { get; set; }
+        public int ScalePercent { get; set; } = 100;
+        public int StyleMode { get; set; } = 0;
+        public int OpacityPercent { get; set; } = 100;
+        public float GlassBlurOverride { get; set; } = -1.0f;
+        public float CornerRadiusDip { get; set; } = 22.0f;
+        public int CustomAccentArgb { get; set; } = 0;
+    }
+
+    public sealed class TemplateWallpaperSpec
+    {
+        public int ProceduralTheme { get; set; } = 0;
+        public string BuiltInWallpaperName { get; set; } = "";
+        public string CustomWallpaperPath { get; set; } = "";
+    }
+
+    public sealed class TemplateNotchSpec
+    {
+        public IslandShape Shape { get; set; } = IslandShape.Notch;
+        public SurfaceTheme Theme { get; set; } = SurfaceTheme.LiquidGlass;
+        public float GlassBlurRadius { get; set; } = 20.0f;
+        public int AccentColorArgb { get; set; } = 0;
+        public bool NotchAutoHide { get; set; } = true;
+    }
+
+    public sealed class TemplateTaskbarSpec
+    {
+        public bool Enabled { get; set; } = true;
+        public bool AutoHideMaximized { get; set; } = false;
+        public bool DockMagnification { get; set; } = true;
+    }
+
+    public sealed class TemplateLyricsSpec
+    {
+        public LyricsPresetId Preset { get; set; } = LyricsPresetId.AppleLiquidGlass;
+        public bool FloatingEnabled { get; set; } = false;
+        public bool DesktopLayerEnabled { get; set; } = false;
+        public LyricsLayoutTemplate FloatingLayout { get; set; } = LyricsLayoutTemplate.CompactStrip;
+        public double NormX { get; set; } = 0.25;
+        public double NormY { get; set; } = 0.72;
+        public double NormW { get; set; } = 0.50;
+        public double NormH { get; set; } = 0.14;
+        public bool ShowTranslation { get; set; } = true;
+        public bool ShowRomanization { get; set; } = false;
+    }
+
+    public sealed class DesktopTemplateSpec
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Description { get; set; } = "";
+        public bool IsBuiltIn { get; set; } = false;
+        public string CreatedUtc { get; set; } = "";
+        public TemplateWallpaperSpec Wallpaper { get; set; } = new();
+        public TemplateNotchSpec Notch { get; set; } = new();
+        public TemplateTaskbarSpec Taskbar { get; set; } = new();
+        public List<TemplateWidgetSpec> Widgets { get; set; } = new();
+        public TemplateLyricsSpec Lyrics { get; set; } = new();
+    }
+
+    /// <summary>
+    /// Built-in lightweight WebP wallpaper extractor & 1-click Desktop Templates engine
+    /// storing normalized resolution-independent templates in %LOCALAPPDATA%\AuraDesk\templates\.
+    /// </summary>
+    public static class DesktopTemplateService
+    {
+        public static readonly (string FileName, string DisplayName)[] BuiltInWallpapers =
+        {
+            ("obsidian_silk.webp", "Obsidian Silk"),
+            ("aurora_night.webp", "Aurora Night"),
+            ("matchday_poster.webp", "Matchday Poster"),
+            ("warm_editorial.webp", "Warm Editorial"),
+            ("vision_frosted.webp", "Vision Frosted")
+        };
+
+        private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
+
+        public static string GetBuiltInWallpaperPath(string fileName)
+        {
+            EnsureBuiltInWallpapersExtracted();
+            return Path.Combine(ConfigManager.GetAppDataDirectory(), "wallpapers", fileName);
+        }
+
+        public static void EnsureBuiltInWallpapersExtracted()
+        {
+            try
+            {
+                string wpDir = Path.Combine(ConfigManager.GetAppDataDirectory(), "wallpapers");
+                Directory.CreateDirectory(wpDir);
+                Assembly asm = Assembly.GetExecutingAssembly();
+                foreach (var item in BuiltInWallpapers)
+                {
+                    string dst = Path.Combine(wpDir, item.FileName);
+                    if (File.Exists(dst) && new FileInfo(dst).Length > 1024) continue;
+                    string resName = "OpenPixel.Wallpapers." + item.FileName;
+                    using Stream s = asm.GetManifestResourceStream(resName);
+                    if (s == null) continue;
+                    using var fs = File.Create(dst);
+                    s.CopyTo(fs);
+                }
+            }
+            catch { }
+        }
+
+        private static string UndoSnapshotPath => Path.Combine(ConfigManager.GetAppDataDirectory(), "last_setup_undo.json");
+
+        public static bool CanUndo => File.Exists(UndoSnapshotPath);
+
+        public static IReadOnlyList<DesktopTemplateSpec> GetBuiltInTemplates()
+        {
+            return new List<DesktopTemplateSpec>
+            {
+                new()
+                {
+                    Id = "editorial-minimal",
+                    Name = "Editorial Minimal",
+                    Description = "Warm obsidian linen gradient, large editorial clock & bottom minimal lyrics",
+                    IsBuiltIn = true,
+                    Wallpaper = new() { ProceduralTheme = 0, BuiltInWallpaperName = "warm_editorial.webp" },
+                    Notch = new() { Shape = IslandShape.Notch, Theme = SurfaceTheme.LiquidGlass, GlassBlurRadius = 20.0f, NotchAutoHide = true },
+                    Taskbar = new() { Enabled = true, AutoHideMaximized = false, DockMagnification = true },
+                    Widgets = new()
+                    {
+                        new() { Type = (int)WidgetType.DayClock, NormX = 0.04, NormY = 0.12, ScalePercent = 100, StyleMode = 3, OpacityPercent = 100, CornerRadiusDip = 22 },
+                        new() { Type = (int)WidgetType.MinimalWeather, NormX = 0.04, NormY = 0.42, ScalePercent = 90, StyleMode = 0, OpacityPercent = 95, CornerRadiusDip = 20 }
+                    },
+                    Lyrics = new() { Preset = LyricsPresetId.EditorialMinimal, FloatingEnabled = true, FloatingLayout = LyricsLayoutTemplate.CompactStrip, NormX = 0.22, NormY = 0.72, NormW = 0.56, NormH = 0.14 }
+                },
+                new()
+                {
+                    Id = "matchday-poster",
+                    Name = "Matchday / Poster",
+                    Description = "Clean center frame for artwork wallpapers, compact corner clock & bold strip lyrics",
+                    IsBuiltIn = true,
+                    Wallpaper = new() { ProceduralTheme = 0, BuiltInWallpaperName = "matchday_poster.webp" },
+                    Notch = new() { Shape = IslandShape.Notch, Theme = SurfaceTheme.Black, GlassBlurRadius = 16.0f, NotchAutoHide = true },
+                    Taskbar = new() { Enabled = true, AutoHideMaximized = false, DockMagnification = true },
+                    Widgets = new()
+                    {
+                        new() { Type = (int)WidgetType.MinimalClock, NormX = 0.03, NormY = 0.05, ScalePercent = 100, StyleMode = 3, OpacityPercent = 100 },
+                        new() { Type = (int)WidgetType.NowPlaying, NormX = 0.78, NormY = 0.05, ScalePercent = 90, StyleMode = 0, OpacityPercent = 96, CornerRadiusDip = 20 }
+                    },
+                    Lyrics = new() { Preset = LyricsPresetId.PosterBold, FloatingEnabled = true, FloatingLayout = LyricsLayoutTemplate.CompactStrip, NormX = 0.24, NormY = 0.76, NormW = 0.52, NormH = 0.13 }
+                },
+                new()
+                {
+                    Id = "focus-code",
+                    Name = "Focus & Code",
+                    Description = "Carbon minimal surface with cleanly aligned Focus Timer, Stats & Todo sidebar",
+                    IsBuiltIn = true,
+                    Wallpaper = new() { ProceduralTheme = (int)ProceduralWallpaperTheme.CarbonMinimal },
+                    Notch = new() { Shape = IslandShape.Notch, Theme = SurfaceTheme.LiquidGlass, GlassBlurRadius = 18.0f, NotchAutoHide = true },
+                    Taskbar = new() { Enabled = true, AutoHideMaximized = false, DockMagnification = true },
+                    Widgets = new()
+                    {
+                        new() { Type = (int)WidgetType.FocusTimer, NormX = 0.80, NormY = 0.06, ScalePercent = 95, StyleMode = 0, OpacityPercent = 96, CornerRadiusDip = 18 },
+                        new() { Type = (int)WidgetType.PcStats, NormX = 0.80, NormY = 0.21, ScalePercent = 95, StyleMode = 0, OpacityPercent = 96, CornerRadiusDip = 18 },
+                        new() { Type = (int)WidgetType.TodoList, NormX = 0.80, NormY = 0.39, ScalePercent = 95, StyleMode = 0, OpacityPercent = 96, CornerRadiusDip = 18 }
+                    },
+                    Lyrics = new() { Preset = LyricsPresetId.FloatingMinimal, FloatingEnabled = false, DesktopLayerEnabled = false }
+                },
+                new()
+                {
+                    Id = "music-sanctuary",
+                    Name = "Music Sanctuary",
+                    Description = "Adaptive album Chameleon live wallpaper + centered Ambient Dream lyrics + Vinyl",
+                    IsBuiltIn = true,
+                    Wallpaper = new() { ProceduralTheme = (int)ProceduralWallpaperTheme.AlbumChameleon },
+                    Notch = new() { Shape = IslandShape.Island, Theme = SurfaceTheme.LiquidGlass, GlassBlurRadius = 24.0f, NotchAutoHide = true },
+                    Taskbar = new() { Enabled = true, AutoHideMaximized = false, DockMagnification = true },
+                    Widgets = new()
+                    {
+                        new() { Type = (int)WidgetType.VinylPlayer, NormX = 0.04, NormY = 0.06, ScalePercent = 105, StyleMode = 0, OpacityPercent = 100, CornerRadiusDip = 24 },
+                        new() { Type = (int)WidgetType.AlbumCard, NormX = 0.84, NormY = 0.06, ScalePercent = 95, StyleMode = 0, OpacityPercent = 100, CornerRadiusDip = 24 }
+                    },
+                    Lyrics = new() { Preset = LyricsPresetId.AmbientDream, FloatingEnabled = true, FloatingLayout = LyricsLayoutTemplate.LeftArtRightLyrics, NormX = 0.20, NormY = 0.36, NormW = 0.60, NormH = 0.36, ShowTranslation = true }
+                },
+                new()
+                {
+                    Id = "vision-glass",
+                    Name = "Vision Glass",
+                    Description = "Bright frosted studio backdrop, Liquid Glass widgets & centered clean dock",
+                    IsBuiltIn = true,
+                    Wallpaper = new() { ProceduralTheme = 0, BuiltInWallpaperName = "vision_frosted.webp" },
+                    Notch = new() { Shape = IslandShape.Island, Theme = SurfaceTheme.PureWhite, GlassBlurRadius = 26.0f, NotchAutoHide = true },
+                    Taskbar = new() { Enabled = true, AutoHideMaximized = false, DockMagnification = true },
+                    Widgets = new()
+                    {
+                        new() { Type = (int)WidgetType.Calendar, NormX = 0.04, NormY = 0.08, ScalePercent = 100, StyleMode = 0, OpacityPercent = 96, CornerRadiusDip = 22 },
+                        new() { Type = (int)WidgetType.MinimalWeather, NormX = 0.04, NormY = 0.22, ScalePercent = 100, StyleMode = 0, OpacityPercent = 96, CornerRadiusDip = 22 },
+                        new() { Type = (int)WidgetType.NowPlaying, NormX = 0.78, NormY = 0.08, ScalePercent = 95, StyleMode = 0, OpacityPercent = 96, CornerRadiusDip = 22 }
+                    },
+                    Lyrics = new() { Preset = LyricsPresetId.AppleLiquidGlass, FloatingEnabled = true, FloatingLayout = LyricsLayoutTemplate.CompactStrip, NormX = 0.26, NormY = 0.74, NormW = 0.48, NormH = 0.13 }
+                },
+                new()
+                {
+                    Id = "pure-clean",
+                    Name = "Pure Clean",
+                    Description = "Obsidian silk canvas with Notch & Liquid Glass Taskbar only — zero clutter",
+                    IsBuiltIn = true,
+                    Wallpaper = new() { ProceduralTheme = 0, BuiltInWallpaperName = "obsidian_silk.webp" },
+                    Notch = new() { Shape = IslandShape.Notch, Theme = SurfaceTheme.LiquidGlass, GlassBlurRadius = 20.0f, NotchAutoHide = true },
+                    Taskbar = new() { Enabled = true, AutoHideMaximized = false, DockMagnification = true },
+                    Widgets = new(),
+                    Lyrics = new() { Preset = LyricsPresetId.FloatingMinimal, FloatingEnabled = false, DesktopLayerEnabled = false }
+                }
+            };
+        }
+
+        public static List<DesktopTemplateSpec> GetAllTemplates()
+        {
+            var all = new List<DesktopTemplateSpec>(GetBuiltInTemplates());
+            try
+            {
+                string dir = ConfigManager.GetTemplatesDirectory();
+                foreach (string file in Directory.GetFiles(dir, "*.json").OrderBy(f => f))
+                {
+                    try
+                    {
+                        var spec = JsonSerializer.Deserialize<DesktopTemplateSpec>(File.ReadAllText(file, Encoding.UTF8));
+                        if (spec != null && !string.IsNullOrWhiteSpace(spec.Name))
+                        {
+                            spec.IsBuiltIn = false;
+                            if (string.IsNullOrWhiteSpace(spec.Id)) spec.Id = Path.GetFileNameWithoutExtension(file);
+                            all.Add(spec);
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return all;
+        }
+
+        public static DesktopTemplateSpec CaptureCurrentAsTemplate(GlobalAppState state, string name, string description = "")
+        {
+            var s = state.Settings;
+            var lyr = s.LyricsStudio ?? new LyricsStudioSettings();
+            Rectangle wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+
+            var widgets = new List<TemplateWidgetSpec>();
+            if (s.PinnedWidgets != null)
+            {
+                foreach (var w in s.PinnedWidgets)
+                {
+                    if (w == null) continue;
+                    widgets.Add(new TemplateWidgetSpec
+                    {
+                        Type = w.Type,
+                        NormX = Math.Clamp((w.X - wa.Left) / Math.Max(1.0, wa.Width), 0.0, 0.92),
+                        NormY = Math.Clamp((w.Y - wa.Top) / Math.Max(1.0, wa.Height), 0.0, 0.90),
+                        ScalePercent = w.ScalePercent > 0 ? w.ScalePercent : 100,
+                        StyleMode = w.StyleMode,
+                        OpacityPercent = w.OpacityPercent > 0 ? w.OpacityPercent : 100,
+                        GlassBlurOverride = w.GlassBlurOverride,
+                        CornerRadiusDip = w.CornerRadiusDip > 1.0f ? w.CornerRadiusDip : 22.0f,
+                        CustomAccentArgb = w.CustomAccentArgb
+                    });
+                }
+            }
+
+            string curStaticWp = "";
+            if (!string.IsNullOrWhiteSpace(s.ActiveBuiltInWallpaper))
+                curStaticWp = s.ActiveBuiltInWallpaper;
+
+            return new DesktopTemplateSpec
+            {
+                Id = SanitizeSlug(name),
+                Name = name,
+                Description = string.IsNullOrWhiteSpace(description) ? "Custom saved desktop template" : description,
+                IsBuiltIn = false,
+                CreatedUtc = DateTime.UtcNow.ToString("O"),
+                Wallpaper = new TemplateWallpaperSpec
+                {
+                    ProceduralTheme = s.ProceduralWallpaperTheme,
+                    BuiltInWallpaperName = curStaticWp
+                },
+                Notch = new TemplateNotchSpec
+                {
+                    Shape = s.Shape,
+                    Theme = s.Theme,
+                    GlassBlurRadius = s.GlassBlurRadius,
+                    AccentColorArgb = s.AccentColorArgb,
+                    NotchAutoHide = s.NotchAutoHide
+                },
+                Taskbar = new TemplateTaskbarSpec
+                {
+                    Enabled = s.BottomTaskbarEnabled,
+                    AutoHideMaximized = s.TaskbarAutoHideMaximized,
+                    DockMagnification = s.TaskbarDockMagnification
+                },
+                Widgets = widgets,
+                Lyrics = new TemplateLyricsSpec
+                {
+                    Preset = lyr.Preset,
+                    FloatingEnabled = lyr.FloatingEnabled,
+                    DesktopLayerEnabled = lyr.DesktopLayerLyricsEnabled,
+                    FloatingLayout = lyr.FloatingLayout,
+                    NormX = lyr.FloatingX >= 0 ? Math.Clamp((lyr.FloatingX - wa.Left) / Math.Max(1.0, wa.Width), 0.0, 0.85) : 0.25,
+                    NormY = lyr.FloatingY >= 0 ? Math.Clamp((lyr.FloatingY - wa.Top) / Math.Max(1.0, wa.Height), 0.0, 0.85) : 0.72,
+                    NormW = Math.Clamp(lyr.FloatingW / Math.Max(1.0, wa.Width), 0.18, 0.90),
+                    NormH = Math.Clamp(lyr.FloatingH / Math.Max(1.0, wa.Height), 0.08, 0.70),
+                    ShowTranslation = lyr.ShowTranslation,
+                    ShowRomanization = lyr.ShowRomanization
+                }
+            };
+        }
+
+        public static void SaveCustomTemplate(DesktopTemplateSpec spec)
+        {
+            if (spec == null || string.IsNullOrWhiteSpace(spec.Name)) return;
+            if (string.IsNullOrWhiteSpace(spec.Id)) spec.Id = SanitizeSlug(spec.Name);
+            spec.IsBuiltIn = false;
+            string path = Path.Combine(ConfigManager.GetTemplatesDirectory(), spec.Id + ".json");
+            File.WriteAllText(path, JsonSerializer.Serialize(spec, JsonOpts), Encoding.UTF8);
+        }
+
+        public static void ApplyTemplate(GlobalAppState state, DesktopTemplateSpec spec, bool recordUndo = true)
+        {
+            if (state == null || spec == null) return;
+            try
+            {
+                if (recordUndo)
+                {
+                    DesktopTemplateSpec undo = CaptureCurrentAsTemplate(state, "_undo_previous");
+                    File.WriteAllText(UndoSnapshotPath, JsonSerializer.Serialize(undo, JsonOpts), Encoding.UTF8);
+                }
+
+                Rectangle wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+                var s = state.Settings;
+
+                // 1. Apply Notch & Surface Theme
+                if (spec.Notch != null)
+                {
+                    s.Shape = spec.Notch.Shape;
+                    s.Theme = spec.Notch.Theme;
+                    s.GlassBlurRadius = Math.Clamp(spec.Notch.GlassBlurRadius, 0.0f, 40.0f);
+                    s.AccentColorArgb = spec.Notch.AccentColorArgb;
+                    s.NotchAutoHide = spec.Notch.NotchAutoHide;
+                    state.SnapThemeBlend(s.Theme);
+                    state.NotchSpring.Snap(s.Shape == IslandShape.Notch ? 100.0f : 0.0f);
+                }
+
+                // 2. Apply Taskbar Preferences
+                if (spec.Taskbar != null)
+                {
+                    s.BottomTaskbarEnabled = spec.Taskbar.Enabled;
+                    s.TaskbarAutoHideMaximized = spec.Taskbar.AutoHideMaximized;
+                    s.TaskbarDockMagnification = spec.Taskbar.DockMagnification;
+                }
+
+                // 3. Apply Wallpaper (Procedural OR Built-In WebP OR Custom)
+                if (spec.Wallpaper != null)
+                {
+                    if (spec.Wallpaper.ProceduralTheme > 0)
+                    {
+                        s.LiveVideoWallpaperEnabled = false;
+                        s.ProceduralWallpaperTheme = spec.Wallpaper.ProceduralTheme;
+                        s.ActiveBuiltInWallpaper = "";
+                        AuxiliaryWindows.UpdateLiveVideoWallpaper(state);
+                        AuxiliaryWindows.UpdateProceduralWallpaper(state);
+                    }
+                    else
+                    {
+                        s.ProceduralWallpaperTheme = 0;
+                        AuxiliaryWindows.UpdateProceduralWallpaper(state);
+                        if (!string.IsNullOrWhiteSpace(spec.Wallpaper.BuiltInWallpaperName))
+                        {
+                            string wpPath = GetBuiltInWallpaperPath(spec.Wallpaper.BuiltInWallpaperName);
+                            s.ActiveBuiltInWallpaper = spec.Wallpaper.BuiltInWallpaperName;
+                            if (File.Exists(wpPath)) WallpaperService.ApplyImageFile(state, wpPath);
+                        }
+                        else if (!string.IsNullOrWhiteSpace(spec.Wallpaper.CustomWallpaperPath) && File.Exists(spec.Wallpaper.CustomWallpaperPath))
+                        {
+                            WallpaperService.ApplyImageFile(state, spec.Wallpaper.CustomWallpaperPath);
+                        }
+                    }
+                }
+
+                // 4. Apply Normalized Multi-Resolution Widgets (Zero overlap clamping)
+                var pinList = new List<WidgetPinRecord>();
+                if (spec.Widgets != null)
+                {
+                    foreach (var tw in spec.Widgets)
+                    {
+                        if (tw == null) continue;
+                        int px = wa.Left + (int)Math.Round(Math.Clamp(tw.NormX, 0.0, 0.92) * wa.Width);
+                        int py = wa.Top + (int)Math.Round(Math.Clamp(tw.NormY, 0.0, 0.88) * wa.Height);
+                        pinList.Add(new WidgetPinRecord
+                        {
+                            Type = tw.Type,
+                            X = px,
+                            Y = py,
+                            ScalePercent = Math.Clamp(tw.ScalePercent > 0 ? tw.ScalePercent : 100, 60, 200),
+                            StyleMode = tw.StyleMode,
+                            OpacityPercent = tw.OpacityPercent > 0 ? Math.Clamp(tw.OpacityPercent, 35, 100) : 100,
+                            GlassBlurOverride = tw.GlassBlurOverride,
+                            CornerRadiusDip = tw.CornerRadiusDip > 1.0f ? tw.CornerRadiusDip : 22.0f,
+                            CustomAccentArgb = tw.CustomAccentArgb
+                        });
+                    }
+                }
+                AuxiliaryWindows.ApplySavedWidgetRecords(state, pinList);
+
+                // 5. Apply Lyrics Studio Preset & Canvas Placement
+                s.LyricsStudio ??= new LyricsStudioSettings();
+                if (spec.Lyrics != null)
+                {
+                    s.LyricsStudio.ApplyPreset(spec.Lyrics.Preset);
+                    s.LyricsStudio.FloatingEnabled = spec.Lyrics.FloatingEnabled;
+                    s.LyricsStudio.DesktopLayerLyricsEnabled = spec.Lyrics.DesktopLayerEnabled;
+                    s.LyricsStudio.FloatingLayout = spec.Lyrics.FloatingLayout;
+                    s.LyricsStudio.ShowTranslation = spec.Lyrics.ShowTranslation;
+                    s.LyricsStudio.ShowRomanization = spec.Lyrics.ShowRomanization;
+                    s.LyricsStudio.FloatingW = Math.Clamp((int)Math.Round(spec.Lyrics.NormW * wa.Width), 320, Math.Max(360, wa.Width - 40));
+                    s.LyricsStudio.FloatingH = Math.Clamp((int)Math.Round(spec.Lyrics.NormH * wa.Height), 96, Math.Max(130, wa.Height - 40));
+                    s.LyricsStudio.FloatingX = wa.Left + (int)Math.Round(Math.Clamp(spec.Lyrics.NormX, 0.0, 0.85) * wa.Width);
+                    s.LyricsStudio.FloatingY = wa.Top + (int)Math.Round(Math.Clamp(spec.Lyrics.NormY, 0.0, 0.85) * wa.Height);
+                }
+
+                s.ActiveDesktopTemplateId = spec.Id;
+                AuxiliaryWindows.UpdateBottomTaskbar(state);
+                LyricsWindowManager.SyncAll(state);
+                ConfigManager.SaveAtomic(state);
+                WindowsSystemHooks.RequestUiWake();
+            }
+            catch (Exception ex)
+            {
+                ConfigManager.LogCrash("DesktopTemplateService.ApplyTemplate", ex);
+            }
+        }
+
+        public static bool UndoLastTemplate(GlobalAppState state)
+        {
+            if (state == null || !File.Exists(UndoSnapshotPath)) return false;
+            try
+            {
+                var prev = JsonSerializer.Deserialize<DesktopTemplateSpec>(File.ReadAllText(UndoSnapshotPath, Encoding.UTF8));
+                if (prev == null) return false;
+                ApplyTemplate(state, prev, recordUndo: false);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ConfigManager.LogCrash("DesktopTemplateService.Undo", ex);
+                return false;
+            }
+        }
+
+        public static void ExportTemplateFile(DesktopTemplateSpec spec, string outPath)
+        {
+            if (spec == null || string.IsNullOrWhiteSpace(outPath)) return;
+            File.WriteAllText(outPath, JsonSerializer.Serialize(spec, JsonOpts), Encoding.UTF8);
+        }
+
+        public static DesktopTemplateSpec ImportTemplateFile(string inPath)
+        {
+            if (string.IsNullOrWhiteSpace(inPath) || !File.Exists(inPath)) return null;
+            var spec = JsonSerializer.Deserialize<DesktopTemplateSpec>(File.ReadAllText(inPath, Encoding.UTF8));
+            if (spec == null || string.IsNullOrWhiteSpace(spec.Name)) return null;
+            spec.IsBuiltIn = false;
+            SaveCustomTemplate(spec);
+            return spec;
+        }
+
+        private static string SanitizeSlug(string name)
+        {
+            var sb = new StringBuilder();
+            foreach (char c in (name ?? "custom").ToLowerInvariant())
+            {
+                if (char.IsLetterOrDigit(c)) sb.Append(c);
+                else if (sb.Length > 0 && sb[^1] != '-') sb.Append('-');
+            }
+            string res = sb.ToString().Trim('-');
+            return string.IsNullOrEmpty(res) ? "custom-" + DateTimeOffset.UtcNow.ToUnixTimeSeconds() : res;
+        }
+    }
+}

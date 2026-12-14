@@ -8,7 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>OpenPixelUltimate</AssemblyName>
+    <AssemblyName>AuraDesk</AssemblyName>
     <RootNamespace>OpenPixel</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
@@ -49,6 +49,9 @@
     <EmbeddedResource Include="assets\fonts\*.otf">
       <LogicalName>OpenPixel.Fonts.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="assets\wallpapers\*.webp">
+      <LogicalName>OpenPixel.Wallpapers.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <!-- Native Rust accelerator DLL (embedded in single-file publish; automatic C# fallback if absent) -->
     <Content Include="openpixel_native.dll" Condition="Exists('openpixel_native.dll')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
@@ -56,6 +59,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="SkiaSharp" Version="*" />
+    <PackageReference Include="SkiaSharp.HarfBuzz" Version="4.159.0" />
     <PackageReference Include="System.Management" Version="10.0.2" />
   </ItemGroup>
 
@@ -86,10 +90,10 @@
       <RootAppDir>$(MSBuildProjectDirectory)\</RootAppDir>
     </PropertyGroup>
     <ItemGroup>
-      <RootAppFiles Include="$(TargetDir)OpenPixelUltimate.exe" />
-      <RootAppFiles Include="$(TargetDir)OpenPixelUltimate.dll" />
-      <RootAppFiles Include="$(TargetDir)OpenPixelUltimate.deps.json" />
-      <RootAppFiles Include="$(TargetDir)OpenPixelUltimate.runtimeconfig.json" />
+      <RootAppFiles Include="$(TargetDir)AuraDesk.exe" />
+      <RootAppFiles Include="$(TargetDir)AuraDesk.dll" />
+      <RootAppFiles Include="$(TargetDir)AuraDesk.deps.json" />
+      <RootAppFiles Include="$(TargetDir)AuraDesk.runtimeconfig.json" />
       <RootAppFilesAtRoot Include="@(RootAppFiles->'$(RootAppDir)%(Filename)%(Extension)')" />
     </ItemGroup>
 
@@ -98,11 +102,11 @@
 
     <PropertyGroup>
       <_RootAppFilesExist>false</_RootAppFilesExist>
-      <_RootAppFilesExist Condition="Exists('$(RootAppDir)OpenPixelUltimate.exe') and Exists('$(RootAppDir)OpenPixelUltimate.dll') and Exists('$(RootAppDir)OpenPixelUltimate.deps.json') and Exists('$(RootAppDir)OpenPixelUltimate.runtimeconfig.json')">true</_RootAppFilesExist>
+      <_RootAppFilesExist Condition="Exists('$(RootAppDir)AuraDesk.exe') and Exists('$(RootAppDir)AuraDesk.dll') and Exists('$(RootAppDir)AuraDesk.deps.json') and Exists('$(RootAppDir)AuraDesk.runtimeconfig.json')">true</_RootAppFilesExist>
     </PropertyGroup>
 
-    <!-- Compare every file, not just the apphost: OpenPixelUltimate.exe is generic and
-         can be byte-identical while OpenPixelUltimate.dll still holds old code. -->
+    <!-- Compare every file, not just the apphost: AuraDesk.exe is generic and
+         can be byte-identical while AuraDesk.dll still holds old code. -->
     <GetFileHash Files="@(RootAppFiles)" Algorithm="SHA256">
       <Output TaskParameter="Items" ItemName="_FreshAppHashes" />
     </GetFileHash>
@@ -114,24 +118,24 @@
       <_RootAppNeedsRefresh Condition="'$(_RootAppFilesExist)' != 'true' or '@(_FreshAppHashes->'%(Filename)%(Extension)=%(FileHash)')' != '@(_RootAppHashes->'%(Filename)%(Extension)=%(FileHash)')'">true</_RootAppNeedsRefresh>
     </PropertyGroup>
 
-    <Message Condition="'$(_RootAppNeedsRefresh)' == 'true'" Importance="high" Text="Replacing root OpenPixelUltimate.exe with the new build." />
+    <Message Condition="'$(_RootAppNeedsRefresh)' == 'true'" Importance="high" Text="Replacing root AuraDesk.exe with the new build." />
 
     <!-- Stale copies mean the app is running: close it so the files can be written. -->
-    <Exec Condition="'$(_RootAppNeedsRefresh)' == 'true'" Command="taskkill /F /IM OpenPixelUltimate.exe &amp; taskkill /F /IM OpenPixel.exe" IgnoreExitCode="true" ContinueOnError="WarnAndContinue" StandardOutputImportance="low" StandardErrorImportance="low" />
+    <Exec Condition="'$(_RootAppNeedsRefresh)' == 'true'" Command="taskkill /F /IM AuraDesk.exe &amp; taskkill /F /IM OpenPixelUltimate.exe &amp; taskkill /F /IM OpenPixel.exe" IgnoreExitCode="true" ContinueOnError="WarnAndContinue" StandardOutputImportance="low" StandardErrorImportance="low" />
 
     <!-- Retries cover the moment while a terminated app releases its handles. -->
     <Copy Condition="'$(_RootAppNeedsRefresh)' == 'true'" SourceFiles="@(RootAppFiles)" DestinationFolder="$(MSBuildProjectDirectory)" Retries="10" RetryDelayMilliseconds="300" />
 
-    <GetFileHash Files="@(RootAppFilesAtRoot)" Algorithm="SHA256" Condition="Exists('$(RootAppDir)OpenPixelUltimate.dll')">
+    <GetFileHash Files="@(RootAppFilesAtRoot)" Algorithm="SHA256" Condition="Exists('$(RootAppDir)AuraDesk.dll')">
       <Output TaskParameter="Items" ItemName="_RootAppHashesAfter" />
     </GetFileHash>
-    <Error Condition="'@(_FreshAppHashes->'%(Filename)%(Extension)=%(FileHash)')' != '@(_RootAppHashesAfter->'%(Filename)%(Extension)=%(FileHash)')'" Text="The root OpenPixelUltimate.exe/dll could not be replaced with the new build (still locked by another process)." />
+    <Error Condition="'@(_FreshAppHashes->'%(Filename)%(Extension)=%(FileHash)')' != '@(_RootAppHashesAfter->'%(Filename)%(Extension)=%(FileHash)')'" Text="The root AuraDesk.exe/dll could not be replaced with the new build (still locked by another process)." />
 
     <!-- The embedded web view, WinRT projections, and System.Management need
          their managed assemblies and native loaders (under runtimes/<rid>/native)
-         next to the root OpenPixelUltimate.exe so it stays runnable standalone. -->
+         next to the root AuraDesk.exe so it stays runnable standalone. -->
     <ItemGroup>
-      <RootRuntimeDlls Include="$(TargetDir)*.dll" Exclude="$(TargetDir)OpenPixelUltimate.dll" />
+      <RootRuntimeDlls Include="$(TargetDir)*.dll" Exclude="$(TargetDir)AuraDesk.dll" />
       <RootWebNative Include="$(TargetDir)runtimes\**\*.*" />
       <RootRuntimeDllTarget Include="@(RootRuntimeDlls->'$(RootAppDir)%(Filename)%(Extension)')" />
       <RootWebNativeTarget Include="@(RootWebNative->'$(RootAppDir)runtimes\%(RecursiveDir)%(Filename)%(Extension)')" />

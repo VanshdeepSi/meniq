@@ -16,6 +16,7 @@ namespace OpenPixel.UI
     {
         private static FloatingLyricsForm _floatingForm;
         private static FloatingLyricsForm _desktopForm;
+        private static readonly object SyncGate = new();
 
         public static bool IsFloatingOpen => _floatingForm != null && !_floatingForm.IsDisposed && _floatingForm.Visible;
         public static bool IsDesktopOpen => _desktopForm != null && !_desktopForm.IsDisposed && _desktopForm.Visible;
@@ -23,45 +24,62 @@ namespace OpenPixel.UI
         public static void SyncAll(GlobalAppState state)
         {
             if (state == null) return;
-            var cfg = state.Settings.LyricsStudio ?? new LyricsStudioSettings();
+            lock (SyncGate)
+            {
+                try
+                {
+                    var cfg = state.Settings?.LyricsStudio ?? new LyricsStudioSettings();
 
-            if (cfg.FloatingEnabled)
-            {
-                if (_floatingForm == null || _floatingForm.IsDisposed)
-                    _floatingForm = new FloatingLyricsForm(state, desktopLayerMode: false);
-                _floatingForm.SyncModeState();
-            }
-            else if (_floatingForm != null)
-            {
-                try { _floatingForm.Close(); _floatingForm.Dispose(); } catch { }
-                _floatingForm = null;
-            }
+                    if (cfg.FloatingEnabled)
+                    {
+                        if (_floatingForm == null || _floatingForm.IsDisposed)
+                            _floatingForm = new FloatingLyricsForm(state, desktopLayerMode: false);
+                        _floatingForm.SyncModeState();
+                    }
+                    else if (_floatingForm != null)
+                    {
+                        var oldF = _floatingForm;
+                        _floatingForm = null;
+                        try { oldF.Close(); oldF.Dispose(); } catch (Exception ex) { ConfigManager.LogCrash("LyricsWindowManager.CloseFloating", ex); }
+                    }
 
-            if (cfg.DesktopLayerLyricsEnabled)
-            {
-                if (_desktopForm == null || _desktopForm.IsDisposed)
-                    _desktopForm = new FloatingLyricsForm(state, desktopLayerMode: true);
-                _desktopForm.SyncModeState();
-            }
-            else if (_desktopForm != null)
-            {
-                try { _desktopForm.Close(); _desktopForm.Dispose(); } catch { }
-                _desktopForm = null;
+                    if (cfg.DesktopLayerLyricsEnabled)
+                    {
+                        if (_desktopForm == null || _desktopForm.IsDisposed)
+                            _desktopForm = new FloatingLyricsForm(state, desktopLayerMode: true);
+                        _desktopForm.SyncModeState();
+                    }
+                    else if (_desktopForm != null)
+                    {
+                        var oldD = _desktopForm;
+                        _desktopForm = null;
+                        try { oldD.Close(); oldD.Dispose(); } catch (Exception ex) { ConfigManager.LogCrash("LyricsWindowManager.CloseDesktop", ex); }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ConfigManager.LogCrash("LyricsWindowManager.SyncAll", ex);
+                }
             }
         }
 
         public static void CloseAll()
         {
-            LoopbackAudioAnalyzer.SetDemanded(false);
-            if (_floatingForm != null)
+            lock (SyncGate)
             {
-                try { _floatingForm.Close(); _floatingForm.Dispose(); } catch { }
-                _floatingForm = null;
-            }
-            if (_desktopForm != null)
-            {
-                try { _desktopForm.Close(); _desktopForm.Dispose(); } catch { }
-                _desktopForm = null;
+                LoopbackAudioAnalyzer.SetDemanded(false);
+                if (_floatingForm != null)
+                {
+                    var f = _floatingForm;
+                    _floatingForm = null;
+                    try { f.Close(); f.Dispose(); } catch { }
+                }
+                if (_desktopForm != null)
+                {
+                    var d = _desktopForm;
+                    _desktopForm = null;
+                    try { d.Close(); d.Dispose(); } catch { }
+                }
             }
         }
     }
@@ -83,6 +101,9 @@ namespace OpenPixel.UI
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private readonly System.Windows.Forms.Timer _timer;
         private readonly SKPaint _resizeGripPaint = new() { Color = new SKColor(255, 255, 255, 130), StrokeWidth = 1.6f, IsAntialias = true, StrokeCap = SKStrokeCap.Round };
+        private readonly object _frameLock = new();
+        private volatile bool _syncingMode = false;
+        private volatile bool _formDisposed = false;
 
         private IntPtr _memDc = IntPtr.Zero;
         private IntPtr _hBmp = IntPtr.Zero;
@@ -164,44 +185,86 @@ namespace OpenPixel.UI
         {
             Rectangle mon = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
             Rectangle wa = Screen.PrimaryScreen?.WorkingArea ?? mon;
+            int taskbarClearance = _state.Settings.BottomTaskbarEnabled ? Math.Max(78, mon.Bottom - wa.Bottom) : Math.Max(14, mon.Bottom - wa.Bottom);
+            int safeBottom = Math.Min(wa.Bottom - 8, mon.Bottom - taskbarClearance);
+
             if (_desktopLayer)
             {
                 int dw = Math.Clamp((int)(wa.Width * 0.56f), 560, 1120);
                 int dh = 240;
-                return new Rectangle(wa.Left + (wa.Width - dw) / 2, wa.Bottom - dh - 44, dw, dh);
+                return new Rectangle(wa.Left + (wa.Width - dw) / 2, Math.Max(mon.Top + 16, safeBottom - dh - 18), dw, dh);
             }
 
             var cfg = _state.Settings.LyricsStudio ?? new LyricsStudioSettings();
-            int fw = Math.Clamp(cfg.FloatingW, 280, Math.Max(320, mon.Width - 24));
-            int fh = Math.Clamp(cfg.FloatingH, 96, Math.Max(140, mon.Height - 24));
+            bool isStrip = cfg.FloatingLayout == LyricsLayoutTemplate.CompactStrip;
+            int fw = isStrip
+                ? Math.Clamp(cfg.FloatingW, 420, Math.Max(460, mon.Width - 64))
+                : Math.Clamp(cfg.FloatingW, 280, Math.Max(320, mon.Width - 24));
+            int fh = isStrip
+                ? Math.Clamp(Math.Min(cfg.FloatingH, 128), 86, 148)
+                : Math.Clamp(cfg.FloatingH, 96, Math.Max(140, mon.Height - 24));
             int fx = cfg.FloatingX >= 0 ? Math.Clamp(cfg.FloatingX, mon.Left + 8, mon.Right - fw - 8) : mon.Left + (mon.Width - fw) / 2;
-            int fy = cfg.FloatingY >= 0 ? Math.Clamp(cfg.FloatingY, mon.Top + 8, mon.Bottom - fh - 8) : wa.Bottom - fh - 72;
+            int fy = cfg.FloatingY >= 0
+                ? Math.Clamp(cfg.FloatingY, mon.Top + 8, Math.Max(mon.Top + 8, safeBottom - fh))
+                : Math.Max(mon.Top + 8, safeBottom - fh - 12);
             return new Rectangle(fx, fy, fw, fh);
         }
 
         public void SyncModeState()
         {
-            if (IsDisposed) return;
-            if (!IsHandleCreated) CreateControl();
-
-            bool clickThrough = _desktopLayer || _state.Settings.LyricsStudio.FloatingClickThrough;
-            long ex = Win32Layered.GetWindowLongPtr(Handle, GWL_EXSTYLE).ToInt64();
-            long targetEx = clickThrough ? (ex | WS_EX_TRANSPARENT) : (ex & ~WS_EX_TRANSPARENT);
-            if (targetEx != ex)
-                Win32Layered.SetWindowLongPtr(Handle, GWL_EXSTYLE, new IntPtr(targetEx));
-
-            if (_desktopLayer)
+            if (_formDisposed || IsDisposed) return;
+            _syncingMode = true;
+            bool resumeTimer = false;
+            try
             {
-                Bounds = ComputeInitialBounds();
-                DesktopLayer.Attach(Handle, asWallpaper: false);
-            }
-            else
-            {
-                TopMost = true;
-            }
+                if (_timer != null && _timer.Enabled)
+                {
+                    _timer.Stop();
+                    resumeTimer = true;
+                }
 
-            if (!Visible) Show();
-            RenderNow();
+                lock (_frameLock)
+                {
+                    if (_formDisposed || IsDisposed) return;
+                    if (!IsHandleCreated) CreateControl();
+                    if (!IsHandleCreated || !Win32Layered.IsWindow(Handle)) return;
+
+                    var cfg = _state?.Settings?.LyricsStudio ?? new LyricsStudioSettings();
+                    bool clickThrough = _desktopLayer || cfg.FloatingClickThrough;
+                    long ex = Win32Layered.GetWindowLongPtr(Handle, GWL_EXSTYLE).ToInt64();
+                    long targetEx = clickThrough ? (ex | WS_EX_TRANSPARENT) : (ex & ~WS_EX_TRANSPARENT);
+                    if (targetEx != ex)
+                        Win32Layered.SetWindowLongPtr(Handle, GWL_EXSTYLE, new IntPtr(targetEx));
+
+                    Rectangle targetBounds = ComputeInitialBounds();
+                    if (_desktopLayer)
+                    {
+                        if (Bounds != targetBounds) Bounds = targetBounds;
+                        DesktopLayer.Attach(Handle, asWallpaper: false, targetBounds: targetBounds);
+                    }
+                    else
+                    {
+                        if (Bounds != targetBounds && !_dragging && !_resizing)
+                            Bounds = targetBounds;
+                        if (Win32Layered.GetParent(Handle) != IntPtr.Zero)
+                            DesktopLayer.Detach(Handle);
+                        TopMost = true;
+                    }
+
+                    if (!Visible) Show();
+                    RenderNowLocked();
+                }
+            }
+            catch (Exception ex)
+            {
+                ConfigManager.LogCrash("FloatingLyricsForm.SyncModeState", ex);
+            }
+            finally
+            {
+                _syncingMode = false;
+                if (resumeTimer && _timer != null && !_formDisposed && !IsDisposed)
+                    _timer.Start();
+            }
         }
 
         private void TickFrame()
@@ -323,45 +386,63 @@ namespace OpenPixel.UI
 
         public void RenderNow()
         {
-            if (IsDisposed || !IsHandleCreated || !Visible) return;
-            int w = Math.Max(40, Width);
-            int h = Math.Max(40, Height);
-            if (!EnsureSurface(w, h)) return;
-
-            var cfg = _state.Settings.LyricsStudio ?? new LyricsStudioSettings();
-            float nowSec = _state.Settings.ReduceMotion ? 0.0f : (float)_clock.Elapsed.TotalSeconds;
-            float dt = Math.Clamp((float)(_clock.Elapsed.TotalSeconds - _lastFrameSec), 0.008f, 0.033f);
-            _lastFrameSec = _clock.Elapsed.TotalSeconds;
-            bool onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
-            bool batterySaver = cfg.BatterySaverMode && onBattery;
-
-            bool showChrome = !_desktopLayer && !cfg.FloatingClickThrough && (_pointerInside || _dragging || _resizing);
-            LyricsLayoutTemplate layout = _desktopLayer ? LyricsLayoutTemplate.LyricsOnly : cfg.FloatingLayout;
-
-            _studio.RenderFrame(_skSurf.Canvas, w, h, dt, nowSec, _state,
-                layout, isFullscreen: false, transparentCanvas: true, showToolbarChrome: showChrome,
-                _hoverPt, 1, 0, batterySaver, _hits, useSampleIfIdle: false);
-
-            // Resize handle hint bottom-right when editable & hovered
-            if (showChrome && !cfg.FloatingLocked)
+            if (_formDisposed || _syncingMode || IsDisposed || !IsHandleCreated || !Visible) return;
+            lock (_frameLock)
             {
-                _skSurf.Canvas.DrawLine(w - 14, h - 6, w - 6, h - 14, _resizeGripPaint);
-                _skSurf.Canvas.DrawLine(w - 9, h - 6, w - 6, h - 9, _resizeGripPaint);
-                _skSurf.Canvas.Flush();
+                if (_formDisposed || _syncingMode || IsDisposed || !IsHandleCreated || !Visible) return;
+                RenderNowLocked();
             }
+        }
 
-            IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
+        private void RenderNowLocked()
+        {
             try
             {
-                var size = new Win32Layered.SIZE { cx = w, cy = h };
-                var src = new Win32Layered.POINT { x = 0, y = 0 };
-                var dst = new Win32Layered.POINT { x = Left, y = Top };
-                var blend = new Win32Layered.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
-                Win32Layered.UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, _memDc, ref src, 0, ref blend, 2);
+                if (_formDisposed || IsDisposed || !IsHandleCreated || !Win32Layered.IsWindow(Handle) || !Visible) return;
+                int w = Math.Max(40, Width);
+                int h = Math.Max(40, Height);
+                if (!EnsureSurface(w, h) || _skSurf == null) return;
+
+                var cfg = _state.Settings.LyricsStudio ?? new LyricsStudioSettings();
+                float nowSec = _state.Settings.ReduceMotion ? 0.0f : (float)_clock.Elapsed.TotalSeconds;
+                float dt = Math.Clamp((float)(_clock.Elapsed.TotalSeconds - _lastFrameSec), 0.008f, 0.033f);
+                _lastFrameSec = _clock.Elapsed.TotalSeconds;
+                bool onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
+                bool batterySaver = cfg.BatterySaverMode && onBattery;
+
+                bool showChrome = !_desktopLayer && !cfg.FloatingClickThrough && (_pointerInside || _dragging || _resizing);
+                LyricsLayoutTemplate layout = _desktopLayer ? LyricsLayoutTemplate.LyricsOnly : cfg.FloatingLayout;
+
+                _studio.RenderFrame(_skSurf.Canvas, w, h, dt, nowSec, _state,
+                    layout, isFullscreen: false, transparentCanvas: true, showToolbarChrome: showChrome,
+                    _hoverPt, 1, 0, batterySaver, _hits, useSampleIfIdle: false);
+
+                // Resize handle hint bottom-right when editable & hovered
+                if (showChrome && !cfg.FloatingLocked)
+                {
+                    _skSurf.Canvas.DrawLine(w - 14, h - 6, w - 6, h - 14, _resizeGripPaint);
+                    _skSurf.Canvas.DrawLine(w - 9, h - 6, w - 6, h - 9, _resizeGripPaint);
+                    _skSurf.Canvas.Flush();
+                }
+
+                IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
+                if (screenDc == IntPtr.Zero) return;
+                try
+                {
+                    var size = new Win32Layered.SIZE { cx = w, cy = h };
+                    var src = new Win32Layered.POINT { x = 0, y = 0 };
+                    var dst = new Win32Layered.POINT { x = Left, y = Top };
+                    var blend = new Win32Layered.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
+                    Win32Layered.UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, _memDc, ref src, 0, ref blend, 2);
+                }
+                finally
+                {
+                    Win32Layered.ReleaseDC(IntPtr.Zero, screenDc);
+                }
             }
-            finally
+            catch (Exception ex)
             {
-                Win32Layered.ReleaseDC(IntPtr.Zero, screenDc);
+                ConfigManager.LogCrash("FloatingLyricsForm.RenderNowLocked", ex);
             }
         }
 
@@ -519,14 +600,20 @@ namespace OpenPixel.UI
         {
             if (disposing)
             {
+                _formDisposed = true;
                 SystemEvents.SessionSwitch -= OnSessionSwitch;
                 if (!FullscreenLyricsForm.IsOpen && !LyricsWindowManager.IsFloatingOpen)
                     LoopbackAudioAnalyzer.SetDemanded(false);
                 _timer?.Stop();
                 _timer?.Dispose();
-                ReleaseDib();
-                _resizeGripPaint.Dispose();
-                _studio.Dispose();
+                lock (_frameLock)
+                {
+                    if (_desktopLayer && IsHandleCreated && Win32Layered.IsWindow(Handle))
+                        DesktopLayer.Detach(Handle);
+                    ReleaseDib();
+                    _resizeGripPaint.Dispose();
+                    _studio.Dispose();
+                }
             }
             base.Dispose(disposing);
         }

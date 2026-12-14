@@ -29,6 +29,7 @@ namespace OpenPixel.UI
     {
         private static readonly List<DesktopWidgetForm> _widgets = new();
         private static LiveVideoWallpaperForm _wallpaperForm;
+        private static ProceduralWallpaperForm _procWallpaper;
         private static BottomTaskbarForm _taskbarForm;
         private static DrawerForm _lyricsDrawer;
         private static DrawerForm _chatDrawer;
@@ -114,6 +115,10 @@ namespace OpenPixel.UI
             if (saved != null)
             {
                 if (saved.StyleMode != 0) form.StyleMode = saved.StyleMode;
+                if (saved.CustomAccentArgb != 0) { form.CustomAccent = Color.FromArgb(saved.CustomAccentArgb); form.CustomColorArgb = saved.CustomAccentArgb; }
+                form.OpacityPercent = Math.Clamp(saved.OpacityPercent, 35, 100);
+                form.GlassBlurOverride = saved.GlassBlurOverride;
+                form.CornerRadiusDip = Math.Clamp(saved.CornerRadiusDip, 4.0f, 36.0f);
                 if (saved.ScalePercent != 100 && saved.ScalePercent >= 50) form.ApplyScale(saved.ScalePercent, keepTopLeft: true);
             }
             _widgets.Add(form);
@@ -126,7 +131,11 @@ namespace OpenPixel.UI
                 X = form.ScreenX,
                 Y = form.ScreenY,
                 ScalePercent = form.ScalePercent,
-                StyleMode = form.StyleMode
+                StyleMode = form.StyleMode,
+                OpacityPercent = form.OpacityPercent,
+                GlassBlurOverride = form.GlassBlurOverride,
+                CornerRadiusDip = form.CornerRadiusDip,
+                CustomAccentArgb = form.CustomColorArgb != 0 ? form.CustomColorArgb : form.CustomAccent.ToArgb()
             });
             SaveCurrentWallpaperLayout(state);
             ConfigManager.SaveAtomic(state);
@@ -143,7 +152,10 @@ namespace OpenPixel.UI
 
                 var form = new DesktopWidgetForm(state, type, pin.X, pin.Y);
                 if (pin.StyleMode != 0) form.StyleMode = pin.StyleMode;
-                if (pin.CustomAccentArgb != 0) form.CustomAccent = Color.FromArgb(pin.CustomAccentArgb);
+                if (pin.CustomAccentArgb != 0) { form.CustomAccent = Color.FromArgb(pin.CustomAccentArgb); form.CustomColorArgb = pin.CustomAccentArgb; }
+                form.OpacityPercent = pin.OpacityPercent > 0 ? Math.Clamp(pin.OpacityPercent, 35, 100) : 100;
+                form.GlassBlurOverride = pin.GlassBlurOverride;
+                form.CornerRadiusDip = pin.CornerRadiusDip > 1.0f ? Math.Clamp(pin.CornerRadiusDip, 4.0f, 36.0f) : 22.0f;
                 if (pin.ScalePercent != 100) form.ApplyScale(pin.ScalePercent, keepTopLeft: true);
                 _widgets.Add(form);
                 form.Show();
@@ -163,7 +175,10 @@ namespace OpenPixel.UI
             record.Y = form.ScreenY;
             record.ScalePercent = form.ScalePercent;
             record.StyleMode = form.StyleMode;
-            record.CustomAccentArgb = form.CustomAccent.ToArgb();
+            record.OpacityPercent = form.OpacityPercent;
+            record.GlassBlurOverride = form.GlassBlurOverride;
+            record.CornerRadiusDip = form.CornerRadiusDip;
+            record.CustomAccentArgb = form.CustomColorArgb != 0 ? form.CustomColorArgb : form.CustomAccent.ToArgb();
             SaveCurrentWallpaperLayout(state);
         }
 
@@ -306,7 +321,7 @@ namespace OpenPixel.UI
             WindowsSystemHooks.RequestUiWake();
         }
 
-        private static void ApplySavedWidgetRecords(GlobalAppState state, List<WidgetPinRecord> records)
+        internal static void ApplySavedWidgetRecords(GlobalAppState state, List<WidgetPinRecord> records)
         {
             var wantedTypes = new HashSet<int>();
             foreach (var r in records) if (r != null) wantedTypes.Add(r.Type);
@@ -334,6 +349,9 @@ namespace OpenPixel.UI
                     Y = rec.Y,
                     ScalePercent = rec.ScalePercent,
                     StyleMode = rec.StyleMode,
+                    OpacityPercent = rec.OpacityPercent > 0 ? rec.OpacityPercent : 100,
+                    GlassBlurOverride = rec.GlassBlurOverride,
+                    CornerRadiusDip = rec.CornerRadiusDip > 1.0f ? rec.CornerRadiusDip : 22.0f,
                     CustomAccentArgb = rec.CustomAccentArgb
                 });
 
@@ -341,14 +359,20 @@ namespace OpenPixel.UI
                 if (existing != null)
                 {
                     existing.StyleMode = rec.StyleMode;
-                    if (rec.CustomAccentArgb != 0) existing.CustomAccent = Color.FromArgb(rec.CustomAccentArgb);
+                    if (rec.CustomAccentArgb != 0) { existing.CustomAccent = Color.FromArgb(rec.CustomAccentArgb); existing.CustomColorArgb = rec.CustomAccentArgb; }
+                    existing.OpacityPercent = rec.OpacityPercent > 0 ? rec.OpacityPercent : 100;
+                    existing.GlassBlurOverride = rec.GlassBlurOverride;
+                    existing.CornerRadiusDip = rec.CornerRadiusDip > 1.0f ? rec.CornerRadiusDip : 22.0f;
                     existing.MoveAndScale(rec.X, rec.Y, rec.ScalePercent);
                 }
                 else
                 {
                     var form = new DesktopWidgetForm(state, wt, rec.X, rec.Y);
                     form.StyleMode = rec.StyleMode;
-                    if (rec.CustomAccentArgb != 0) form.CustomAccent = Color.FromArgb(rec.CustomAccentArgb);
+                    if (rec.CustomAccentArgb != 0) { form.CustomAccent = Color.FromArgb(rec.CustomAccentArgb); form.CustomColorArgb = rec.CustomAccentArgb; }
+                    form.OpacityPercent = rec.OpacityPercent > 0 ? rec.OpacityPercent : 100;
+                    form.GlassBlurOverride = rec.GlassBlurOverride;
+                    form.CornerRadiusDip = rec.CornerRadiusDip > 1.0f ? rec.CornerRadiusDip : 22.0f;
                     if (rec.ScalePercent != 100) form.ApplyScale(rec.ScalePercent);
                     _widgets.Add(form);
                     form.Show();
@@ -508,6 +532,39 @@ namespace OpenPixel.UI
             SkiaLiquidGlass.InvalidateWallpaperCache();
         }
 
+        public static void UpdateProceduralWallpaper(GlobalAppState state)
+        {
+            if (state == null) return;
+            try
+            {
+                int theme = state.Settings.ProceduralWallpaperTheme;
+                bool active = theme > 0 && !state.Settings.LiveVideoWallpaperEnabled;
+                if (!active)
+                {
+                    if (_procWallpaper != null && !_procWallpaper.IsDisposed)
+                    {
+                        try { _procWallpaper.Close(); _procWallpaper.Dispose(); } catch { }
+                    }
+                    _procWallpaper = null;
+                    return;
+                }
+
+                if (_procWallpaper == null || _procWallpaper.IsDisposed)
+                    _procWallpaper = new ProceduralWallpaperForm(state);
+                _procWallpaper.SetTheme((ProceduralWallpaperTheme)Math.Clamp(theme, 0, 6));
+                if (!_procWallpaper.Visible)
+                {
+                    _procWallpaper.Show();
+                    _procWallpaper.EnsureAttached();
+                }
+                _procWallpaper.RenderNow();
+            }
+            catch (Exception ex)
+            {
+                ConfigManager.LogCrash("UpdateProceduralWallpaper", ex);
+            }
+        }
+
         public static void HideWindowsNativeTaskbar()
         {
             IntPtr hTray = Win32Layered.FindWindowW("Shell_TrayWnd", null);
@@ -624,6 +681,8 @@ namespace OpenPixel.UI
             foreach (DesktopWidgetForm w in _widgets) { try { w.Close(); w.Dispose(); } catch { } }
             _widgets.Clear();
             StopLiveVideoWallpaper();
+            try { _procWallpaper?.Close(); _procWallpaper?.Dispose(); } catch { }
+            _procWallpaper = null;
             LyricsWindowManager.CloseAll();
             try { _taskbarForm?.Close(); _taskbarForm?.Dispose(); } catch { }
             try { _lyricsDrawer?.Close(); _lyricsDrawer?.Dispose(); } catch { }
@@ -996,14 +1055,6 @@ namespace OpenPixel.UI
 
         private const int WM_POWERBROADCAST = 0x0218;
         private const int PBT_APMPOWERSTATUSCHANGE = 0x000A;
-        private const int WM_APP_EDGE_PING = 0x8000 + 101;
-        private const int WM_APP_KEY_WAKE = 0x8000 + 102;
-        private const int WM_APP_CTX_ESC = 0x8000 + 103;
-        private const int WH_KEYBOARD_LL = 13;
-        private const int WH_MOUSE_LL = 14;
-        private const int WM_MOUSEMOVE_LL = 0x0200;
-        private const int WM_KEYDOWN_LL = 0x0100;
-        private const int WM_SYSKEYDOWN_LL = 0x0104;
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOZORDER = 0x0004;
@@ -1045,13 +1096,8 @@ namespace OpenPixel.UI
         [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
         private delegate void WinEventProc(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
-        private delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventProc lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
         [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
-        [DllImport("user32.dll")] private static extern IntPtr SetWindowsHookExW(int idHook, LowLevelHookProc lpfn, IntPtr hMod, uint dwThreadId);
-        [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hhk);
-        [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandleW(string lpModuleName);
 
         private readonly GlobalAppState _state;
         private readonly TaskbarBackdropCache _backdropCache = new();
@@ -1165,21 +1211,17 @@ namespace OpenPixel.UI
         private float _dragGrabOffsetX;
         private bool _draggingPinActive;
 
-        // Event-driven fullscreen, minimize & bottom-edge reveal state machine
+        // Event-driven fullscreen, minimize & bottom-edge reveal state machine (zero LL mouse/key hooks)
         private IntPtr _tbFgHook = IntPtr.Zero;
         private IntPtr _tbMinHook = IntPtr.Zero;
         private IntPtr _tbObjHook = IntPtr.Zero;
         private IntPtr _tbLocHook = IntPtr.Zero;
         private WinEventProc _tbWinEventProc;
-        private IntPtr _llMouseHook = IntPtr.Zero;
-        private IntPtr _llKeyHook = IntPtr.Zero;
-        private LowLevelHookProc _llMouseProc;
-        private LowLevelHookProc _llKeyProc;
+        private TaskbarEdgeTriggerForm _edgeTriggerForm;
 
         private IntPtr _formHwnd = IntPtr.Zero;
         private int _monLeftCache, _monRightCache = 1920, _monBottomCache = 1080;
         private volatile bool _tbIsFullscreen;
-        private volatile bool _edgeWasHot;
         private bool _lastHideMode;
         private IntPtr _lastFullscreenHwnd = IntPtr.Zero;
         private long _lastLocEventMs;
@@ -1282,6 +1324,20 @@ namespace OpenPixel.UI
                         return;
                     }
 
+                    if (eventType == 0x0003) // EVENT_SYSTEM_FOREGROUND
+                    {
+                        var wakeCls = new System.Text.StringBuilder(64);
+                        GetClassName(hwnd, wakeCls, wakeCls.Capacity);
+                        string wc = wakeCls.ToString();
+                        if (wc == "Windows.UI.Core.CoreWindow" || wc == "TaskSwitcherWnd" ||
+                            wc == "XamlExplorerHostIslandWindow" || wc == "MultitaskingViewFrame")
+                        {
+                            _keyWakeUntilMs = Environment.TickCount64 + 1400;
+                            _edgeRevealed = true;
+                            _edgeLeaveStartMs = 0;
+                        }
+                    }
+
                     TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: true);
                     RequestReconcileState();
                 };
@@ -1295,66 +1351,14 @@ namespace OpenPixel.UI
                 try { _tbObjHook = SetWinEventHook(0x8001, 0x8003, IntPtr.Zero, _tbWinEventProc, 0, 0, 0x0000); } catch { }
             if (_tbLocHook == IntPtr.Zero)
                 try { _tbLocHook = SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, _tbWinEventProc, 0, 0, 0x0000); } catch { }
+        }
 
-            if (_llMouseHook == IntPtr.Zero)
-            {
-                _llMouseProc = (nCode, wParam, lParam) =>
-                {
-                    if (nCode >= 0 && wParam.ToInt32() == WM_MOUSEMOVE_LL && lParam != IntPtr.Zero && _formHwnd != IntPtr.Zero)
-                    {
-                        int mx = Marshal.ReadInt32(lParam, 0);
-                        int my = Marshal.ReadInt32(lParam, 4);
-                        bool hot = my >= (_monBottomCache - 3) && mx >= _monLeftCache && mx <= _monRightCache;
-                        if (hot && !_edgeWasHot)
-                        {
-                            _edgeWasHot = true;
-                            PostMessageW(_formHwnd, WM_APP_EDGE_PING, IntPtr.Zero, IntPtr.Zero);
-                        }
-                        else if (!hot && _edgeWasHot)
-                        {
-                            _edgeWasHot = false;
-                        }
-                    }
-                    return CallNextHookEx(_llMouseHook, nCode, wParam, lParam);
-                };
-                try
-                {
-                    IntPtr hMod = GetModuleHandleW(null);
-                    _llMouseHook = SetWindowsHookExW(WH_MOUSE_LL, _llMouseProc, hMod, 0);
-                }
-                catch { }
-            }
-
-            if (_llKeyHook == IntPtr.Zero)
-            {
-                _llKeyProc = (nCode, wParam, lParam) =>
-                {
-                    if (nCode >= 0 && _formHwnd != IntPtr.Zero)
-                    {
-                        int msg = wParam.ToInt32();
-                        if ((msg == WM_KEYDOWN_LL || msg == WM_SYSKEYDOWN_LL) && lParam != IntPtr.Zero)
-                        {
-                            int vk = Marshal.ReadInt32(lParam, 0);
-                            if (vk == 0x1B /* VK_ESCAPE */)
-                            {
-                                PostMessageW(_formHwnd, WM_APP_CTX_ESC, IntPtr.Zero, IntPtr.Zero);
-                            }
-                            else if (vk == 0x5B /* VK_LWIN */ || vk == 0x5C /* VK_RWIN */ ||
-                                     (vk == 0x09 /* VK_TAB */ && (GetAsyncKeyState(0x12 /* VK_MENU */) & 0x8000) != 0))
-                            {
-                                PostMessageW(_formHwnd, WM_APP_KEY_WAKE, IntPtr.Zero, IntPtr.Zero);
-                            }
-                        }
-                    }
-                    return CallNextHookEx(_llKeyHook, nCode, wParam, lParam);
-                };
-                try
-                {
-                    IntPtr hMod = GetModuleHandleW(null);
-                    _llKeyHook = SetWindowsHookExW(WH_KEYBOARD_LL, _llKeyProc, hMod, 0);
-                }
-                catch { }
-            }
+        private void OnEdgeStripTriggered()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            if (_edgeDwellStartMs == 0) _edgeDwellStartMs = Environment.TickCount64;
+            if (!_edgeCheckTimer.Enabled) _edgeCheckTimer.Start();
+            ReconcileVisibilityState(fromEvent: false);
         }
 
         private void RequestReconcileState()
@@ -1533,38 +1537,6 @@ namespace OpenPixel.UI
 
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == WM_APP_EDGE_PING)
-            {
-                if (!IsDisposed)
-                {
-                    if (_edgeDwellStartMs == 0) _edgeDwellStartMs = Environment.TickCount64;
-                    if (!_edgeCheckTimer.Enabled) _edgeCheckTimer.Start();
-                }
-                return;
-            }
-            if (m.Msg == WM_APP_KEY_WAKE)
-            {
-                if (!IsDisposed)
-                {
-                    _keyWakeUntilMs = Environment.TickCount64 + 1400;
-                    _edgeRevealed = true;
-                    _edgeLeaveStartMs = 0;
-                    if (!_edgeCheckTimer.Enabled) _edgeCheckTimer.Start();
-                    ReconcileVisibilityState(fromEvent: true);
-                }
-                return;
-            }
-            if (m.Msg == WM_APP_CTX_ESC)
-            {
-                if (!IsDisposed)
-                {
-                    if (_glassContextMenu != null && !_glassContextMenu.IsDisposed && _glassContextMenu.Visible)
-                        _glassContextMenu.DismissMenu();
-                    if (_hoverPopup != null && !_hoverPopup.IsDisposed && _hoverPopup.Visible)
-                        _hoverPopup.HidePopup();
-                }
-                return;
-            }
             if (m.Msg == WM_POWERBROADCAST && m.WParam.ToInt32() == PBT_APMPOWERSTATUSCHANGE)
             {
                 WindowsSystemHooks.RefreshBatteryState(_state, allowToast: true);
@@ -1778,6 +1750,7 @@ namespace OpenPixel.UI
                 _edgeDwellStartMs = 0;
                 _edgeLeaveStartMs = 0;
                 _hideSlideTarget = 0.0f;
+                _edgeTriggerForm?.HideStrip();
                 if (_edgeCheckTimer.Enabled && _edgeDwellStartMs == 0) _edgeCheckTimer.Stop();
 
                 bool neededShow = !Visible;
@@ -1844,6 +1817,16 @@ namespace OpenPixel.UI
             }
 
             _hideSlideTarget = _edgeRevealed ? 0.0f : 1.0f;
+            if (!_edgeRevealed && !popupBlockingHide)
+            {
+                _edgeTriggerForm ??= new TaskbarEdgeTriggerForm(OnEdgeStripTriggered);
+                _edgeTriggerForm.ShowAtBottomEdge(mon);
+            }
+            else
+            {
+                _edgeTriggerForm?.HideStrip();
+            }
+
             if (MathF.Abs(_hideSlideTarget - _hideSlide01) >= 0.004f)
             {
                 if (_edgeRevealed)
@@ -3601,11 +3584,8 @@ namespace OpenPixel.UI
                 if (_tbObjHook != IntPtr.Zero) { try { UnhookWinEvent(_tbObjHook); } catch { } _tbObjHook = IntPtr.Zero; }
                 if (_tbLocHook != IntPtr.Zero) { try { UnhookWinEvent(_tbLocHook); } catch { } _tbLocHook = IntPtr.Zero; }
                 _tbWinEventProc = null;
-
-                if (_llMouseHook != IntPtr.Zero) { try { UnhookWindowsHookEx(_llMouseHook); } catch { } _llMouseHook = IntPtr.Zero; }
-                if (_llKeyHook != IntPtr.Zero) { try { UnhookWindowsHookEx(_llKeyHook); } catch { } _llKeyHook = IntPtr.Zero; }
-                _llMouseProc = null;
-                _llKeyProc = null;
+                _edgeTriggerForm?.Dispose();
+                _edgeTriggerForm = null;
 
                 SyncAppBarReservation(false);
                 _animTimer.Dispose();
@@ -3644,6 +3624,80 @@ namespace OpenPixel.UI
                 ReleaseDockSurface();
             }
             base.Dispose(disposing);
+        }
+    }
+
+    // ========================================================================
+    // Zero-Overhead 2px Bottom-Edge Trigger Window (Replaces WH_MOUSE_LL)
+    // Invisible (alpha=1) layered strip active ONLY when taskbar is hidden over
+    // fullscreen / auto-hide; receives native WM_MOUSEMOVE with 0ms cursor lag.
+    // ========================================================================
+    internal sealed class TaskbarEdgeTriggerForm : Form
+    {
+        [DllImport("user32.dll")]
+        private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+        private readonly Action _onEdgeHovered;
+        private Rectangle _lastRect = Rectangle.Empty;
+
+        public TaskbarEdgeTriggerForm(Action onEdgeHovered)
+        {
+            _onEdgeHovered = onEdgeHovered;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            Bounds = new Rectangle(-32000, -32000, 1, 1);
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= 0x00080000 | 0x00000080 | 0x08000000; // WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+                return cp;
+            }
+        }
+
+        protected override bool ShowWithoutActivation => true;
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { SetLayeredWindowAttributes(Handle, 0, 1, 2 /* LWA_ALPHA */); } catch { }
+        }
+
+        public void ShowAtBottomEdge(Rectangle mon)
+        {
+            if (IsDisposed) return;
+            var target = new Rectangle(mon.Left, Math.Max(mon.Top, mon.Bottom - 2), Math.Max(40, mon.Width), 2);
+            if (!IsHandleCreated) CreateControl();
+            if (_lastRect != target)
+            {
+                _lastRect = target;
+                Bounds = target;
+            }
+            if (!Visible) Show();
+            Win32Layered.SetWindowPos(Handle, new IntPtr(-1), target.Left, target.Top, target.Width, target.Height, 0x0010 | 0x0040);
+        }
+
+        public void HideStrip()
+        {
+            if (IsDisposed) return;
+            if (Visible) Hide();
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            _onEdgeHovered?.Invoke();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            _onEdgeHovered?.Invoke();
         }
     }
 

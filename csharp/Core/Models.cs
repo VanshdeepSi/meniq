@@ -466,7 +466,24 @@ namespace OpenPixel.Core
         KineticPop = 1,
         EditorialMinimal = 2,
         RetroCrtSynth = 3,
-        AmbientDream = 4
+        AmbientDream = 4,
+        PosterBold = 5,
+        FloatingMinimal = 6
+    }
+
+    public enum LyricsTextTransform
+    {
+        None = 0,
+        Uppercase = 1,
+        TitleCase = 2
+    }
+
+    public enum LyricsDisplayScriptMode
+    {
+        OriginalOnly = 0,
+        OriginalAndRomanized = 1,
+        OriginalAndTranslated = 2,
+        OriginalBoth = 3
     }
 
     public enum LyricsLayoutTemplate
@@ -528,7 +545,12 @@ namespace OpenPixel.Core
 
         public string FontFamily { get; set; } = "Segoe UI";
         public int FontWeight { get; set; } = 700; // 400=Reg, 600=Semi, 700=Bold, 900=Black
+        public string SecondaryFontFamily { get; set; } = "Segoe UI";
+        public int SecondaryFontWeight { get; set; } = 500;
         public bool Italic { get; set; } = false;
+        public LyricsTextTransform TextTransform { get; set; } = LyricsTextTransform.None;
+        public bool GradientTextFill { get; set; } = false;
+        public int GradientTextEndArgb { get; set; } = unchecked((int)0xFF8FB8FF);
         public float FontSize { get; set; } = 32.0f;
         public float LetterSpacing { get; set; } = 0.0f;
         public float LineSpacing { get; set; } = 1.38f;
@@ -541,6 +563,14 @@ namespace OpenPixel.Core
         public float GlowRadius { get; set; } = 10.0f;
         public bool ShowTranslation { get; set; } = true;
         public bool ShowRomanization { get; set; } = false;
+        public LyricsDisplayScriptMode DisplayScriptMode { get; set; } = LyricsDisplayScriptMode.OriginalAndTranslated;
+
+        public void ApplyDisplayScriptMode(LyricsDisplayScriptMode mode)
+        {
+            DisplayScriptMode = mode;
+            ShowRomanization = mode == LyricsDisplayScriptMode.OriginalAndRomanized || mode == LyricsDisplayScriptMode.OriginalBoth;
+            ShowTranslation = mode == LyricsDisplayScriptMode.OriginalAndTranslated || mode == LyricsDisplayScriptMode.OriginalBoth;
+        }
 
         public bool SyllableKaraokeEnabled { get; set; } = true;
         public bool LongNoteGlowEnabled { get; set; } = true;
@@ -652,7 +682,8 @@ namespace OpenPixel.Core
                     break;
 
                 case LyricsPresetId.AmbientDream:
-                    FontFamily = "Segoe UI"; FontWeight = 600; Italic = false; FontSize = 31.0f;
+                    FontFamily = "Segoe UI"; FontWeight = 600; SecondaryFontFamily = "Segoe UI"; SecondaryFontWeight = 400; Italic = false; FontSize = 31.0f;
+                    TextTransform = LyricsTextTransform.None; GradientTextFill = true; GradientTextEndArgb = unchecked((int)0xFF9CD4FF);
                     LetterSpacing = 0.4f; LineSpacing = 1.48f; Alignment = LyricsAlignment.Center;
                     ActiveColorArgb = 0; InactiveColorArgb = 0; ActiveScale = 1.14f;
                     TextShadowRadius = 12.0f; TextStrokeWidth = 0.0f; GlowRadius = 20.0f;
@@ -662,6 +693,34 @@ namespace OpenPixel.Core
                     FogParticlesIntensity = 0.75f; AudioReactiveIntensity = 0.65f; ShowAudioSpectrum = true;
                     CrtEnabled = false; PixelateSize = 0.0f; PaletteQuantizeLevels = 0;
                     AlbumArtCornerRadius = 26.0f; AlbumArtGlowIntensity = 0.90f; AlbumArtTilt3D = true;
+                    break;
+
+                case LyricsPresetId.PosterBold:
+                    FontFamily = "Segoe UI"; FontWeight = 900; SecondaryFontFamily = "Segoe UI"; SecondaryFontWeight = 600; Italic = false; FontSize = 40.0f;
+                    TextTransform = LyricsTextTransform.Uppercase; GradientTextFill = true; GradientTextEndArgb = unchecked((int)0xFFFF88B8);
+                    LetterSpacing = 0.8f; LineSpacing = 1.24f; Alignment = LyricsAlignment.Left;
+                    ActiveColorArgb = unchecked((int)0xFFFFFFFF); InactiveColorArgb = unchecked((int)0x55FFFFFF);
+                    ActiveScale = 1.18f; TextShadowRadius = 10.0f; TextStrokeWidth = 1.2f; GlowRadius = 12.0f;
+                    SyllableKaraokeEnabled = true; LongNoteGlowEnabled = true;
+                    DistanceBlurIntensity = 2.0f; DistanceFadeStrength = 0.80f; PerspectiveTiltFan = 0.12f;
+                    FluidGradientEnabled = true; FluidSpeed = 1.15f; ChameleonPaletteMode = true;
+                    FogParticlesIntensity = 0.15f; AudioReactiveIntensity = 0.75f; ShowAudioSpectrum = true;
+                    CrtEnabled = false; PixelateSize = 0.0f; PaletteQuantizeLevels = 0;
+                    AlbumArtCornerRadius = 16.0f; AlbumArtGlowIntensity = 0.85f; AlbumArtTilt3D = true;
+                    break;
+
+                case LyricsPresetId.FloatingMinimal:
+                    FontFamily = "Inter"; FontWeight = 600; SecondaryFontFamily = "Inter"; SecondaryFontWeight = 400; Italic = false; FontSize = 24.0f;
+                    TextTransform = LyricsTextTransform.None; GradientTextFill = false;
+                    LetterSpacing = 0.1f; LineSpacing = 1.36f; Alignment = LyricsAlignment.Center;
+                    ActiveColorArgb = unchecked((int)0xFFF8F9FC); InactiveColorArgb = unchecked((int)0x62E6E9F2);
+                    ActiveScale = 1.08f; TextShadowRadius = 8.0f; TextStrokeWidth = 0.0f; GlowRadius = 6.0f;
+                    SyllableKaraokeEnabled = true; LongNoteGlowEnabled = false;
+                    DistanceBlurIntensity = 3.0f; DistanceFadeStrength = 0.75f; PerspectiveTiltFan = 0.0f;
+                    FluidGradientEnabled = false; FluidSpeed = 0.5f; ChameleonPaletteMode = true;
+                    FogParticlesIntensity = 0.0f; AudioReactiveIntensity = 0.25f; ShowAudioSpectrum = false;
+                    CrtEnabled = false; PixelateSize = 0.0f; PaletteQuantizeLevels = 0;
+                    AlbumArtCornerRadius = 16.0f; AlbumArtGlowIntensity = 0.40f; AlbumArtTilt3D = false;
                     break;
             }
         }

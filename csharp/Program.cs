@@ -91,7 +91,7 @@ namespace OpenPixel
         public IslandMainForm(bool forceOnboarding = false)
         {
             _forceOnboarding = forceOnboarding;
-            Text = $"OpenPixel {AutoUpdater.CurrentVersion}";
+            Text = $"AuraDesk {AutoUpdater.CurrentVersion}";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
@@ -426,11 +426,10 @@ namespace OpenPixel
             _easySnap = new EasySnapService(_state);
 
             var trayMenu = new ContextMenuStrip();
-            trayMenu.Items.Add($"OpenPixel {AutoUpdater.CurrentVersion} Settings", null, (_, _) => EnsureSettingsWindow().ToggleVisibility());
+            trayMenu.Items.Add($"AuraDesk {AutoUpdater.CurrentVersion} Settings", null, (_, _) => EnsureSettingsWindow().ToggleVisibility());
             trayMenu.Items.Add("Quick Start (Alt+Space)", null, (_, _) => EnsureQuickStartWindow().TogglePalette());
             trayMenu.Items.Add("Desktop Wallpaper Picker (Ctrl+Alt+W)", null, (_, _) => _wallpaperPicker.TogglePicker());
             trayMenu.Items.Add("Welcome setup", null, (_, _) => EnsureOnboardingWindow().ShowFromStart());
-            trayMenu.Items.Add("Star OpenPixel on GitHub", null, (_, _) => OpenGitHubPage());
             trayMenu.Items.Add("Pin Desktop Day Clock", null, (_, _) => AuxiliaryWindows.ToggleDesktopWidget(_state, WidgetType.DayClock));
             trayMenu.Items.Add("Toggle Live Video Wallpaper", null, (_, _) =>
             {
@@ -438,12 +437,12 @@ namespace OpenPixel
                 AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
             });
             trayMenu.Items.Add(new ToolStripSeparator());
-            trayMenu.Items.Add("Quit OpenPixel", null, (_, _) => Close());
+            trayMenu.Items.Add("Quit AuraDesk", null, (_, _) => Close());
 
             _trayIcon = new NotifyIcon
             {
                 Icon = BrandLogo.TrayIcon() ?? SystemIcons.Application,
-                Text = $"OpenPixel {AutoUpdater.CurrentVersion} (Liquid Glass)",
+                Text = $"AuraDesk {AutoUpdater.CurrentVersion}",
                 ContextMenuStrip = trayMenu,
                 Visible = true
             };
@@ -504,6 +503,7 @@ namespace OpenPixel
 
             if (_state.Settings.BottomTaskbarEnabled) AuxiliaryWindows.UpdateBottomTaskbar(_state);
             if (_state.Settings.LiveVideoWallpaperEnabled) AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
+            else if (_state.Settings.ProceduralWallpaperTheme > 0) AuxiliaryWindows.UpdateProceduralWallpaper(_state);
             RegisterUsbDeviceNotifications();
             RenderIslandNow();
             if (AmbienceShouldAnimate()) StartAnimTimer();
@@ -2701,6 +2701,11 @@ namespace OpenPixel
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (_, e) => LogRecoveredException(e.Exception);
             AppDomain.CurrentDomain.UnhandledException += (_, e) => LogRecoveredException(e.ExceptionObject as Exception);
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, e) =>
+            {
+                ConfigManager.LogCrash("UnobservedTask", e.Exception);
+                e.SetObserved();
+            };
 
             // Whatever ends this process - a normal quit, a fatal handler or an
             // external kill - the native taskbar must never stay hidden.
@@ -3001,6 +3006,7 @@ namespace OpenPixel
 
             LocalNetworkServers.Stop();
             ConfigManager.SaveAtomic(state);
+            MultiScriptTextRenderer.ShutdownCaches();
             return 0;
         }
 
@@ -3029,12 +3035,7 @@ namespace OpenPixel
         {
             if (ex == null) return;
             try { AuxiliaryWindows.RestoreWindowsNativeTaskbar(); } catch { }
-            try
-            {
-                File.AppendAllText(ConfigManager.GetDiagnosticLogPath(),
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Recovered UI exception: {ex}\n");
-            }
-            catch { }
+            ConfigManager.LogCrash("RecoveredException", ex);
         }
 
         // ====================================================================
@@ -3398,8 +3399,8 @@ namespace OpenPixel
                 // Window identity: Task Manager, file properties and the tray all read
             // these strings, so they must say OpenPixel rather than a fallback.
             var versionInfo = FileVersionInfo.GetVersionInfo(Application.ExecutablePath);
-            Check("Executable identifies itself as OpenPixel in Task Manager (FileDescription + ProductName)",
-                  versionInfo.FileDescription == "OpenPixel" && versionInfo.ProductName == "OpenPixel");
+            Check("Executable identifies itself as AuraDesk in Task Manager (FileDescription + ProductName)",
+                  versionInfo.FileDescription == "AuraDesk" && versionInfo.ProductName == "AuraDesk");
 
             // Embedded web view (WebView2) actually ships with the app.
             bool webViewShipped = typeof(Microsoft.Web.WebView2.WinForms.WebView2).Assembly.GetName().Name
@@ -3480,6 +3481,42 @@ namespace OpenPixel
             }
             catch { skiaStudioOk = false; }
             Check("Creative Lyrics Studio: TTML/YRC/ELRC syllable parsing + SkiaSharp/SkSL render OK", parserOk && skiaStudioOk);
+
+            // Universal all-language shaping & zero-tofu glyph resolution check
+            string[] scriptSamples = { "\u0A38\u0A24 \u0A38\u0A4D\u0A30\u0A40 \u0A05\u0A15\u0A3E\u0A32", "\u0928\u092E\u0938\u094D\u0924\u0947", "\u3053\u3093\u306B\u3061\u306F", "\uC548\uB155\uD558\uC138\uC694", "\u0645\u0631\u062D\u0628\u0627", "Hello AuraDesk" };
+            bool allScriptsShaped = scriptSamples.All(txt => MultiScriptTextRenderer.VerifyZeroTofu(txt));
+            Check("Universal Multi-Script Lyrics Shaper: Gurmukhi/Devanagari/Japanese/Korean/Arabic/Latin render 0 tofu glyphs", allScriptsShaped);
+
+            // Built-in templates & compressed WebP wallpapers check
+            var builtInTpls = DesktopTemplateService.GetBuiltInTemplates();
+            bool wallpapersExtracted = DesktopTemplateService.BuiltInWallpapers.All(w => File.Exists(DesktopTemplateService.GetBuiltInWallpaperPath(w.FileName)));
+            Check($"Desktop Templates & Built-in Wallpapers: {builtInTpls.Count} templates & {DesktopTemplateService.BuiltInWallpapers.Length} crisp WebP assets OK",
+                builtInTpls.Count == 6 && wallpapersExtracted);
+
+            // Rapid 10x WorkerW + ClickThrough + Layout transition safety check
+            bool rapidToggleOk = true;
+            var origLs = state.Settings.LyricsStudio;
+            try
+            {
+                var probeCfg = new LyricsStudioSettings { FloatingEnabled = true, HideWhenPaused = false };
+                state.Settings.LyricsStudio = probeCfg;
+                for (int r = 0; r < 10; ++r)
+                {
+                    probeCfg.DesktopLayerLyricsEnabled = (r % 2) == 0;
+                    probeCfg.FloatingClickThrough = (r % 3) == 0;
+                    probeCfg.FloatingLayout = (LyricsLayoutTemplate)(r % 5);
+                    LyricsWindowManager.SyncAll(state);
+                }
+                probeCfg.FloatingEnabled = false;
+                LyricsWindowManager.SyncAll(state);
+            }
+            catch { rapidToggleOk = false; }
+            finally
+            {
+                state.Settings.LyricsStudio = origLs;
+                LyricsWindowManager.SyncAll(state);
+            }
+            Check("Floating Lyrics 10x rapid WorkerW / Click-Through / Layout switches complete with 0 crashes", rapidToggleOk);
             using (var startProbe = new StartMenuForm(state))
             {
                 bool startOk = true;
@@ -3556,7 +3593,7 @@ namespace OpenPixel
 
             bool saveOk = ConfigManager.SaveAtomic(state);
             bool loadOk = ConfigManager.Load(state);
-            Check("100% Local Atomic JSON Config Persistence (%LOCALAPPDATA%\\OpenPixel\\settings.json)", saveOk && loadOk);
+            Check("100% Local Atomic JSON Config Persistence (%LOCALAPPDATA%\\AuraDesk\\settings.json)", saveOk && loadOk);
 
             WindowsSystemHooks.Shutdown(state);
 

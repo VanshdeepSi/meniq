@@ -53,6 +53,8 @@ namespace OpenPixel.Rendering
     // ========================================================================
     public sealed class LyricsStudioRenderer : IDisposable
     {
+        private readonly object _renderLock = new();
+        private volatile bool _disposed;
         private readonly LyricsShaderEngine _shaders = new();
         private readonly float[] _spectrumBars = new float[LoopbackAudioAnalyzer.BarCount];
         private readonly Dictionary<(string Family, int Weight, bool Italic), SKTypeface> _typeCache = new();
@@ -77,7 +79,7 @@ namespace OpenPixel.Rendering
             if (_skFontCache.TryGetValue(key, out SKFont cached)) return cached;
             if (_skFontCache.Count > 128)
             {
-                foreach (SKFont f in _skFontCache.Values) f.Dispose();
+                foreach (SKFont f in _skFontCache.Values) f?.Dispose();
                 _skFontCache.Clear();
             }
             var created = new SKFont(keyTf, q) { Edging = SKFontEdging.Antialias, Subpixel = true };
@@ -91,7 +93,8 @@ namespace OpenPixel.Rendering
             if (_blurCache.TryGetValue(q, out SKImageFilter f)) return f;
             if (_blurCache.Count > 64)
             {
-                foreach (var bf in _blurCache.Values) bf.Dispose();
+                _blurPaint.ImageFilter = null;
+                foreach (var bf in _blurCache.Values) bf?.Dispose();
                 _blurCache.Clear();
             }
             var created = SKImageFilter.CreateBlur(q, q, SKShaderTileMode.Clamp);
@@ -105,7 +108,8 @@ namespace OpenPixel.Rendering
             if (_maskBlurCache.TryGetValue(q, out SKMaskFilter mf)) return mf;
             if (_maskBlurCache.Count > 32)
             {
-                foreach (var m in _maskBlurCache.Values) m.Dispose();
+                _maskPaint.MaskFilter = null;
+                foreach (var m in _maskBlurCache.Values) m?.Dispose();
                 _maskBlurCache.Clear();
             }
             var created = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, q);
@@ -155,6 +159,9 @@ namespace OpenPixel.Rendering
             SKTypeface tf = SKTypeface.FromFamilyName(f, style) ?? SKTypeface.FromFamilyName("Segoe UI", style) ?? SKTypeface.Default;
             if (_typeCache.Count > 24)
             {
+                // Dispose SKFont wrappers BEFORE disposing their underlying SKTypeface handles
+                foreach (SKFont sf in _skFontCache.Values) sf?.Dispose();
+                _skFontCache.Clear();
                 foreach (var old in _typeCache.Values) if (old != SKTypeface.Default) old?.Dispose();
                 _typeCache.Clear();
             }
@@ -211,7 +218,29 @@ namespace OpenPixel.Rendering
             Point hoverPt, int monitorCount, int monitorIdx, bool batterySaverActive,
             LyricsRenderHitRegions hits, bool useSampleIfIdle = false)
         {
-            if (destCanvas == null || state == null || w < 20 || h < 20) return;
+            if (_disposed || destCanvas == null || state == null || w < 20 || h < 20) return;
+            lock (_renderLock)
+            {
+                if (_disposed) return;
+                try
+                {
+                    RenderFrameLocked(destCanvas, w, h, dt, timeSec, state, layout, isFullscreen,
+                        transparentCanvas, showToolbarChrome, hoverPt, monitorCount, monitorIdx,
+                        batterySaverActive, hits, useSampleIfIdle);
+                }
+                catch (Exception ex)
+                {
+                    ConfigManager.LogCrash("LyricsStudioRenderer.RenderFrame", ex);
+                }
+            }
+        }
+
+        private void RenderFrameLocked(
+            SKCanvas destCanvas, int w, int h, float dt, float timeSec, GlobalAppState state,
+            LyricsLayoutTemplate layout, bool isFullscreen, bool transparentCanvas, bool showToolbarChrome,
+            Point hoverPt, int monitorCount, int monitorIdx, bool batterySaverActive,
+            LyricsRenderHitRegions hits, bool useSampleIfIdle = false)
+        {
             hits?.Clear();
 
             var cfg = state.Settings.LyricsStudio ?? new LyricsStudioSettings();
@@ -564,9 +593,15 @@ namespace OpenPixel.Rendering
             float ctrlY = barY + 30.0f;
 
             SKFont tf = GetFont(SkUiBold, 21.0f);
-            DrawTextAligned(canvas, Ellipsize(title, tf, infoW), tf, SKColors.White, new SKRect(infoX, titleY, infoX + infoW, titleY + 26.0f), SKTextAlign.Center);
+            string titleDraw = MultiScriptTextRenderer.Ellipsize(title, "Segoe UI", 700, false, 21.0f, infoW);
+            _fillPaint.Color = SKColors.White;
+            MultiScriptTextRenderer.DrawShapedLine(canvas, titleDraw, infoX + infoW * 0.5f, titleY + 19.0f, "Segoe UI", 700, false, 21.0f, _fillPaint, SKTextAlign.Center);
+
             SKFont af = GetFont(SkUiReg, 14.5f);
-            DrawTextAligned(canvas, Ellipsize(artist, af, infoW), af, new SKColor(236, 238, 246, 200), new SKRect(infoX, artistY, infoX + infoW, artistY + 20.0f), SKTextAlign.Center);
+            string artistDraw = MultiScriptTextRenderer.Ellipsize(artist, "Segoe UI", 400, false, 14.5f, infoW);
+            _fillPaint.Color = new SKColor(236, 238, 246, 200);
+            MultiScriptTextRenderer.DrawShapedLine(canvas, artistDraw, infoX + infoW * 0.5f, artistY + 13.0f, "Segoe UI", 400, false, 14.5f, _fillPaint, SKTextAlign.Center);
+            _ = tf; _ = af;
 
             if (hits != null) hits.ScrubRect = new RectangleF(infoX, barY - 8.0f, infoW, 20.0f);
             float prog = (hasSession && durSec > 0.1) ? Math.Clamp((float)(posSec / durSec), 0.0f, 1.0f) : 0.0f;
@@ -627,13 +662,15 @@ namespace OpenPixel.Rendering
             canvas.Save();
             canvas.ClipRect(new SKRect(lyricsRect.Left, lyricsRect.Top, lyricsRect.Right, lyricsRect.Bottom), SKClipOperation.Intersect, true);
 
-            SKTypeface lyricTf = ResolveTypeface(cfg.FontFamily, cfg.FontWeight, cfg.Italic);
             if (!hasSession || lyrics.Count == 0)
             {
                 string msg = fetching ? "Searching synced lyrics..." : (hasSession ? "No synced lyrics found for this track" : "Play music to preview lyrics");
-                SKFont ef = GetFont(lyricTf, isCompact ? 15.0f : 22.0f);
-                DrawTextAligned(canvas, msg, ef, new SKColor(240, 242, 248, 195),
-                    new SKRect(lyricsRect.Left, lyricsRect.Top, lyricsRect.Right, lyricsRect.Bottom), SKTextAlign.Center);
+                float msgSz = isCompact ? 15.0f : 22.0f;
+                MultiScriptTextRenderer.GetLineMetrics(msg, cfg.FontFamily, cfg.FontWeight, cfg.Italic, msgSz, out float asc, out float desc);
+                float baseY = lyricsRect.Top + lyricsRect.Height * 0.5f - (asc + desc) * 0.5f;
+                _fillPaint.Color = new SKColor(240, 242, 248, 195);
+                MultiScriptTextRenderer.DrawShapedLine(canvas, msg, lyricsRect.Left + lyricsRect.Width * 0.5f, baseY,
+                    cfg.FontFamily, cfg.FontWeight, cfg.Italic, msgSz, _fillPaint, SKTextAlign.Center);
                 canvas.Restore();
                 return;
             }
@@ -700,15 +737,18 @@ namespace OpenPixel.Rendering
                 if (hits != null && line.TimestampSec >= 0.0)
                     hits.LyricLines.Add((new RectangleF(rowSkRect.Left, rowSkRect.Top, rowSkRect.Width, rowSkRect.Height), line.TimestampSec));
 
-                SKFont lf = GetFont(lyricTf, fontSize);
-                float txtW = MeasureSpacedText(line.Text, lf, cfg.LetterSpacing);
+                string lineDisplay = ApplyTextTransform(line.Text, cfg.TextTransform);
+                float txtW = MultiScriptTextRenderer.MeasureWidth(lineDisplay, cfg.FontFamily, cfg.FontWeight, cfg.Italic, fontSize, cfg.LetterSpacing);
+                float effFontSize = fontSize;
                 if (txtW > usableW && txtW > 1.0f)
                 {
-                    lf = GetFont(lyricTf, Math.Max(11.0f, fontSize * (usableW / txtW)));
-                    txtW = MeasureSpacedText(line.Text, lf, cfg.LetterSpacing);
+                    effFontSize = Math.Max(11.0f, fontSize * (usableW / txtW));
+                    txtW = MultiScriptTextRenderer.MeasureWidth(lineDisplay, cfg.FontFamily, cfg.FontWeight, cfg.Italic, effFontSize, cfg.LetterSpacing);
                 }
 
-                SKTextAlign effAlign = line.IsBackgroundVocal && align == SKTextAlign.Left ? SKTextAlign.Right : align;
+                SKTextAlign effAlign = line.IsBackgroundVocal && align == SKTextAlign.Left
+                    ? SKTextAlign.Right
+                    : (MultiScriptTextRenderer.IsPrimarilyRtl(lineDisplay) && align == SKTextAlign.Left ? SKTextAlign.Right : align);
                 float startX = effAlign switch
                 {
                     SKTextAlign.Center => rowSkRect.MidX - txtW * 0.5f,
@@ -723,25 +763,40 @@ namespace OpenPixel.Rendering
                     blurSigma = 0.0f;
                 }
 
-                float textBaselineY = yCenter + lf.Size * 0.33f - (hasAuxAny && (!string.IsNullOrEmpty(line.Translation) || !string.IsNullOrEmpty(line.Romanization)) ? lf.Size * 0.24f : 0.0f);
+                string romaText = line.Romanization;
+                if (cfg.ShowRomanization && string.IsNullOrWhiteSpace(romaText) && MultiScriptTextRenderer.NeedsComplexShaping(line.Text))
+                {
+                    romaText = LocalRomanizer.TryRomanizeLine(line.Text);
+                    if (!string.IsNullOrEmpty(romaText)) line.Romanization = romaText;
+                }
+                bool hasSubText = hasAuxAny && ((cfg.ShowTranslation && !string.IsNullOrWhiteSpace(line.Translation)) || (cfg.ShowRomanization && !string.IsNullOrWhiteSpace(romaText)));
+                float textBaselineY = yCenter + effFontSize * 0.33f - (hasSubText ? effFontSize * 0.24f : 0.0f);
 
-                // Drop shadow / halo blur on active or floating text over wallpaper
+                // Multi-layer soft shadow / neon halo on active or floating text over wallpaper
                 if ((isAct && cfg.GlowRadius > 0.5f) || cfg.TextShadowRadius > 0.5f || transparentBg)
                 {
                     float shSig = isAct ? Math.Clamp(cfg.GlowRadius * 0.45f + 1.5f, 1.5f, 14.0f) : Math.Clamp(cfg.TextShadowRadius * 0.35f, 1.0f, 6.0f);
-                    SKColor shCol = isAct && cfg.LongNoteGlowEnabled
-                        ? c1.WithAlpha((byte)(130 * edgeFade))
-                        : new SKColor(0, 0, 0, (byte)(transparentBg ? 190 * edgeFade : 110 * alpha01));
-                    _maskPaint.Color = shCol;
-                    _maskPaint.MaskFilter = GetMaskBlur(shSig);
-                    DrawSpacedText(canvas, line.Text, startX, textBaselineY, lf, _maskPaint, cfg.LetterSpacing);
+                    if (transparentBg || cfg.TextShadowRadius > 1.0f)
+                    {
+                        _maskPaint.Color = new SKColor(0, 0, 0, (byte)(transparentBg ? 185 * edgeFade : 105 * alpha01));
+                        _maskPaint.MaskFilter = GetMaskBlur(Math.Clamp(shSig * 0.55f, 1.2f, 6.0f));
+                        MultiScriptTextRenderer.DrawShapedLine(canvas, lineDisplay, startX, textBaselineY + 1.5f,
+                            cfg.FontFamily, cfg.FontWeight, cfg.Italic, effFontSize, _maskPaint, SKTextAlign.Left, cfg.LetterSpacing);
+                    }
+                    if (isAct && cfg.LongNoteGlowEnabled && cfg.GlowRadius > 1.0f)
+                    {
+                        _maskPaint.Color = c1.WithAlpha((byte)(135 * edgeFade));
+                        _maskPaint.MaskFilter = GetMaskBlur(shSig);
+                        MultiScriptTextRenderer.DrawShapedLine(canvas, lineDisplay, startX, textBaselineY,
+                            cfg.FontFamily, cfg.FontWeight, cfg.Italic, effFontSize, _maskPaint, SKTextAlign.Left, cfg.LetterSpacing);
+                    }
                     _maskPaint.MaskFilter = null;
                 }
 
                 if (isAct && cfg.SyllableKaraokeEnabled)
                 {
-                    DrawKaraokeSyllableLine(canvas, line, posSec, startX, textBaselineY, txtW, lf, cfg.LetterSpacing,
-                        activeCol, edgeFade, c1, cfg.LongNoteGlowEnabled, cfg.TextStrokeWidth);
+                    DrawKaraokeSyllableLine(canvas, line, lineDisplay, posSec, startX, textBaselineY, txtW, effFontSize,
+                        cfg, activeCol, edgeFade, c1);
                 }
                 else
                 {
@@ -750,20 +805,25 @@ namespace OpenPixel.Rendering
                     {
                         _strokePaint.Color = new SKColor(0, 0, 0, (byte)(alpha01 * 185));
                         _strokePaint.StrokeWidth = cfg.TextStrokeWidth;
-                        DrawSpacedText(canvas, line.Text, startX, textBaselineY, lf, _strokePaint, cfg.LetterSpacing);
+                        MultiScriptTextRenderer.DrawShapedLine(canvas, lineDisplay, startX, textBaselineY,
+                            cfg.FontFamily, cfg.FontWeight, cfg.Italic, effFontSize, _strokePaint, SKTextAlign.Left, cfg.LetterSpacing);
                     }
                     _blurPaint.Color = col;
                     _blurPaint.ImageFilter = blurSigma > 0.25f ? GetBlurFilter(blurSigma) : null;
-                    DrawSpacedText(canvas, line.Text, startX, textBaselineY, lf, _blurPaint, cfg.LetterSpacing);
+                    MultiScriptTextRenderer.DrawShapedLine(canvas, lineDisplay, startX, textBaselineY,
+                        cfg.FontFamily, cfg.FontWeight, cfg.Italic, effFontSize, _blurPaint, SKTextAlign.Left, cfg.LetterSpacing);
                     _blurPaint.ImageFilter = null;
                 }
 
-                // Translation & Romanization lines
-                float subY = textBaselineY + lf.Size * 0.92f;
-                if (cfg.ShowRomanization && !string.IsNullOrWhiteSpace(line.Romanization) && !isCompact)
+                // Translation & Romanization lines (using secondary font family & weight + full multi-script shaping)
+                float subY = textBaselineY + effFontSize * 0.92f;
+                string secFam = string.IsNullOrWhiteSpace(cfg.SecondaryFontFamily) ? "Segoe UI" : cfg.SecondaryFontFamily;
+                int secW = Math.Clamp(cfg.SecondaryFontWeight, 300, 900);
+
+                if (cfg.ShowRomanization && !string.IsNullOrWhiteSpace(romaText) && !isCompact)
                 {
-                    SKFont rf = GetFont(SkUiReg, Math.Max(10.5f, lf.Size * 0.46f));
-                    float rw = MeasureSpacedText(line.Romanization, rf, 0.2f);
+                    float rSz = Math.Max(10.5f, effFontSize * 0.46f);
+                    float rw = MultiScriptTextRenderer.MeasureWidth(romaText, secFam, secW, false, rSz, 0.2f);
                     float rx = effAlign switch
                     {
                         SKTextAlign.Center => rowSkRect.MidX - rw * 0.5f,
@@ -771,14 +831,14 @@ namespace OpenPixel.Rendering
                         _ => rowSkRect.Left
                     };
                     _fillPaint.Color = new SKColor(225, 230, 245, (byte)(185 * (isAct ? edgeFade : alpha01 * 0.85f)));
-                    DrawSpacedText(canvas, line.Romanization, rx, subY, rf, _fillPaint, 0.2f);
-                    subY += rf.Size * 1.15f;
+                    MultiScriptTextRenderer.DrawShapedLine(canvas, romaText, rx, subY, secFam, secW, false, rSz, _fillPaint, SKTextAlign.Left, 0.2f);
+                    subY += rSz * 1.15f;
                 }
 
                 if (cfg.ShowTranslation && !string.IsNullOrWhiteSpace(line.Translation) && !isCompact)
                 {
-                    SKFont trf = GetFont(SkUiReg, Math.Max(11.0f, lf.Size * 0.50f));
-                    float trW = trf.MeasureText(line.Translation);
+                    float trSz = Math.Max(11.0f, effFontSize * 0.50f);
+                    float trW = MultiScriptTextRenderer.MeasureWidth(line.Translation, secFam, secW, false, trSz);
                     float trx = effAlign switch
                     {
                         SKTextAlign.Center => rowSkRect.MidX - trW * 0.5f,
@@ -786,75 +846,113 @@ namespace OpenPixel.Rendering
                         _ => rowSkRect.Left
                     };
                     _fillPaint.Color = new SKColor(235, 238, 248, (byte)(210 * (isAct ? edgeFade : alpha01 * 0.9f)));
-                    canvas.DrawText(line.Translation, trx, subY, SKTextAlign.Left, trf, _fillPaint);
+                    MultiScriptTextRenderer.DrawShapedLine(canvas, line.Translation, trx, subY, secFam, secW, false, trSz, _fillPaint, SKTextAlign.Left);
                 }
             }
 
             canvas.Restore();
         }
 
-        private void DrawKaraokeSyllableLine(
-            SKCanvas canvas, LyricLine line, double posSec, float startX, float baselineY, float totalW,
-            SKFont font, float letterSpacing, SKColor activeCol, float edgeFade, SKColor glowCol,
-            bool longNoteGlow, float strokeWidth)
+        private static string ApplyTextTransform(string text, LyricsTextTransform tf)
         {
-            // Base dim unplayed layer
-            if (strokeWidth > 0.2f)
+            if (string.IsNullOrEmpty(text) || tf == LyricsTextTransform.None) return text ?? "";
+            if (MultiScriptTextRenderer.IsPrimarilyRtl(text)) return text;
+            return tf == LyricsTextTransform.Uppercase
+                ? text.ToUpper(System.Globalization.CultureInfo.CurrentCulture)
+                : System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(text.ToLower(System.Globalization.CultureInfo.CurrentCulture));
+        }
+
+        private void DrawKaraokeSyllableLine(
+            SKCanvas canvas, LyricLine line, string lineDisplay, double posSec, float startX, float baselineY, float totalW,
+            float fontSize, LyricsStudioSettings cfg, SKColor activeCol, float edgeFade, SKColor glowCol)
+        {
+            if (cfg.TextStrokeWidth > 0.2f)
             {
                 _strokePaint.Color = new SKColor(0, 0, 0, (byte)(200 * edgeFade));
-                _strokePaint.StrokeWidth = strokeWidth;
-                DrawSpacedText(canvas, line.Text, startX, baselineY, font, _strokePaint, letterSpacing);
+                _strokePaint.StrokeWidth = cfg.TextStrokeWidth;
+                MultiScriptTextRenderer.DrawShapedLine(canvas, lineDisplay, startX, baselineY,
+                    cfg.FontFamily, cfg.FontWeight, cfg.Italic, fontSize, _strokePaint, SKTextAlign.Left, cfg.LetterSpacing);
             }
 
             _fillPaint.Color = activeCol.WithAlpha((byte)(108 * edgeFade));
-            DrawSpacedText(canvas, line.Text, startX, baselineY, font, _fillPaint, letterSpacing);
+            MultiScriptTextRenderer.DrawShapedLine(canvas, lineDisplay, startX, baselineY,
+                cfg.FontFamily, cfg.FontWeight, cfg.Italic, fontSize, _fillPaint, SKTextAlign.Left, cfg.LetterSpacing);
 
-            // Real syllable-by-syllable karaoke fill + sustained long-note breath lift
-            if (line.HasRealSyllables && line.Syllables.Count > 1)
+            SKShader activeGrad = null;
+            if (cfg.GradientTextFill)
             {
-                float cx = startX;
-                for (int s = 0; s < line.Syllables.Count; ++s)
+                SKColor endCol = ToSkColor(Color.FromArgb(cfg.GradientTextEndArgb));
+                activeGrad = SKShader.CreateLinearGradient(
+                    new SKPoint(startX, baselineY - fontSize * 0.8f),
+                    new SKPoint(startX + MathF.Max(20.0f, totalW), baselineY + fontSize * 0.2f),
+                    new[] { activeCol.WithAlpha((byte)(255 * edgeFade)), endCol.WithAlpha((byte)(255 * edgeFade)) },
+                    SKShaderTileMode.Clamp);
+            }
+
+            try
+            {
+                bool rtl = MultiScriptTextRenderer.IsPrimarilyRtl(lineDisplay);
+                if (!rtl && line.HasRealSyllables && line.Syllables.Count > 1 && !MultiScriptTextRenderer.NeedsComplexShaping(lineDisplay))
                 {
-                    LyricSyllable syl = line.Syllables[s];
-                    float sw = MeasureSpacedText(syl.Text, font, letterSpacing);
-                    double dur = Math.Max(0.06, syl.EndSec - syl.StartSec);
-                    float prog = Math.Clamp((float)((posSec - syl.StartSec) / dur), 0.0f, 1.0f);
-
-                    if (prog > 0.005f)
+                    float cx = startX;
+                    for (int s = 0; s < line.Syllables.Count; ++s)
                     {
-                        bool isSustained = longNoteGlow && dur >= 0.65 && prog > 0.05f && prog < 0.99f;
-                        float lift = isSustained ? -2.4f * MathF.Sin(prog * MathF.PI) : (prog > 0.02f && prog < 0.98f ? -1.1f * MathF.Sin(prog * MathF.PI) : 0.0f);
+                        LyricSyllable syl = line.Syllables[s];
+                        string sTxt = ApplyTextTransform(syl.Text, cfg.TextTransform);
+                        float sw = MultiScriptTextRenderer.MeasureWidth(sTxt, cfg.FontFamily, cfg.FontWeight, cfg.Italic, fontSize, cfg.LetterSpacing);
+                        double dur = Math.Max(0.06, syl.EndSec - syl.StartSec);
+                        float prog = Math.Clamp((float)((posSec - syl.StartSec) / dur), 0.0f, 1.0f);
 
-                        if (isSustained)
+                        if (prog > 0.005f)
                         {
-                            _maskPaint.Color = glowCol.WithAlpha((byte)(190 * edgeFade));
-                            _maskPaint.MaskFilter = GetMaskBlur(9.0f);
-                            DrawSpacedText(canvas, syl.Text, cx, baselineY + lift, font, _maskPaint, letterSpacing);
-                            _maskPaint.MaskFilter = null;
-                        }
+                            bool isSustained = cfg.LongNoteGlowEnabled && dur >= 0.65 && prog > 0.05f && prog < 0.99f;
+                            float lift = isSustained ? -2.4f * MathF.Sin(prog * MathF.PI) : (prog > 0.02f && prog < 0.98f ? -1.1f * MathF.Sin(prog * MathF.PI) : 0.0f);
 
-                        canvas.Save();
-                        float clipW = Math.Clamp(sw * prog + 1.0f, 0.0f, sw + 2.0f);
-                        canvas.ClipRect(new SKRect(cx - 1.0f, baselineY - font.Size * 1.4f, cx + clipW, baselineY + font.Size * 0.5f));
-                        _fillPaint.Color = activeCol.WithAlpha((byte)(255 * edgeFade));
-                        DrawSpacedText(canvas, syl.Text, cx, baselineY + lift, font, _fillPaint, letterSpacing);
-                        canvas.Restore();
+                            if (isSustained)
+                            {
+                                _maskPaint.Color = glowCol.WithAlpha((byte)(190 * edgeFade));
+                                _maskPaint.MaskFilter = GetMaskBlur(9.0f);
+                                MultiScriptTextRenderer.DrawShapedLine(canvas, sTxt, cx, baselineY + lift,
+                                    cfg.FontFamily, cfg.FontWeight, cfg.Italic, fontSize, _maskPaint, SKTextAlign.Left, cfg.LetterSpacing);
+                                _maskPaint.MaskFilter = null;
+                            }
+
+                            canvas.Save();
+                            float clipW = Math.Clamp(sw * prog + 1.0f, 0.0f, sw + 2.0f);
+                            canvas.ClipRect(new SKRect(cx - 1.0f, baselineY - fontSize * 1.4f, cx + clipW, baselineY + fontSize * 0.5f));
+                            _shaderPaint.Color = activeCol.WithAlpha((byte)(255 * edgeFade));
+                            _shaderPaint.Shader = activeGrad;
+                            MultiScriptTextRenderer.DrawShapedLine(canvas, sTxt, cx, baselineY + lift,
+                                cfg.FontFamily, cfg.FontWeight, cfg.Italic, fontSize, _shaderPaint, SKTextAlign.Left, cfg.LetterSpacing);
+                            _shaderPaint.Shader = null;
+                            canvas.Restore();
+                        }
+                        cx += sw + cfg.LetterSpacing;
                     }
-                    cx += sw + letterSpacing;
+                }
+                else
+                {
+                    // Full-line HarfBuzz sweep preserves ligatures/combining vowel signs cleanly across Gurmukhi/Devanagari/Arabic/CJK!
+                    double lStart = line.TimestampSec;
+                    double lEnd = line.EndSec > lStart + 0.1 ? line.EndSec : (lStart + 4.0);
+                    float lineProg = Math.Clamp((float)((posSec - lStart) / Math.Max(0.35, lEnd - lStart)), 0.02f, 1.0f);
+                    float sweepW = (totalW + 8.0f) * Math.Clamp(lineProg * 1.05f, 0.03f, 1.0f);
+                    canvas.Save();
+                    SKRect clipR = rtl
+                        ? new SKRect(startX + totalW + 4.0f - sweepW, baselineY - fontSize * 1.45f, startX + totalW + 4.0f, baselineY + fontSize * 0.55f)
+                        : new SKRect(startX - 4.0f, baselineY - fontSize * 1.45f, startX + sweepW, baselineY + fontSize * 0.55f);
+                    canvas.ClipRect(clipR);
+                    _shaderPaint.Color = activeCol.WithAlpha((byte)(255 * edgeFade));
+                    _shaderPaint.Shader = activeGrad;
+                    MultiScriptTextRenderer.DrawShapedLine(canvas, lineDisplay, startX, baselineY,
+                        cfg.FontFamily, cfg.FontWeight, cfg.Italic, fontSize, _shaderPaint, SKTextAlign.Left, cfg.LetterSpacing);
+                    _shaderPaint.Shader = null;
+                    canvas.Restore();
                 }
             }
-            else
+            finally
             {
-                // Line-level smooth sweep fallback when only line timestamps exist
-                double lStart = line.TimestampSec;
-                double lEnd = line.EndSec > lStart + 0.1 ? line.EndSec : (lStart + 4.0);
-                float lineProg = Math.Clamp((float)((posSec - lStart) / Math.Max(0.35, lEnd - lStart)), 0.02f, 1.0f);
-                float sweepW = (totalW + 8.0f) * Math.Clamp(lineProg * 1.05f, 0.03f, 1.0f);
-                canvas.Save();
-                canvas.ClipRect(new SKRect(startX - 4.0f, baselineY - font.Size * 1.4f, startX + sweepW, baselineY + font.Size * 0.5f));
-                _fillPaint.Color = activeCol.WithAlpha((byte)(255 * edgeFade));
-                DrawSpacedText(canvas, line.Text, startX, baselineY, font, _fillPaint, letterSpacing);
-                canvas.Restore();
+                activeGrad?.Dispose();
             }
         }
 
@@ -1023,26 +1121,41 @@ namespace OpenPixel.Rendering
 
         public void Dispose()
         {
-            _shaders.Dispose();
-            _cachedSkArt?.Dispose();
-            _cachedSkArt = null;
-            _reusableBuilder.Dispose();
-            _blurPaint.ImageFilter = null;
-            _blurPaint.Dispose();
-            _maskPaint.MaskFilter = null;
-            _maskPaint.Dispose();
-            _shaderPaint.Shader = null;
-            _shaderPaint.Dispose();
-            _fillPaint.Dispose();
-            _strokePaint.Dispose();
-            foreach (var f in _skFontCache.Values) f?.Dispose();
-            _skFontCache.Clear();
-            foreach (var bf in _blurCache.Values) bf?.Dispose();
-            _blurCache.Clear();
-            foreach (var mf in _maskBlurCache.Values) mf?.Dispose();
-            _maskBlurCache.Clear();
-            foreach (var tf in _typeCache.Values) if (tf != SKTypeface.Default) tf?.Dispose();
-            _typeCache.Clear();
+            lock (_renderLock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                try
+                {
+                    _blurPaint.ImageFilter = null;
+                    _maskPaint.MaskFilter = null;
+                    _shaderPaint.Shader = null;
+
+                    _blurPaint.Dispose();
+                    _maskPaint.Dispose();
+                    _shaderPaint.Dispose();
+                    _fillPaint.Dispose();
+                    _strokePaint.Dispose();
+
+                    foreach (var f in _skFontCache.Values) f?.Dispose();
+                    _skFontCache.Clear();
+                    foreach (var bf in _blurCache.Values) bf?.Dispose();
+                    _blurCache.Clear();
+                    foreach (var mf in _maskBlurCache.Values) mf?.Dispose();
+                    _maskBlurCache.Clear();
+                    foreach (var tf in _typeCache.Values) if (tf != SKTypeface.Default) tf?.Dispose();
+                    _typeCache.Clear();
+
+                    _cachedSkArt?.Dispose();
+                    _cachedSkArt = null;
+                    _reusableBuilder.Dispose();
+                    _shaders.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    ConfigManager.LogCrash("LyricsStudioRenderer.Dispose", ex);
+                }
+            }
         }
     }
 }

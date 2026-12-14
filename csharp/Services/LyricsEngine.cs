@@ -710,7 +710,7 @@ namespace OpenPixel.Services
                 string url = "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/raw-lyrics/" + best.RawFile;
                 using var resp = await Http.GetAsync(url, ct).ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode) return null;
-                string raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                string raw = await ReadUtf8Async(resp, ct).ConfigureAwait(false);
                 var lines = LyricsParser.ParseTtml(raw);
                 if (lines.Count == 0) return null;
 
@@ -815,7 +815,7 @@ namespace OpenPixel.Services
                 {
                     if (resp.IsSuccessStatusCode)
                     {
-                        string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        string json = await ReadUtf8Async(resp, ct).ConfigureAwait(false);
                         using var doc = JsonDocument.Parse(json);
                         var parsed = ExtractLrcLibElement(doc.RootElement);
                         if (parsed != null && parsed.Count > 0)
@@ -827,7 +827,7 @@ namespace OpenPixel.Services
                 using (var sResp = await Http.GetAsync("https://lrclib.net/api/search?q=" + Uri.EscapeDataString(query), ct).ConfigureAwait(false))
                 {
                     if (!sResp.IsSuccessStatusCode) return null;
-                    string sJson = await sResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    string sJson = await ReadUtf8Async(sResp, ct).ConfigureAwait(false);
                     using var sDoc = JsonDocument.Parse(sJson);
                     if (sDoc.RootElement.ValueKind != JsonValueKind.Array) return null;
 
@@ -1043,7 +1043,7 @@ namespace OpenPixel.Services
             {
                 string path = Path.Combine(CacheDir, cacheKey + ".json");
                 if (!File.Exists(path)) return null;
-                var dto = JsonSerializer.Deserialize<CachedLyricsDiskDto>(File.ReadAllText(path));
+                var dto = JsonSerializer.Deserialize<CachedLyricsDiskDto>(File.ReadAllText(path, Encoding.UTF8));
                 if (dto == null || dto.Lines == null || dto.Lines.Count == 0) return null;
                 // Re-try plain lyrics cache after 3 days
                 if (dto.ProviderName.Contains("Plain", StringComparison.OrdinalIgnoreCase) &&
@@ -1075,9 +1075,153 @@ namespace OpenPixel.Services
                     HasRomanization = result.HasRomanization,
                     Lines = result.Lines
                 };
-                File.WriteAllText(path, JsonSerializer.Serialize(dto));
+                File.WriteAllText(path, JsonSerializer.Serialize(dto), Encoding.UTF8);
             }
             catch { }
+        }
+
+        private static async Task<string> ReadUtf8Async(HttpResponseMessage resp, CancellationToken ct)
+        {
+            byte[] bytes = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            return bytes == null || bytes.Length == 0 ? "" : Encoding.UTF8.GetString(bytes);
+        }
+    }
+
+    /// <summary>
+    /// Fast offline phonetic romanizer supporting Gurmukhi (Punjabi), Devanagari (Hindi),
+    /// Japanese Kana, Korean Hangul, Cyrillic, and Arabic/Urdu scripts cleanly.
+    /// </summary>
+    public static class LocalRomanizer
+    {
+        private static readonly string[] HangulLead = { "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t", "p", "h" };
+        private static readonly string[] HangulVowel = { "a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "wo", "we", "wi", "yu", "eu", "ui", "i" };
+        private static readonly string[] HangulTail = { "", "k", "k", "k", "n", "n", "n", "t", "l", "l", "l", "l", "l", "l", "l", "l", "m", "p", "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t" };
+
+        private static readonly Dictionary<char, string> GurmukhiMap = new()
+        {
+            ['ਅ']="a",['ਆ']="aa",['ਇ']="i",['ਈ']="ee",['ਉ']="u",['ਊ']="oo",['ਏ']="e",['ਐ']="ai",['ਓ']="o",['ਔ']="au",
+            ['ਕ']="k",['ਖ']="kh",['ਗ']="g",['ਘ']="gh",['ਙ']="ng",['ਚ']="ch",['ਛ']="chh",['ਜ']="j",['ਝ']="jh",['ਞ']="ny",
+            ['ਟ']="t",['ਠ']="th",['ਡ']="d",['ਢ']="dh",['ਣ']="n",['ਤ']="t",['ਥ']="th",['ਦ']="d",['ਧ']="dh",['ਨ']="n",
+            ['ਪ']="p",['ਫ']="ph",['ਬ']="b",['ਭ']="bh",['ਮ']="m",['ਯ']="y",['ਰ']="r",['ਲ']="l",['ਵ']="v",['ੜ']="r",
+            ['ਸ']="s",['ਹ']="h",['\u0A59']="kh",['\u0A5A']="gh",['\u0A5B']="z",['\u0A5C']="r",['\u0A5E']="f",['\u0A33']="l",['\u0A36']="sh",
+            ['ਾ']="aa",['ਿ']="i",['ੀ']="ee",['ੁ']="u",['ੂ']="oo",['ੇ']="e",['ੈ']="ai",['ੋ']="o",['ੌ']="au",
+            ['ੰ']="n",['ਂ']="n",['ੱ']="",['੍']="",['\u0A3C']=""
+        };
+
+        private static readonly Dictionary<char, string> DevanagariMap = new()
+        {
+            ['अ']="a",['आ']="aa",['इ']="i",['ई']="ee",['उ']="u",['ऊ']="oo",['ए']="e",['ऐ']="ai",['ओ']="o",['औ']="au",['ऋ']="ri",
+            ['क']="k",['ख']="kh",['ग']="g",['घ']="gh",['ङ']="ng",['च']="ch",['छ']="chh",['ज']="j",['झ']="jh",['ञ']="ny",
+            ['ट']="t",['ठ']="th",['ड']="d",['ढ']="dh",['ण']="n",['त']="t",['थ']="th",['द']="d",['ध']="dh",['न']="n",
+            ['प']="p",['फ']="ph",['ब']="b",['भ']="bh",['म']="m",['य']="y",['र']="r",['ल']="l",['व']="v",
+            ['श']="sh",['ष']="sh",['स']="s",['ह']="h",['\u0958']="q",['\u0959']="kh",['\u095A']="gh",['\u095B']="z",['\u095C']="r",['\u095D']="rh",['\u095E']="f",['\u095F']="yy",
+            ['ा']="aa",['ि']="i",['ी']="ee",['ु']="u",['ू']="oo",['े']="e",['ै']="ai",['ो']="o",['ौ']="au",['ृ']="ri",
+            ['ं']="n",['ँ']="n",['ः']="h",['्']="",['\u093C']=""
+        };
+
+        private static readonly Dictionary<char, string> KanaMap = new()
+        {
+            ['あ']="a",['い']="i",['う']="u",['え']="e",['お']="o",['か']="ka",['き']="ki",['く']="ku",['け']="ke",['こ']="ko",
+            ['さ']="sa",['し']="shi",['す']="su",['せ']="se",['そ']="so",['た']="ta",['ち']="chi",['つ']="tsu",['て']="te",['と']="to",
+            ['な']="na",['に']="ni",['ぬ']="nu",['ね']="ne",['の']="no",['は']="ha",['ひ']="hi",['ふ']="fu",['へ']="he",['ほ']="ho",
+            ['ま']="ma",['み']="mi",['む']="mu",['め']="me",['も']="mo",['や']="ya",['ゆ']="yu",['よ']="yo",
+            ['ら']="ra",['り']="ri",['る']="ru",['れ']="re",['ろ']="ro",['わ']="wa",['を']="wo",['ん']="n",
+            ['が']="ga",['ぎ']="gi",['ぐ']="gu",['げ']="ge",['ご']="go",['ざ']="za",['じ']="ji",['ず']="zu",['ぜ']="ze",['ぞ']="zo",
+            ['だ']="da",['ぢ']="ji",['づ']="zu",['で']="de",['ど']="do",['ば']="ba",['び']="bi",['ぶ']="bu",['べ']="be",['ぼ']="bo",
+            ['ぱ']="pa",['ぴ']="pi",['ぷ']="pu",['ぺ']="pe",['ぽ']="po",['っ']="",
+            ['ア']="a",['イ']="i",['ウ']="u",['エ']="e",['オ']="o",['カ']="ka",['キ']="ki",['ク']="ku",['ケ']="ke",['コ']="ko",
+            ['サ']="sa",['シ']="shi",['ス']="su",['セ']="se",['ソ']="so",['タ']="ta",['チ']="chi",['ツ']="tsu",['テ']="te",['ト']="to",
+            ['ナ']="na",['ニ']="ni",['ヌ']="nu",['ネ']="ne",['ノ']="no",['ハ']="ha",['ヒ']="hi",['フ']="fu",['ヘ']="he",['ホ']="ho",
+            ['マ']="ma",['ミ']="mi",['ム']="mu",['メ']="me",['モ']="mo",['ヤ']="ya",['ユ']="yu",['ヨ']="yo",
+            ['ラ']="ra",['リ']="ri",['ル']="ru",['レ']="re",['ロ']="ro",['ワ']="wa",['ヲ']="wo",['ン']="n",
+            ['ガ']="ga",['ギ']="gi",['グ']="gu",['ゲ']="ge",['ゴ']="go",['ザ']="za",['ジ']="ji",['ズ']="zu",['ゼ']="ze",['ゾ']="zo",
+            ['ダ']="da",['バ']="ba",['ビ']="bi",['ブ']="bu",['ベ']="be",['ボ']="bo",['パ']="pa",['ピ']="pi",['プ']="pu",['ペ']="pe",['ポ']="po",['ー']="-"
+        };
+
+        private static readonly Dictionary<char, string> ArabicMap = new()
+        {
+            ['ا']="a",['أ']="a",['إ']="i",['آ']="aa",['ب']="b",['پ']="p",['ت']="t",['ث']="th",['ج']="j",['چ']="ch",
+            ['ح']="h",['خ']="kh",['د']="d",['ذ']="dh",['ر']="r",['ز']="z",['ژ']="zh",['س']="s",['ش']="sh",['ص']="s",
+            ['ض']="d",['ط']="t",['ظ']="z",['ع']="'a",['غ']="gh",['ف']="f",['ق']="q",['ك']="k",['ک']="k",['گ']="g",
+            ['ل']="l",['م']="m",['ن']="n",['ه']="h",['ہ']="h",['و']="w",['ي']="y",['ی']="y",['ے']="e",['ة']="a",
+            ['َ']="a",['ِ']="i",['ُ']="u",['ْ']="",['ً']="an"
+        };
+
+        private static readonly Dictionary<char, string> CyrillicMap = new()
+        {
+            ['а']="a",['б']="b",['в']="v",['г']="g",['д']="d",['е']="e",['ё']="yo",['ж']="zh",['з']="z",['и']="i",['й']="y",
+            ['к']="k",['л']="l",['м']="m",['н']="n",['о']="o",['п']="p",['р']="r",['с']="s",['т']="t",['у']="u",['ф']="f",
+            ['х']="kh",['ц']="ts",['ч']="ch",['ш']="sh",['щ']="shch",['ъ']="",['ы']="y",['ь']="",['э']="e",['ю']="yu",['я']="ya"
+        };
+
+        private static bool IsIndicConsonant(char c) =>
+            (c >= '\u0A15' && c <= '\u0A39') || c == '\u0A59' || c == '\u0A5A' || c == '\u0A5B' || c == '\u0A5C' || c == '\u0A5E' ||
+            (c >= '\u0915' && c <= '\u0939') || (c >= '\u0958' && c <= '\u095F');
+
+        private static bool IsIndicMatraOrVirama(char c) =>
+            (c >= '\u0A3E' && c <= '\u0A4D') || c == '\u0A02' || c == '\u0A70' ||
+            (c >= '\u093E' && c <= '\u094D') || c == '\u0902' || c == '\u0901';
+
+        public static string TryRomanizeLine(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return "";
+            var sb = new StringBuilder(text.Length * 2);
+            bool anyConverted = false;
+
+            for (int i = 0; i < text.Length; ++i)
+            {
+                char ch = text[i];
+                if (ch >= 0xAC00 && ch <= 0xD7A3)
+                {
+                    int sIdx = ch - 0xAC00;
+                    int lead = sIdx / (21 * 28);
+                    int vowel = (sIdx % (21 * 28)) / 28;
+                    int tail = sIdx % 28;
+                    sb.Append(HangulLead[lead]).Append(HangulVowel[vowel]).Append(HangulTail[tail]);
+                    anyConverted = true;
+                    continue;
+                }
+                if (GurmukhiMap.TryGetValue(ch, out string gRom))
+                {
+                    sb.Append(gRom);
+                    if (IsIndicConsonant(ch) && i + 1 < text.Length && !IsIndicMatraOrVirama(text[i + 1]) && text[i + 1] != ' ' && text[i + 1] != '\u0A71')
+                        sb.Append('a');
+                    else if (IsIndicConsonant(ch) && (i + 1 >= text.Length || text[i + 1] == ' '))
+                        { }
+                    anyConverted = true;
+                    continue;
+                }
+                if (DevanagariMap.TryGetValue(ch, out string dRom))
+                {
+                    sb.Append(dRom);
+                    if (IsIndicConsonant(ch) && i + 1 < text.Length && !IsIndicMatraOrVirama(text[i + 1]) && text[i + 1] != ' ')
+                        sb.Append('a');
+                    anyConverted = true;
+                    continue;
+                }
+                if (KanaMap.TryGetValue(ch, out string kRom))
+                {
+                    sb.Append(kRom);
+                    anyConverted = true;
+                    continue;
+                }
+                if (ArabicMap.TryGetValue(ch, out string aRom))
+                {
+                    sb.Append(aRom);
+                    anyConverted = true;
+                    continue;
+                }
+                char low = char.ToLowerInvariant(ch);
+                if (CyrillicMap.TryGetValue(low, out string cyRom))
+                {
+                    sb.Append(char.IsUpper(ch) && cyRom.Length > 0 ? char.ToUpperInvariant(cyRom[0]) + cyRom.Substring(1) : cyRom);
+                    anyConverted = true;
+                    continue;
+                }
+                sb.Append(ch);
+            }
+
+            return anyConverted ? Regex.Replace(sb.ToString(), @"\s{2,}", " ").Trim() : "";
         }
     }
 }

@@ -202,6 +202,62 @@ namespace OpenPixel.Services
             }
         }
 
+        public static bool ApplyImageFile(GlobalAppState state, string imagePath, int targetMonitor = -1)
+        {
+            if (state == null || string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath)) return false;
+            try
+            {
+                string resolved = imagePath;
+                if (Path.GetExtension(imagePath).Equals(".webp", StringComparison.OrdinalIgnoreCase))
+                {
+                    string convDir = Path.Combine(ConfigManager.GetAppDataDirectory(), "wallpapers");
+                    Directory.CreateDirectory(convDir);
+                    string bmpOut = Path.Combine(convDir, Path.GetFileNameWithoutExtension(imagePath) + "_win.png");
+                    if (!File.Exists(bmpOut))
+                    {
+                        using var img = SKImage.FromEncodedData(imagePath);
+                        if (img != null)
+                        {
+                            using SKData pngData = img.Encode(SKEncodedImageFormat.Png, 100);
+                            if (pngData != null)
+                            {
+                                using var fs = File.Create(bmpOut);
+                                pngData.SaveTo(fs);
+                            }
+                        }
+                    }
+                    if (File.Exists(bmpOut)) resolved = bmpOut;
+                }
+
+                ApplyStyle(state.Settings.WallpaperFit);
+                if (targetMonitor >= 0)
+                {
+                    if (!TrySetMonitorWallpaper(targetMonitor, resolved))
+                        SystemParametersInfo(0x0014, 0, resolved, 0x01 | 0x02);
+                }
+                else
+                {
+                    SystemParametersInfo(0x0014, 0, resolved, 0x01 | 0x02);
+                }
+
+                lock (state.SyncRoot)
+                {
+                    state.Settings.LiveVideoWallpaperEnabled = false;
+                    state.Settings.ProceduralWallpaperTheme = 0;
+                    state.Settings.WallpaperLastChangeMs = ConfigManager.GetTickMs();
+                    state.WallpaperError = "";
+                }
+                ConfigManager.SaveAtomic(state);
+                try { AuxiliaryWindows.UpdateLiveVideoWallpaper(state); } catch { }
+                try { AuxiliaryWindows.UpdateProceduralWallpaper(state); } catch { }
+                SkiaLiquidGlass.InvalidateWallpaperCache();
+                try { AuxiliaryWindows.SyncWallpaperChangeIfNeeded(state, force: true); } catch { }
+                WindowsSystemHooks.RequestUiWake();
+                return true;
+            }
+            catch { return false; }
+        }
+
         public static void Next(GlobalAppState state)
         {
             int next;

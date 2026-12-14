@@ -92,6 +92,8 @@ namespace OpenPixel.UI
 
         private readonly System.Windows.Forms.Timer _saveTimer = new() { Interval = 350 };
         private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 16 };
+        private readonly System.Windows.Forms.Timer _studioSyncTimer = new() { Interval = 24 };
+        private bool _studioSyncPending = false;
         private long _lastAnimMs;
         private bool _savePending = false;
         private bool _rendering = false;
@@ -132,6 +134,8 @@ namespace OpenPixel.UI
         private string[] _installedFontFamilies;
         private int _fontPickerScroll;
         private bool _fontPickerOpen;
+        private string _fontSearchFilter = "";
+        private long _lastLyricsPreviewRenderMs;
 
         private static readonly (SettingsCategory Cat, string Label, string Icon)[] Categories =
         {
@@ -141,7 +145,7 @@ namespace OpenPixel.UI
             (SettingsCategory.Panels,        "Notifications", "bell"),
             (SettingsCategory.Taskbar,       "Taskbar",       "taskbar"),
             (SettingsCategory.Widgets,       "Widgets",       "gauge"),
-            (SettingsCategory.Wallpaper,     "Wallpaper",     "image"),
+            (SettingsCategory.Wallpaper,     "Templates & Walls", "image"),
             (SettingsCategory.Lyrics,        "Lyrics Studio", "music"),
             (SettingsCategory.Calls,         "Calls",         "mic"),
             (SettingsCategory.Streaming,     "Streaming",     "radio"),
@@ -159,8 +163,8 @@ namespace OpenPixel.UI
         private static readonly SearchSettingItem[] SearchCatalog =
         {
             // General
-            new("Language", "Choose the display language for OpenPixel", SettingsCategory.General, "language locale english spanish french german"),
-            new("Run at startup", "Start OpenPixel automatically when signing in to Windows", SettingsCategory.General, "startup boot autostart launch windows login"),
+            new("Language", "Choose the display language for AuraDesk", SettingsCategory.General, "language locale english spanish french german"),
+            new("Run at startup", "Start AuraDesk automatically when signing in to Windows", SettingsCategory.General, "startup boot autostart launch windows login"),
             new("Draw with the processor", "Software rendering fallback if GPU driver causes black box or flicker", SettingsCategory.General, "cpu processor software render black box flicker gpu"),
             new("Easy Snap (Window Zones)", "Drag any window + hold Shift to snap into custom per-monitor zones", SettingsCategory.General, "easy snap window zones tiling shift layout spacing gap"),
 
@@ -168,7 +172,7 @@ namespace OpenPixel.UI
             new("Shape (Island / Notch)", "Floating island or notch joined to the top edge", SettingsCategory.Appearance, "shape island notch pill style"),
             new("Size & Open size", "Adjust the resting pill size and expanded open notch size", SettingsCategory.Appearance, "size pill open width height scale"),
             new("Idle length & Idle width", "Customize the length and thickness of the slim idle strip (or hide it)", SettingsCategory.Appearance, "idle length width thickness slim line hidden bar"),
-            new("Font size", "Scale text across OpenPixel (80% – 140%)", SettingsCategory.Appearance, "font size text scale bigger smaller readability"),
+            new("Font size", "Scale text across AuraDesk (80% – 140%)", SettingsCategory.Appearance, "font size text scale bigger smaller readability"),
             new("Motion speed", "Fluid, balanced, or battery saver spring animations", SettingsCategory.Appearance, "motion animation speed fluid balanced battery"),
             new("Theme & Surface (Liquid Glass / Acrylic)", "Switch between Liquid Glass, Candy Glass, Acrylic, Pure Black, Soft themes", SettingsCategory.Appearance, "theme surface liquid glass acrylic candy frosted dark light rose lavender peach sakura"),
             new("Glass blur", "Adjust Liquid Glass & Acrylic backdrop blur intensity", SettingsCategory.Appearance, "glass blur radius transparency frosted"),
@@ -196,7 +200,7 @@ namespace OpenPixel.UI
             new("Excluded notification apps", "Block notifications from specific apps (Discord, Chrome, Slack...)", SettingsCategory.Panels, "exclude block mute apps notifications"),
 
             // Taskbar
-            new("OpenPixel bottom taskbar", "Custom Liquid Glass taskbar with Start, pinned apps, tray overflow & clock", SettingsCategory.Taskbar, "taskbar bottom bar dock tray overflow arrow"),
+            new("AuraDesk bottom taskbar", "Custom Liquid Glass taskbar with Start, pinned apps, tray overflow & clock", SettingsCategory.Taskbar, "taskbar bottom bar dock tray overflow arrow"),
             new("Auto-hide taskbar when maximized", "Hide custom taskbar behind maximized windows", SettingsCategory.Taskbar, "taskbar auto hide maximized"),
             new("Show on every monitor & Window previews", "Multi-monitor taskbar, per-screen apps, hover previews, Win+1-9 shortcuts", SettingsCategory.Taskbar, "taskbar monitor previews win number shortcut"),
             new("Show battery percentage next to icon", "Display exact battery percentage inline beside the taskbar battery indicator", SettingsCategory.Taskbar, "battery percentage inline taskbar power clock date format"),
@@ -205,7 +209,9 @@ namespace OpenPixel.UI
             new("Desktop widgets", "Day clock, minimal clock, vinyl player, album card, lyrics, calendar, focus, weather, stats, todo, batteries", SettingsCategory.Widgets, "widgets desktop clock vinyl album lyrics calendar focus weather stats todo world clock photos batteries"),
             new("Widget style & color wheel", "Resize desktop widgets and pick global or per-widget colors", SettingsCategory.Widgets, "widget style color wheel hex size outline"),
 
-            // Wallpaper
+            // Templates & Wallpaper
+            new("1-Click Desktop Templates", "Apply Editorial Minimal, Matchday, Focus & Code, Music Sanctuary, Vision Glass, or Pure Clean", SettingsCategory.Wallpaper, "templates desktop layout preset export import auratemplate undo"),
+            new("Built-in Live Shaders & Wallpapers", "GPU-light Aurora, Obsidian, Carbon, Sunset, Ocean, Album Chameleon shaders & crisp WebP backdrops", SettingsCategory.Wallpaper, "built-in shader aurora obsidian webp wallpaper procedural"),
             new("Desktop wallpaper picker", "Carousel picker for images & videos with per-monitor screen selector", SettingsCategory.Wallpaper, "wallpaper picker folder carousel monitor screen per screen"),
             new("Play a live video wallpaper", "Hardware-accelerated looping MP4/MOV/MKV/WebM wallpaper across all monitors", SettingsCategory.Wallpaper, "live video wallpaper mp4 mkv mov webm openplayer multi monitor"),
             new("Pause wallpaper under maximized windows", "Automatically pause live video when covered by a maximized window or game", SettingsCategory.Wallpaper, "pause video wallpaper covered maximized battery cpu gpu"),
@@ -223,7 +229,7 @@ namespace OpenPixel.UI
             new("Stream chat drawer & OBS recording pill", "Movable Twitch/YouTube chat overlay and live OBS recording timer", SettingsCategory.Streaming, "stream twitch youtube chat obs recording"),
 
             // Gaming
-            new("Fullscreen game overlay & FPS strip", "Show compact telemetry/FPS strip or hide OpenPixel completely in games", SettingsCategory.Gaming, "gaming fps overlay fullscreen strip"),
+            new("Fullscreen game overlay & FPS strip", "Show compact telemetry/FPS strip or hide AuraDesk completely in games", SettingsCategory.Gaming, "gaming fps overlay fullscreen strip"),
 
             // AI Agents
             new("Coding agent monitor (AI tokens)", "Track Claude Code, Codex, and Antigravity live & all-time token usage", SettingsCategory.AiAgents, "ai agents claude codex antigravity tokens usage tracker"),
@@ -235,7 +241,7 @@ namespace OpenPixel.UI
 
             // Shortcuts
             new("Quick Start launcher (Alt + Space)", "Raycast-style Rust command palette for apps, math, units & clipboard", SettingsCategory.Keys, "quick start raycast launcher alt space calculator"),
-            new("Global shortcuts", "Customize keyboard hotkeys for OpenPixel actions", SettingsCategory.Keys, "shortcuts hotkeys keybindings keyboard"),
+            new("Global shortcuts", "Customize keyboard hotkeys for AuraDesk actions", SettingsCategory.Keys, "shortcuts hotkeys keybindings keyboard"),
 
             // Accessibility
             new("Higher contrast & Reduce motion", "Stronger borders, snap transitions without spring bounce, notice duration", SettingsCategory.Accessibility, "accessibility contrast reduce motion notice duration"),
@@ -276,7 +282,7 @@ namespace OpenPixel.UI
             _onSettingsChanged = onSettingsChanged;
             _onOpenIslandPreview = onOpenIslandPreview;
             _onOpenOnboarding = onOpenOnboarding;
-            Text = $"OpenPixel {AutoUpdater.CurrentVersion} Settings";
+            Text = $"AuraDesk {AutoUpdater.CurrentVersion} Settings";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             try { Icon = BrandLogo.WindowIcon() ?? System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? ""); } catch { }
@@ -285,6 +291,13 @@ namespace OpenPixel.UI
             StartPosition = FormStartPosition.Manual;
             _saveTimer.Tick += (_, _) => FlushPendingSave();
             _animTimer.Tick += (_, _) => StepAnimations();
+            _studioSyncTimer.Tick += (_, _) =>
+            {
+                _studioSyncTimer.Stop();
+                if (!_studioSyncPending || IsDisposed) return;
+                _studioSyncPending = false;
+                LyricsWindowManager.SyncAll(_state);
+            };
 
             Rectangle work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1366, 768);
             float dpi = 1.0f;
@@ -882,6 +895,7 @@ namespace OpenPixel.UI
                 bool activelyScrolling = MathF.Abs(_scrollShown - _scrollTarget) > 0.4f || _draggingTitlebar || _draggingWheel || _draggingValBar || animatingWindow;
                 float effectiveBlur = MathF.Max(16.0f, s.GlassBlurRadius);
                 long bgNow = Environment.TickCount64;
+                bool interactingOrDragging = activelyScrolling || (Control.MouseButtons & MouseButtons.Left) != 0;
                 bool bgCacheValid = _bgCacheBitmap != null &&
                                     _bgCacheBitmap.Width == Width &&
                                     _bgCacheBitmap.Height == Height &&
@@ -889,7 +903,7 @@ namespace OpenPixel.UI
                                     _bgCacheTheme == s.Theme &&
                                     MathF.Abs(_bgCacheBlur - effectiveBlur) < 0.25f &&
                                     MathF.Abs(_bgCacheScale - _uiScale) < 0.001f &&
-                                    (!useBlurBg || activelyScrolling || (bgNow - _bgCacheMs < 1800));
+                                    (!useBlurBg || interactingOrDragging || (bgNow - _bgCacheMs < 6000));
 
                 if (bgCacheValid)
                 {
@@ -955,9 +969,9 @@ namespace OpenPixel.UI
                     }
                 }
 
-                // Top chrome bar: brand mark badge + bold OpenPixel + mono version + close X
+                // Top chrome bar: brand mark badge + bold AuraDesk + mono version + close X
                 DrawTopBarBadge(new RectangleF(18, 12, 22, 22));
-                _renderer.DrawTextStr("OpenPixel", new RectangleF(48, 10, 96, 26), 13.0f, true, Color.FromArgb(255, 245, 245, 247));
+                _renderer.DrawTextStr("AuraDesk", new RectangleF(48, 10, 96, 26), 13.0f, true, Color.FromArgb(255, 245, 245, 247));
                 _renderer.DrawTextStr(AppVersionString, new RectangleF(134, 12, 92, 24), 9.0f, false, Color.FromArgb(255, 120, 120, 126), mono: true);
 
                 var closeBtn = new RectangleF(LW - 38, 10, 26, 26);
@@ -1350,7 +1364,7 @@ namespace OpenPixel.UI
                         _renderer.DrawTextStr("Font", new RectangleF(paneX + 16, cy + 4, paneW - 32, 20), 11.4f, true, contentTheme.TextPrimary);
                         cy += 24.0f;
                         _renderer.DrawTextStr(
-                            "The letters the island, the taskbar and this window write in. Every one writes all of OpenPixel's languages; numbers keep their own even-width font.",
+                            "The letters the island, the taskbar and this window write in. Every one writes all of AuraDesk's languages; numbers keep their own even-width font.",
                             new RectangleF(paneX + 16, cy, paneW - 32, 34), 9.4f, false, contentTheme.TextMuted, noWrap: false);
                         cy += 38.0f;
                         var fontBox = new RectangleF(paneX + 16, cy, Math.Min(paneW - 32, 360.0f), 68.0f);
@@ -1484,7 +1498,7 @@ namespace OpenPixel.UI
                                 WindowsSystemHooks.ApplyDemoMusicMockup(_state);
                                 NotifyChanged();
                             });
-                        ToggleCard("Hide from screenshots and recordings", "Optional privacy mode: hides OpenPixel windows from screenshots, OBS, and screen shares when enabled (off by default).", paneX, ref py, paneW,
+                        ToggleCard("Hide from screenshots and recordings", "Optional privacy mode: hides AuraDesk windows from screenshots, OBS, and screen shares when enabled (off by default).", paneX, ref py, paneW,
                             s.HideFromScreenshots, "hideshots", cardBg, hairline, contentTheme, () =>
                             {
                                 s.HideFromScreenshots = !s.HideFromScreenshots;
@@ -1708,7 +1722,7 @@ namespace OpenPixel.UI
                         Section("GENERAL", paneX, ref py, contentTheme);
                         FlatToggleRow(
                             "Run at startup",
-                            "Start OpenPixel when you sign in to Windows.",
+                            "Start AuraDesk when you sign in to Windows.",
                             paneX, ref py, paneW, s.LaunchAtStartup, "startup", contentTheme, 58.0f, true,
                             () =>
                             {
@@ -1719,7 +1733,7 @@ namespace OpenPixel.UI
 
                         FlatToggleRow(
                             "Draw with the processor",
-                            "If a black box shows around the island, or it flickers, your graphics card's driver is the likely cause: the processor draws OpenPixel instead. It uses a little more of the processor. Takes effect the next time OpenPixel starts (quit it from the tray and open it again).",
+                            "If a black box shows around the island, or it flickers, your graphics card's driver is the likely cause: the processor draws AuraDesk instead. It uses a little more of the processor. Takes effect the next time AuraDesk starts (quit it from the tray and open it again).",
                             paneX, ref py, paneW, s.DrawWithProcessor, "cpu", contentTheme, 96.0f, true,
                             () => { s.DrawWithProcessor = !s.DrawWithProcessor; NotifyChanged(); });
 
@@ -1831,10 +1845,10 @@ namespace OpenPixel.UI
 
                     case SettingsCategory.Taskbar:
                     {
-                        Section("OPENPIXEL TASKBAR", paneX, ref py, contentTheme);
+                        Section("AURADESK TASKBAR", paneX, ref py, contentTheme);
                         FlatToggleRow(
-                            "OpenPixel taskbar",
-                            "A notch along the bottom of your main screen in place of Windows' taskbar, in the island's look: Start, your pinned and open apps, the song playing and the timer, the tray, quick settings and the clock. Right-click an app to pin it. Windows' taskbar comes back as it was when you turn this off or OpenPixel closes.",
+                            "AuraDesk taskbar",
+                            "A notch along the bottom of your main screen in place of Windows' taskbar, in the island's look: Start, your pinned and open apps, the song playing and the timer, the tray, quick settings and the clock. Right-click an app to pin it. Windows' taskbar comes back as it was when you turn this off or AuraDesk closes.",
                             paneX, ref py, paneW, s.BottomTaskbarEnabled, "tb-master", contentTheme, 108.0f, true,
                             () =>
                             {
@@ -1868,7 +1882,7 @@ namespace OpenPixel.UI
 
                         FlatToggleRow(
                             "Hide over maximized windows",
-                            "Maximized windows get the whole screen, and OpenPixel's taskbar steps aside while one is in front. Push the pointer to the bottom edge to bring it back. Off, windows stop above the taskbar.",
+                            "Maximized windows get the whole screen, and AuraDesk's taskbar steps aside while one is in front. Push the pointer to the bottom edge to bring it back. Off, windows stop above the taskbar.",
                             paneX, ref py, paneW, s.TaskbarAutoHideMaximized, "tb-autohide", contentTheme, 82.0f, tbOn,
                             () =>
                             {
@@ -1890,7 +1904,7 @@ namespace OpenPixel.UI
 
                         FlatToggleRow(
                             "Windows key + number opens the taskbar's apps",
-                            "Win+1 to Win+9, and Win+0, bring forward the app at that place on OpenPixel's taskbar.",
+                            "Win+1 to Win+9, and Win+0, bring forward the app at that place on AuraDesk's taskbar.",
                             paneX, ref py, paneW, s.TaskbarWinNumberHotkeys, "tb-winnum", contentTheme, 68.0f, tbOn,
                             () =>
                             {
@@ -1977,7 +1991,7 @@ namespace OpenPixel.UI
                             AccentButton("+ Add app", paneX + paneW - 108, py + 2, 108, contentTheme, () =>
                             {
                                 string app = TextPromptForm.Ask("Exclude notification app",
-                                    "Enter the app name to mute in OpenPixel notifications (e.g. Discord, Slack, Chrome):", "");
+                                    "Enter the app name to mute in AuraDesk notifications (e.g. Discord, Slack, Chrome):", "");
                                 if (!string.IsNullOrWhiteSpace(app))
                                 {
                                     string clean = app.Trim();
@@ -2065,6 +2079,8 @@ namespace OpenPixel.UI
 
                     case SettingsCategory.Wallpaper:
                     {
+                        RenderDesktopTemplatesAndWallsSection(paneX, ref py, paneW, s, contentTheme);
+
                         Section("DESKTOP WALLPAPER PICKER", paneX, ref py, contentTheme);
                         if (IsRowVisible(py, 68.0f))
                         {
@@ -2247,7 +2263,7 @@ namespace OpenPixel.UI
                     case SettingsCategory.Gaming:
                     {
                         Section("FULLSCREEN GAME OVERLAY", paneX, ref py, contentTheme);
-                        ToggleCard("Enable game overlay", "Off hides OpenPixel completely in fullscreen games", paneX, ref py, paneW,
+                        ToggleCard("Enable game overlay", "Off hides AuraDesk completely in fullscreen games", paneX, ref py, paneW,
                             s.GameOverlayMasterEnabled, "overlay", cardBg, hairline, contentTheme, () =>
                             {
                                 s.GameOverlayMasterEnabled = !s.GameOverlayMasterEnabled;
@@ -2479,7 +2495,7 @@ namespace OpenPixel.UI
                         Section("QUICK START (RAYCAST-STYLE LAUNCHER)", paneX, ref py, contentTheme);
                         FlatToggleRow(
                             "Enable Quick Start",
-                            "Rust-accelerated instant app launcher, calculator, unit converter, clipboard search, and window commands following your OpenPixel theme. Default shortcut: Alt + Space.",
+                            "Rust-accelerated instant app launcher, calculator, unit converter, clipboard search, and window commands following your AuraDesk theme. Default shortcut: Alt + Space.",
                             paneX, ref py, paneW, s.QuickStartEnabled, "qs-enable", contentTheme, 74.0f, true,
                             () =>
                             {
@@ -2529,13 +2545,13 @@ namespace OpenPixel.UI
 
                     case SettingsCategory.About:
                     {
-                        Section($"OPENPIXEL {AutoUpdater.CurrentVersion}", paneX, ref py, contentTheme);
+                        Section($"AURADESK {AutoUpdater.CurrentVersion}", paneX, ref py, contentTheme);
                         float aboutH = CardHeight(26.0f, 56.0f, 42.0f);
                         Card(py, aboutH, paneX, paneW, cardBg, hairline);
                         float cy = py + 16.0f;
-                        _renderer.DrawTextStr("OpenPixel for Windows 10 & 11", new RectangleF(paneX + 16, cy, paneW - 32, 24), 13.0f, true, contentTheme.TextPrimary);
+                        _renderer.DrawTextStr("AuraDesk for Windows 10 & 11", new RectangleF(paneX + 16, cy, paneW - 32, 24), 13.0f, true, contentTheme.TextPrimary);
                         cy += 26.0f;
-                        _renderer.DrawTextStr("Zero accounts, zero telemetry, zero ads. Inter typeface by Rasmus Andersson (OFL).\nAndroid companion: OpenPixel Deck.", new RectangleF(paneX + 16, cy, paneW - 32, 44), 10.5f, false, contentTheme.TextMuted, noWrap: false);
+                        _renderer.DrawTextStr("Zero accounts, zero telemetry, zero ads. Inter typeface by Rasmus Andersson (OFL).\nPrivate Desktop Suite Edition (OTA auto-updates disabled).", new RectangleF(paneX + 16, cy, paneW - 32, 44), 10.5f, false, contentTheme.TextMuted, noWrap: false);
                         cy += 56.0f;
                         AccentButton("Save diagnostic report", paneX + 16, cy, 200, contentTheme, () =>
                         {
@@ -2548,12 +2564,12 @@ namespace OpenPixel.UI
                         }
                         py += aboutH + 16.0f;
 
-                        Section("SUPPORT OPENPIXEL", paneX, ref py, contentTheme);
+                        Section("ABOUT THIS BUILD", paneX, ref py, contentTheme);
                         float supportH = CardHeight(40.0f, 40.0f);
                         Card(py, supportH, paneX, paneW, cardBg2, hairline);
                         float supportY = py + 16.0f;
                         _renderer.DrawTextStr(
-                            "OpenPixel is free and local-first. A GitHub star is optional — it never locks or unlocks features.",
+                            "AuraDesk runs 100% locally with zero telemetry and zero background auto-updaters.",
                             new RectangleF(paneX + 16, supportY, paneW - 32, 34), 10.2f, false, contentTheme.TextMuted, noWrap: false);
                         AccentButton("Star on GitHub", paneX + 16, supportY + 44.0f, 180, contentTheme, IslandMainForm.OpenGitHubPage);
                         py += supportH + 16.0f;
@@ -3966,6 +3982,7 @@ namespace OpenPixel.UI
                 FlushPendingSave();
                 _saveTimer.Dispose();
                 _animTimer.Dispose();
+                _studioSyncTimer.Dispose();
                 _wheelBitmap?.Dispose();
                 _bgCacheBitmap?.Dispose();
                 try { _widgetPreviewForm?.Dispose(); } catch { }
@@ -4021,25 +4038,31 @@ namespace OpenPixel.UI
 
             try
             {
-                var cfg = _state.Settings.LyricsStudio ?? new LyricsStudioSettings();
-                float previewT = 3.9f + (Environment.TickCount64 % 8000) / 1000.0f * 0.1f;
-                _lyricsPreviewRenderer.RenderFrame(
-                    _lyricsPreviewSurf.Canvas, pw, ph, 0.016f, previewT, _state,
-                    cfg.FullscreenLayout, isFullscreen: false, transparentCanvas: false, showToolbarChrome: false,
-                    new Point(-999, -999), 1, 0, batterySaverActive: false, hits: null, useSampleIfIdle: true);
-
-                var bd = _lyricsPreviewBmp.LockBits(new Rectangle(0, 0, pw, ph),
-                    System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-                try
+                long pNow = Environment.TickCount64;
+                bool allowTick = (pNow - _lastLyricsPreviewRenderMs >= 32) || !_studioSyncPending;
+                if (allowTick)
                 {
-                    using var pix = _lyricsPreviewSurf.PeekPixels();
-                    if (pix != null)
+                    _lastLyricsPreviewRenderMs = pNow;
+                    var cfg = _state.Settings.LyricsStudio ?? new LyricsStudioSettings();
+                    float previewT = 3.9f + (Environment.TickCount64 % 8000) / 1000.0f * 0.1f;
+                    _lyricsPreviewRenderer.RenderFrame(
+                        _lyricsPreviewSurf.Canvas, pw, ph, 0.016f, previewT, _state,
+                        cfg.FullscreenLayout, isFullscreen: false, transparentCanvas: false, showToolbarChrome: false,
+                        new Point(-999, -999), 1, 0, batterySaverActive: false, hits: null, useSampleIfIdle: true);
+
+                    var bd = _lyricsPreviewBmp.LockBits(new Rectangle(0, 0, pw, ph),
+                        System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                    try
                     {
-                        var info = new SKImageInfo(pw, ph, SKColorType.Bgra8888, SKAlphaType.Premul);
-                        pix.ReadPixels(info, bd.Scan0, bd.Stride, 0, 0);
+                        using var pix = _lyricsPreviewSurf.PeekPixels();
+                        if (pix != null)
+                        {
+                            var info = new SKImageInfo(pw, ph, SKColorType.Bgra8888, SKAlphaType.Premul);
+                            pix.ReadPixels(info, bd.Scan0, bd.Stride, 0, 0);
+                        }
                     }
+                    finally { _lyricsPreviewBmp.UnlockBits(bd); }
                 }
-                finally { _lyricsPreviewBmp.UnlockBits(bd); }
 
                 using var clip = _renderer.CreateIslandOrNotchPath(x, y, w, ph, 14.0f, 0, EdgePlacement.TopCenter);
                 Region prevClip = _renderer.G.Clip;
@@ -4056,11 +4079,21 @@ namespace OpenPixel.UI
             float paneX, ref float py, float paneW, AppSettings s, Color cardBg, Color hairline, ThemeSpec contentTheme)
         {
             var cfg = s.LyricsStudio ??= new LyricsStudioSettings();
-            void ChangedStudio()
+            void ChangedStudioImmediate()
             {
+                _studioSyncTimer.Stop();
+                _studioSyncPending = false;
                 LyricsWindowManager.SyncAll(_state);
                 NotifyChanged();
             }
+            void ChangedStudioDebounced()
+            {
+                _studioSyncPending = true;
+                _studioSyncTimer.Stop();
+                _studioSyncTimer.Start();
+                NotifyChanged();
+            }
+            void ChangedStudio() => ChangedStudioImmediate();
 
             Section("LIVE STUDIO PREVIEW", paneX, ref py, contentTheme);
             RenderLyricsStudioLiveBanner(paneX, ref py, paneW, contentTheme);
@@ -4118,41 +4151,42 @@ namespace OpenPixel.UI
                 (LyricsPresetId Id, string Name)[] presets =
                 {
                     (LyricsPresetId.AppleLiquidGlass, "Apple Glass"),
-                    (LyricsPresetId.KineticPop, "Kinetic Pop"),
+                    (LyricsPresetId.KineticPop, "Kinetic Editorial"),
+                    (LyricsPresetId.PosterBold, "Poster Bold"),
                     (LyricsPresetId.EditorialMinimal, "Editorial"),
                     (LyricsPresetId.RetroCrtSynth, "Retro CRT"),
-                    (LyricsPresetId.AmbientDream, "Ambient Dream")
+                    (LyricsPresetId.AmbientDream, "Ambient Dream"),
+                    (LyricsPresetId.FloatingMinimal, "Floating Minimal")
                 };
                 float gap = 6.0f;
-                float[] chipW = new float[presets.Length];
-                float sumW = 0.0f;
+                float chipH = 28.0f;
+                float cx = paneX;
+                float rowY = py;
                 for (int i = 0; i < presets.Length; ++i)
                 {
-                    chipW[i] = _renderer.MeasureTextWidth(presets[i].Name, 9.5f, cfg.Preset == presets[i].Id) + 18.0f;
-                    sumW += chipW[i];
-                }
-                float availW = paneW - gap * (presets.Length - 1);
-                float scale = sumW > 1.0f ? availW / sumW : 1.0f;
-                if (IsRowVisible(py, 32.0f))
-                {
-                    float cx = paneX;
-                    for (int i = 0; i < presets.Length; ++i)
+                    float tw = _renderer.MeasureTextWidth(presets[i].Name, 9.4f, true);
+                    float wChip = Math.Max(78.0f, tw + 20.0f);
+                    if (cx > paneX + 1.0f && cx + wChip > paneX + paneW + 0.5f)
                     {
-                        float wChip = chipW[i] * scale;
-                        var pr = new RectangleF(cx, py, wChip, 30.0f);
+                        cx = paneX;
+                        rowY += chipH + 6.0f;
+                    }
+                    var pr = new RectangleF(cx, rowY, wChip, chipH);
+                    if (IsRowVisible(rowY, chipH))
+                    {
                         bool act = cfg.Preset == presets[i].Id;
                         float hov = GetHover($"ls-pr-{i}", _renderer.IsHovered(pr, _mouseX, _mouseY));
                         Color fill = act ? Color.FromArgb(255, 237, 237, 237) : Color.FromArgb((int)(20 + 18 * hov), 255, 255, 255);
                         _renderer.FillRoundedRect(pr, 9.0f, fill);
-                        _renderer.DrawTextStr(presets[i].Name, pr, 9.5f, act,
+                        _renderer.DrawTextStr(presets[i].Name, pr, 9.4f, act,
                             act ? Color.FromArgb(255, 16, 16, 18) : contentTheme.TextPrimary, hAlign: StringAlignment.Center);
                         var cap = presets[i].Id;
                         if (ControlVisible(pr))
                             _renderer.AddHitRegion($"ls-pr-{i}", pr, () => { cfg.ApplyPreset(cap); ChangedStudio(); });
-                        cx += wChip + gap;
                     }
+                    cx += wChip + gap;
                 }
-                py += 42.0f;
+                py = rowY + chipH + 14.0f;
             }
 
             Section("DISPLAY MODES & LAYOUT", paneX, ref py, contentTheme);
@@ -4183,11 +4217,11 @@ namespace OpenPixel.UI
 
             FlatSliderRow("Album art corner radius", "Roundedness of cover artwork", $"{(int)cfg.AlbumArtCornerRadius} px",
                 paneX, ref py, paneW, (cfg.AlbumArtCornerRadius - 6.0f) / 38.0f, "ls-artrad", contentTheme,
-                n => { cfg.AlbumArtCornerRadius = Math.Clamp(6.0f + MathF.Round(n * 38.0f), 6.0f, 44.0f); ChangedStudio(); });
+                n => { cfg.AlbumArtCornerRadius = Math.Clamp(6.0f + MathF.Round(n * 38.0f), 6.0f, 44.0f); ChangedStudioDebounced(); });
 
             FlatSliderRow("Album art ambient glow", "Soft aura behind cover artwork", $"{(int)(cfg.AlbumArtGlowIntensity * 100)}%",
                 paneX, ref py, paneW, cfg.AlbumArtGlowIntensity, "ls-artglow", contentTheme,
-                n => { cfg.AlbumArtGlowIntensity = Math.Clamp(n, 0.0f, 1.0f); ChangedStudio(); });
+                n => { cfg.AlbumArtGlowIntensity = Math.Clamp(n, 0.0f, 1.0f); ChangedStudioDebounced(); });
 
             FlatToggleRow("3D Album Art Tilt & Dynamic Transitions",
                 "Subtle perspective parallax when hovering artwork and smooth palette crossfades.",
@@ -4227,31 +4261,69 @@ namespace OpenPixel.UI
 
                 if (_fontPickerOpen)
                 {
-                    string[] fams = GetInstalledFontFamilies();
-                    int showCount = Math.Min(8, fams.Length);
-                    _fontPickerScroll = Math.Clamp(_fontPickerScroll, 0, Math.Max(0, fams.Length - showCount));
-                    float boxH = showCount * 24.0f + 34.0f;
+                    string[] allFams = GetInstalledFontFamilies();
+                    string[] quickPicks = { "Segoe UI", "Inter", "Georgia", "Impact", "Consolas", "Nirmala UI", "Yu Gothic UI", "Malgun Gothic" };
+                    string[] filteredFams = string.IsNullOrWhiteSpace(_fontSearchFilter)
+                        ? allFams
+                        : Array.FindAll(allFams, f => f.Contains(_fontSearchFilter, StringComparison.OrdinalIgnoreCase));
+                    if (filteredFams.Length == 0) filteredFams = allFams;
+
+                    int showCount = Math.Min(7, filteredFams.Length);
+                    _fontPickerScroll = Math.Clamp(_fontPickerScroll, 0, Math.Max(0, filteredFams.Length - showCount));
+                    float boxH = showCount * 24.0f + 92.0f;
                     if (IsRowVisible(py, boxH))
                     {
-                        _renderer.FillRoundedRect(new RectangleF(paneX + 160, py, paneW - 160, boxH), 10, Color.FromArgb(240, 18, 19, 24));
+                        _renderer.FillRoundedRect(new RectangleF(paneX + 160, py, paneW - 160, boxH), 10, Color.FromArgb(242, 18, 19, 24));
+                        float pX = paneX + 168.0f;
+                        float pW = paneW - 176.0f;
+
+                        // Filter button / Quick picks bar
+                        var searchBtn = new RectangleF(pX, py + 7.0f, pW, 24.0f);
+                        _renderer.FillRoundedRect(searchBtn, 6, Color.FromArgb(28, 255, 255, 255));
+                        string sLabel = string.IsNullOrWhiteSpace(_fontSearchFilter) ? "Filter fonts... (click to type)" : $"Filter: {_fontSearchFilter} (click to edit)";
+                        _renderer.DrawTextStr(sLabel, searchBtn, 9.0f, false, contentTheme.TextMuted);
+                        if (ControlVisible(searchBtn))
+                        {
+                            _renderer.AddHitRegion("ls-fp-search", searchBtn, () =>
+                            {
+                                string next = TextPromptForm.Ask("Filter Installed Fonts", "Type part of font name (leave empty for all):", _fontSearchFilter);
+                                if (next != null) { _fontSearchFilter = next.Trim(); _fontPickerScroll = 0; RenderNow(); }
+                            });
+                        }
+
+                        // Script-safe Quick Picks strip
+                        float qx = pX;
+                        float qy = py + 35.0f;
+                        for (int qi = 0; qi < quickPicks.Length && qi < 5; ++qi)
+                        {
+                            string qFam = quickPicks[qi];
+                            var qr = new RectangleF(qx, qy, (pW - 16.0f) / 5.0f, 20.0f);
+                            bool qSel = qFam.Equals(cfg.FontFamily, StringComparison.OrdinalIgnoreCase);
+                            _renderer.FillRoundedRect(qr, 5, qSel ? Color.FromArgb(72, contentTheme.Accent.R, contentTheme.Accent.G, contentTheme.Accent.B) : Color.FromArgb(22, 255, 255, 255));
+                            _renderer.DrawTextStr(qFam, qr, 8.2f, qSel, qSel ? contentTheme.Accent : contentTheme.TextMuted, hAlign: StringAlignment.Center);
+                            if (ControlVisible(qr))
+                                _renderer.AddHitRegion($"ls-fpq-{qi}", qr, () => { cfg.FontFamily = qFam; _fontPickerOpen = false; ChangedStudio(); });
+                            qx += qr.Width + 4.0f;
+                        }
+
                         for (int fi = 0; fi < showCount; ++fi)
                         {
-                            string fam = fams[_fontPickerScroll + fi];
-                            var fr = new RectangleF(paneX + 166, py + 6 + fi * 24, paneW - 172, 22);
+                            string fam = filteredFams[_fontPickerScroll + fi];
+                            var fr = new RectangleF(pX, py + 60 + fi * 24, pW, 22);
                             bool sel = fam.Equals(cfg.FontFamily, StringComparison.OrdinalIgnoreCase);
                             if (sel) _renderer.FillRoundedRect(fr, 6, Color.FromArgb(55, contentTheme.Accent.R, contentTheme.Accent.G, contentTheme.Accent.B));
                             _renderer.DrawTextStr(fam, fr, 9.5f, sel, sel ? contentTheme.Accent : contentTheme.TextPrimary);
                             if (ControlVisible(fr))
                                 _renderer.AddHitRegion($"ls-fp-{fi}", fr, () => { cfg.FontFamily = fam; _fontPickerOpen = false; ChangedStudio(); });
                         }
-                        var prevPage = new RectangleF(paneX + 166, py + showCount * 24 + 8, 70, 20);
+                        var prevPage = new RectangleF(pX, py + 62 + showCount * 24, 70, 20);
                         var nextPage = new RectangleF(prevPage.Right + 8, prevPage.Y, 70, 20);
                         _renderer.FillRoundedRect(prevPage, 6, Color.FromArgb(26, 255, 255, 255));
                         _renderer.FillRoundedRect(nextPage, 6, Color.FromArgb(26, 255, 255, 255));
                         _renderer.DrawTextStr("< Prev", prevPage, 8.8f, true, contentTheme.TextPrimary, hAlign: StringAlignment.Center);
                         _renderer.DrawTextStr("More >", nextPage, 8.8f, true, contentTheme.TextPrimary, hAlign: StringAlignment.Center);
-                        if (ControlVisible(prevPage)) _renderer.AddHitRegion("ls-fpp", prevPage, () => { _fontPickerScroll = Math.Max(0, _fontPickerScroll - 8); RenderNow(); });
-                        if (ControlVisible(nextPage)) _renderer.AddHitRegion("ls-fpn", nextPage, () => { _fontPickerScroll = Math.Min(Math.Max(0, fams.Length - showCount), _fontPickerScroll + 8); RenderNow(); });
+                        if (ControlVisible(prevPage)) _renderer.AddHitRegion("ls-fpp", prevPage, () => { _fontPickerScroll = Math.Max(0, _fontPickerScroll - 7); RenderNow(); });
+                        if (ControlVisible(nextPage)) _renderer.AddHitRegion("ls-fpn", nextPage, () => { _fontPickerScroll = Math.Min(Math.Max(0, filteredFams.Length - showCount), _fontPickerScroll + 7); RenderNow(); });
                     }
                     py += boxH + 10.0f;
                 }
@@ -4273,27 +4345,27 @@ namespace OpenPixel.UI
 
             FlatSliderRow("Font size", "Base lyric size in points", $"{(int)cfg.FontSize} pt",
                 paneX, ref py, paneW, (cfg.FontSize - 18.0f) / 42.0f, "ls-fsz", contentTheme,
-                n => { cfg.FontSize = Math.Clamp(18.0f + MathF.Round(n * 42.0f), 18.0f, 60.0f); ChangedStudio(); });
+                n => { cfg.FontSize = Math.Clamp(18.0f + MathF.Round(n * 42.0f), 18.0f, 60.0f); ChangedStudioDebounced(); });
 
             FlatSliderRow("Active line zoom scale", "Magnification of active singing line", $"{cfg.ActiveScale:F2}x",
                 paneX, ref py, paneW, (cfg.ActiveScale - 1.0f) / 0.40f, "ls-scale", contentTheme,
-                n => { cfg.ActiveScale = Math.Clamp(1.0f + n * 0.40f, 1.0f, 1.40f); ChangedStudio(); });
+                n => { cfg.ActiveScale = Math.Clamp(1.0f + n * 0.40f, 1.0f, 1.40f); ChangedStudioDebounced(); });
 
             FlatSliderRow("Letter spacing", "Extra horizontal tracking between characters", $"{cfg.LetterSpacing:F1} px",
                 paneX, ref py, paneW, cfg.LetterSpacing / 8.0f, "ls-lsp", contentTheme,
-                n => { cfg.LetterSpacing = Math.Clamp(MathF.Round(n * 80.0f) / 10.0f, 0.0f, 8.0f); ChangedStudio(); });
+                n => { cfg.LetterSpacing = Math.Clamp(MathF.Round(n * 80.0f) / 10.0f, 0.0f, 8.0f); ChangedStudioDebounced(); });
 
             FlatSliderRow("Line spacing", "Vertical breathing room between lyric lines", $"{cfg.LineSpacing:F2}x",
                 paneX, ref py, paneW, (cfg.LineSpacing - 1.05f) / 1.15f, "ls-lnsp", contentTheme,
-                n => { cfg.LineSpacing = Math.Clamp(1.05f + n * 1.15f, 1.05f, 2.20f); ChangedStudio(); });
+                n => { cfg.LineSpacing = Math.Clamp(1.05f + n * 1.15f, 1.05f, 2.20f); ChangedStudioDebounced(); });
 
             FlatSliderRow("Active glow radius", "Soft halo luminance behind active words", $"{(int)cfg.GlowRadius} px",
                 paneX, ref py, paneW, cfg.GlowRadius / 26.0f, "ls-glow", contentTheme,
-                n => { cfg.GlowRadius = Math.Clamp(MathF.Round(n * 26.0f), 0.0f, 26.0f); ChangedStudio(); });
+                n => { cfg.GlowRadius = Math.Clamp(MathF.Round(n * 26.0f), 0.0f, 26.0f); ChangedStudioDebounced(); });
 
             FlatSliderRow("Text outline stroke", "Crisp outline around lyrics over bright backgrounds", $"{cfg.TextStrokeWidth:F1} px",
                 paneX, ref py, paneW, cfg.TextStrokeWidth / 3.5f, "ls-strk", contentTheme,
-                n => { cfg.TextStrokeWidth = Math.Clamp(MathF.Round(n * 35.0f) / 10.0f, 0.0f, 3.5f); ChangedStudio(); });
+                n => { cfg.TextStrokeWidth = Math.Clamp(MathF.Round(n * 35.0f) / 10.0f, 0.0f, 3.5f); ChangedStudioDebounced(); });
 
             {
                 (int Argb, string Name)[] swatches =
@@ -4320,11 +4392,30 @@ namespace OpenPixel.UI
                 py += 40.0f;
             }
 
+            int[] secWeights = { 400, 500, 700 };
+            int swIdx = Array.IndexOf(secWeights, cfg.SecondaryFontWeight); if (swIdx < 0) swIdx = 1;
+            Segmented("Secondary / translation weight", "Weight for romanized & translated sublines", paneX, ref py, paneW,
+                new[] { "Regular", "Medium", "Bold" }, swIdx, "ls-secwt", contentTheme,
+                idx => { cfg.SecondaryFontWeight = secWeights[idx]; ChangedStudio(); });
+
+            Segmented("Text transform", "Casing transform applied to Latin lines", paneX, ref py, paneW,
+                new[] { "Normal", "UPPER", "Title Case" }, Math.Clamp((int)cfg.TextTransform, 0, 2), "ls-case", contentTheme,
+                idx => { cfg.TextTransform = (LyricsTextTransform)idx; ChangedStudio(); });
+
+            FlatToggleRow("Gradient active text fill", "Blend active singing words smoothly into a secondary accent tint.",
+                paneX, ref py, paneW, cfg.GradientTextFill, "ls-gradfill", contentTheme, 54.0f, true,
+                () => { cfg.GradientTextFill = !cfg.GradientTextFill; ChangedStudio(); });
+
+            Segmented("Display script", "Native script + phonetic romanization + translated subtitles", paneX, ref py, paneW,
+                new[] { "Original", "+ Roman", "+ Trans", "All" },
+                Math.Clamp((int)cfg.DisplayScriptMode, 0, 3), "ls-script", contentTheme,
+                idx => { cfg.ApplyDisplayScriptMode((LyricsDisplayScriptMode)idx); ChangedStudio(); });
+
             FlatToggleRow("Show translated lyrics line", "Display secondary translated lyrics under main singing line when provided.",
                 paneX, ref py, paneW, cfg.ShowTranslation, "ls-trans", contentTheme, 56.0f, true,
                 () => { cfg.ShowTranslation = !cfg.ShowTranslation; ChangedStudio(); });
 
-            FlatToggleRow("Show romanization / phonetic guide", "Display romaji / pinyin pronunciation under non-Latin lyrics when available.",
+            FlatToggleRow("Show romanization / phonetic guide", "Auto-romanize Gurmukhi, Hindi, Japanese, Korean & Arabic phonetics when enabled.",
                 paneX, ref py, paneW, cfg.ShowRomanization, "ls-roma", contentTheme, 56.0f, true,
                 () => { cfg.ShowRomanization = !cfg.ShowRomanization; ChangedStudio(); });
 
@@ -4335,11 +4426,11 @@ namespace OpenPixel.UI
 
             FlatSliderRow("Distance blur falloff", "Progressive depth-of-field blur on non-active lines", $"{cfg.DistanceBlurIntensity:F1}",
                 paneX, ref py, paneW, cfg.DistanceBlurIntensity / 12.0f, "ls-dblur", contentTheme,
-                n => { cfg.DistanceBlurIntensity = Math.Clamp(MathF.Round(n * 120.0f) / 10.0f, 0.0f, 12.0f); ChangedStudio(); });
+                n => { cfg.DistanceBlurIntensity = Math.Clamp(MathF.Round(n * 120.0f) / 10.0f, 0.0f, 12.0f); ChangedStudioDebounced(); });
 
             FlatSliderRow("3D perspective fan curve", "Curved arc swing across distant lyric rows", $"{(int)(cfg.PerspectiveTiltFan * 100)}%",
                 paneX, ref py, paneW, cfg.PerspectiveTiltFan, "ls-fan", contentTheme,
-                n => { cfg.PerspectiveTiltFan = Math.Clamp(n, 0.0f, 1.0f); ChangedStudio(); });
+                n => { cfg.PerspectiveTiltFan = Math.Clamp(n, 0.0f, 1.0f); ChangedStudioDebounced(); });
 
             FlatToggleRow("Adaptive chameleon album/wallpaper palette", "Automatically extract 4 gradient mesh colors from album cover or desktop wallpaper.",
                 paneX, ref py, paneW, cfg.ChameleonPaletteMode, "ls-cham", contentTheme, 60.0f, true,
@@ -4347,11 +4438,11 @@ namespace OpenPixel.UI
 
             FlatSliderRow("Fluid shader speed", "Domain-warped gradient velocity (0.5x offscreen GPU pass)", $"{cfg.FluidSpeed:F2}x",
                 paneX, ref py, paneW, (cfg.FluidSpeed - 0.1f) / 2.9f, "ls-fspd", contentTheme,
-                n => { cfg.FluidSpeed = Math.Clamp(0.1f + n * 2.9f, 0.1f, 3.0f); ChangedStudio(); });
+                n => { cfg.FluidSpeed = Math.Clamp(0.1f + n * 2.9f, 0.1f, 3.0f); ChangedStudioDebounced(); });
 
             FlatSliderRow("Atmospheric fog & particles", "Drifting bokeh mist and particles shader intensity", $"{(int)(cfg.FogParticlesIntensity * 100)}%",
                 paneX, ref py, paneW, cfg.FogParticlesIntensity, "ls-fog", contentTheme,
-                n => { cfg.FogParticlesIntensity = Math.Clamp(n, 0.0f, 1.0f); ChangedStudio(); });
+                n => { cfg.FogParticlesIntensity = Math.Clamp(n, 0.0f, 1.0f); ChangedStudioDebounced(); });
 
             FlatToggleRow("Real-time WASAPI audio spectrum & beat pulse", "Demand-driven FFT spectrum bars & bass-reactive art pulse while playing.",
                 paneX, ref py, paneW, cfg.ShowAudioSpectrum, "ls-spec", contentTheme, 60.0f, true,
@@ -4363,15 +4454,15 @@ namespace OpenPixel.UI
 
             FlatSliderRow("CRT curvature & scanline intensity", "Tube curve + horizontal scanline depth", $"{(int)(cfg.CrtScanlines * 100)}%",
                 paneX, ref py, paneW, cfg.CrtScanlines, "ls-crtscan", contentTheme,
-                n => { cfg.CrtScanlines = Math.Clamp(n, 0.0f, 1.0f); cfg.CrtCurvature = Math.Clamp(n * 0.28f, 0.0f, 0.28f); ChangedStudio(); });
+                n => { cfg.CrtScanlines = Math.Clamp(n, 0.0f, 1.0f); cfg.CrtCurvature = Math.Clamp(n * 0.28f, 0.0f, 0.28f); ChangedStudioDebounced(); });
 
             FlatSliderRow("Pixelation grid", "Retro mosaic pixel block size (0 = smooth)", cfg.PixelateSize < 1.5f ? "Off" : $"{(int)cfg.PixelateSize} px",
                 paneX, ref py, paneW, cfg.PixelateSize / 16.0f, "ls-pix", contentTheme,
-                n => { cfg.PixelateSize = Math.Clamp(MathF.Round(n * 16.0f), 0.0f, 16.0f); ChangedStudio(); });
+                n => { cfg.PixelateSize = Math.Clamp(MathF.Round(n * 16.0f), 0.0f, 16.0f); ChangedStudioDebounced(); });
 
             FlatSliderRow("Color palette quantization", "Bit-depth posterization (0 = full 24-bit color)", cfg.PaletteQuantizeLevels < 2 ? "Full" : $"{cfg.PaletteQuantizeLevels} lv",
                 paneX, ref py, paneW, cfg.PaletteQuantizeLevels / 32.0f, "ls-quant", contentTheme,
-                n => { int v = (int)MathF.Round(n * 32.0f); cfg.PaletteQuantizeLevels = v < 3 ? 0 : Math.Clamp(v, 3, 32); ChangedStudio(); });
+                n => { int v = (int)MathF.Round(n * 32.0f); cfg.PaletteQuantizeLevels = v < 3 ? 0 : Math.Clamp(v, 3, 32); ChangedStudioDebounced(); });
 
             Section("SMART AUTO-BEHAVIOR & BATTERY", paneX, ref py, contentTheme);
             FlatToggleRow("Auto-hide floating canvas when paused", "Fades out and stops rendering completely when music is paused.",
@@ -4388,12 +4479,246 @@ namespace OpenPixel.UI
 
             FlatSliderRow("AC power max framerate", "Frame cap while plugged in", $"{cfg.MaxFpsAC} FPS",
                 paneX, ref py, paneW, (cfg.MaxFpsAC - 30.0f) / 114.0f, "ls-fpsac", contentTheme,
-                n => { cfg.MaxFpsAC = Math.Clamp((int)MathF.Round(30.0f + n * 114.0f), 30, 144); ChangedStudio(); });
+                n => { cfg.MaxFpsAC = Math.Clamp((int)MathF.Round(30.0f + n * 114.0f), 30, 144); ChangedStudioDebounced(); });
 
             FlatSliderRow("Battery max framerate", "Frame cap on battery power", $"{cfg.MaxFpsBattery} FPS",
                 paneX, ref py, paneW, (cfg.MaxFpsBattery - 15.0f) / 45.0f, "ls-fpsbat", contentTheme,
-                n => { cfg.MaxFpsBattery = Math.Clamp((int)MathF.Round(15.0f + n * 45.0f), 15, 60); ChangedStudio(); });
+                n => { cfg.MaxFpsBattery = Math.Clamp((int)MathF.Round(15.0f + n * 45.0f), 15, 60); ChangedStudioDebounced(); });
             py += 16.0f;
+        }
+
+        private void ApplyDesktopTemplateAndRefresh(DesktopTemplateSpec tpl)
+        {
+            if (tpl == null) return;
+            DesktopTemplateService.ApplyTemplate(_state, tpl, recordUndo: true);
+            AuxiliaryWindows.ApplySavedWidgetRecords(_state, _state.Settings.PinnedWidgets);
+            AuxiliaryWindows.UpdateBottomTaskbar(_state);
+            AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
+            AuxiliaryWindows.UpdateProceduralWallpaper(_state);
+            LyricsWindowManager.SyncAll(_state);
+            NotifyChanged();
+            RenderNow();
+        }
+
+        private void RenderDesktopTemplatesAndWallsSection(float paneX, ref float py, float paneW, AppSettings s, ThemeSpec contentTheme)
+        {
+            Section("DESKTOP TEMPLATES (1-CLICK SETUP)", paneX, ref py, contentTheme);
+
+            // Top template toolbar (Save current / Import / Undo)
+            {
+                float bx = paneX;
+                float rowY = py;
+                const float btnH = 30.0f;
+                const float gap = 8.0f;
+                void ToolPill(string id, string lbl, bool accent, Action click)
+                {
+                    float tw = _renderer.MeasureTextWidth(lbl, 9.6f, true);
+                    float w = Math.Max(92.0f, tw + 22.0f);
+                    if (bx > paneX + 0.5f && bx + w > paneX + paneW + 0.5f) { bx = paneX; rowY += btnH + 7.0f; }
+                    var rect = new RectangleF(bx, rowY, w, btnH);
+                    if (IsRowVisible(rowY, btnH))
+                    {
+                        float hov = GetHover(id, _renderer.IsHovered(rect, _mouseX, _mouseY));
+                        Color fill = accent ? Mix(contentTheme.Accent, Color.White, hov * 0.25f) : Color.FromArgb((int)(22 + 18 * hov), 255, 255, 255);
+                        _renderer.FillRoundedRect(rect, 9.0f, fill);
+                        _renderer.DrawTextStr(lbl, rect, 9.6f, true,
+                            accent ? ThemeSpec.AdaptiveInkForBackground(contentTheme.Accent) : contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                        if (ControlVisible(rect)) _renderer.AddHitRegion(id, rect, click);
+                    }
+                    bx += w + gap;
+                }
+
+                ToolPill("tpl-save", "Save current setup", true, () =>
+                {
+                    string name = TextPromptForm.Ask("Save Desktop Template", "Template name:", "My AuraDesk Setup");
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        var spec = DesktopTemplateService.CaptureCurrentAsTemplate(_state, name.Trim(), "Custom saved desktop template");
+                        DesktopTemplateService.SaveCustomTemplate(spec);
+                        s.ActiveDesktopTemplateId = spec.Id;
+                        NotifyChanged();
+                        RenderNow();
+                    }
+                });
+                ToolPill("tpl-import", "Import .auratemplate", false, () =>
+                {
+                    using var dlg = new OpenFileDialog
+                    {
+                        Title = "Import AuraDesk Desktop Template",
+                        Filter = "AuraDesk Template (*.auratemplate;*.json)|*.auratemplate;*.json|All files (*.*)|*.*",
+                        CheckFileExists = true
+                    };
+                    if (dlg.ShowDialog() == DialogResult.OK)
+                    {
+                        var imp = DesktopTemplateService.ImportTemplateFile(dlg.FileName);
+                        if (imp != null) ApplyDesktopTemplateAndRefresh(imp);
+                    }
+                });
+                if (DesktopTemplateService.CanUndo)
+                {
+                    ToolPill("tpl-undo", "Undo previous layout", false, () =>
+                    {
+                        if (DesktopTemplateService.UndoLastTemplate(_state))
+                        {
+                            AuxiliaryWindows.ApplySavedWidgetRecords(_state, _state.Settings.PinnedWidgets);
+                            AuxiliaryWindows.UpdateBottomTaskbar(_state);
+                            AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
+                            AuxiliaryWindows.UpdateProceduralWallpaper(_state);
+                            LyricsWindowManager.SyncAll(_state);
+                            NotifyChanged();
+                            RenderNow();
+                        }
+                    });
+                }
+                py = rowY + btnH + 12.0f;
+            }
+
+            // Curated + saved templates list (flat hairline rows, zero box clutter)
+            var templates = DesktopTemplateService.GetAllTemplates();
+            foreach (var tpl in templates)
+            {
+                bool active = string.Equals(s.ActiveDesktopTemplateId, tpl.Id, StringComparison.OrdinalIgnoreCase);
+                const float rowH = 58.0f;
+                if (IsRowVisible(py, rowH))
+                {
+                    string tag = tpl.IsBuiltIn ? "Built-in" : "Custom";
+                    float textW = Math.Max(140.0f, paneW - 186.0f);
+                    _renderer.DrawTextStr($"{tpl.Name}  \u00B7  {tag}", new RectangleF(paneX, py + 4, textW, 20), 11.2f, true,
+                        active ? contentTheme.Accent : contentTheme.TextPrimary);
+                    _renderer.DrawTextStr(tpl.Description ?? "", new RectangleF(paneX, py + 24, textW, 30), 9.2f, false,
+                        contentTheme.TextMuted, noWrap: false);
+
+                    var expRect = new RectangleF(paneX + paneW - 172, py + 12, 74, 28);
+                    float expHov = GetHover($"tpl-exp-{tpl.Id}", _renderer.IsHovered(expRect, _mouseX, _mouseY));
+                    _renderer.FillRoundedRect(expRect, 8.0f, Color.FromArgb((int)(18 + 16 * expHov), 255, 255, 255));
+                    _renderer.DrawTextStr("Export", expRect, 9.4f, false, contentTheme.TextMuted, hAlign: StringAlignment.Center);
+                    if (ControlVisible(expRect))
+                    {
+                        var capExp = tpl;
+                        _renderer.AddHitRegion($"tpl-exp-{tpl.Id}", expRect, () =>
+                        {
+                            using var dlg = new SaveFileDialog
+                            {
+                                Title = "Export Desktop Template",
+                                Filter = "AuraDesk Template (*.auratemplate)|*.auratemplate|JSON (*.json)|*.json",
+                                FileName = $"{capExp.Id}.auratemplate"
+                            };
+                            if (dlg.ShowDialog() == DialogResult.OK)
+                                DesktopTemplateService.ExportTemplateFile(capExp, dlg.FileName);
+                        });
+                    }
+
+                    var appRect = new RectangleF(paneX + paneW - 90, py + 12, 90, 28);
+                    float appHov = GetHover($"tpl-app-{tpl.Id}", _renderer.IsHovered(appRect, _mouseX, _mouseY));
+                    Color appBg = active ? contentTheme.Accent : Color.FromArgb((int)(28 + 20 * appHov), 255, 255, 255);
+                    _renderer.FillRoundedRect(appRect, 8.0f, appBg);
+                    _renderer.DrawTextStr(active ? "Active" : "Apply", appRect, 9.6f, true,
+                        active ? ThemeSpec.AdaptiveInkForBackground(contentTheme.Accent) : contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                    if (ControlVisible(appRect))
+                    {
+                        var capTpl = tpl;
+                        _renderer.AddHitRegion($"tpl-app-{tpl.Id}", appRect, () => ApplyDesktopTemplateAndRefresh(capTpl));
+                    }
+                }
+                py += rowH;
+                _renderer.DrawLine(paneX, py, paneX + paneW, py, Color.FromArgb(255, 30, 30, 32), 1.0f);
+                py += 6.0f;
+            }
+
+            py += 8.0f;
+            Section("BUILT-IN LIVE SHADERS (GPU-LIGHT)", paneX, ref py, contentTheme);
+            {
+                (int Id, string Label)[] shaderModes =
+                {
+                    (0, "Off"),
+                    ((int)ProceduralWallpaperTheme.AuroraSilk, "Aurora Silk"),
+                    ((int)ProceduralWallpaperTheme.ObsidianMesh, "Obsidian Mesh"),
+                    ((int)ProceduralWallpaperTheme.CarbonMinimal, "Carbon Minimal"),
+                    ((int)ProceduralWallpaperTheme.SunsetGrain, "Sunset Grain"),
+                    ((int)ProceduralWallpaperTheme.DeepOcean, "Deep Ocean"),
+                    ((int)ProceduralWallpaperTheme.AlbumChameleon, "Album Chameleon")
+                };
+                float bx = paneX;
+                float rowY = py;
+                const float chipH = 29.0f;
+                const float gap = 8.0f;
+                foreach (var sm in shaderModes)
+                {
+                    bool act = s.ProceduralWallpaperTheme == sm.Id && !s.LiveVideoWallpaperEnabled;
+                    float tw = _renderer.MeasureTextWidth(sm.Label, 9.5f, act);
+                    float w = Math.Max(56.0f, tw + 22.0f);
+                    if (bx > paneX + 0.5f && bx + w > paneX + paneW + 0.5f) { bx = paneX; rowY += chipH + 7.0f; }
+                    var rect = new RectangleF(bx, rowY, w, chipH);
+                    if (IsRowVisible(rowY, chipH))
+                    {
+                        float hov = GetHover($"pw-sh-{sm.Id}", _renderer.IsHovered(rect, _mouseX, _mouseY));
+                        Color fill = act ? contentTheme.Accent : Color.FromArgb((int)(22 + 16 * hov), 255, 255, 255);
+                        _renderer.FillRoundedRect(rect, 9.0f, fill);
+                        _renderer.DrawTextStr(sm.Label, rect, 9.5f, act,
+                            act ? ThemeSpec.AdaptiveInkForBackground(contentTheme.Accent) : contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                        if (ControlVisible(rect))
+                        {
+                            int capId = sm.Id;
+                            _renderer.AddHitRegion($"pw-sh-{sm.Id}", rect, () =>
+                            {
+                                s.LiveVideoWallpaperEnabled = false;
+                                s.ProceduralWallpaperTheme = capId;
+                                s.ActiveBuiltInWallpaper = "";
+                                AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
+                                AuxiliaryWindows.UpdateProceduralWallpaper(_state);
+                                NotifyChanged();
+                                RenderNow();
+                            });
+                        }
+                    }
+                    bx += w + gap;
+                }
+                py = rowY + chipH + 14.0f;
+            }
+
+            Section("BUILT-IN CRISP WALLPAPERS", paneX, ref py, contentTheme);
+            {
+                float bx = paneX;
+                float rowY = py;
+                const float chipH = 30.0f;
+                const float gap = 8.0f;
+                foreach (var bw in DesktopTemplateService.BuiltInWallpapers)
+                {
+                    bool act = s.ProceduralWallpaperTheme == 0 && !s.LiveVideoWallpaperEnabled &&
+                               string.Equals(s.ActiveBuiltInWallpaper, bw.FileName, StringComparison.OrdinalIgnoreCase);
+                    float tw = _renderer.MeasureTextWidth(bw.DisplayName, 9.5f, act);
+                    float w = Math.Max(92.0f, tw + 22.0f);
+                    if (bx > paneX + 0.5f && bx + w > paneX + paneW + 0.5f) { bx = paneX; rowY += chipH + 7.0f; }
+                    var rect = new RectangleF(bx, rowY, w, chipH);
+                    if (IsRowVisible(rowY, chipH))
+                    {
+                        float hov = GetHover($"bw-ch-{bw.FileName}", _renderer.IsHovered(rect, _mouseX, _mouseY));
+                        Color fill = act ? contentTheme.Accent : Color.FromArgb((int)(22 + 16 * hov), 255, 255, 255);
+                        _renderer.FillRoundedRect(rect, 9.0f, fill);
+                        _renderer.DrawTextStr(bw.DisplayName, rect, 9.5f, act,
+                            act ? ThemeSpec.AdaptiveInkForBackground(contentTheme.Accent) : contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                        if (ControlVisible(rect))
+                        {
+                            var capBw = bw;
+                            _renderer.AddHitRegion($"bw-ch-{bw.FileName}", rect, () =>
+                            {
+                                s.ProceduralWallpaperTheme = 0;
+                                s.LiveVideoWallpaperEnabled = false;
+                                s.ActiveBuiltInWallpaper = capBw.FileName;
+                                AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
+                                AuxiliaryWindows.UpdateProceduralWallpaper(_state);
+                                string imgPath = DesktopTemplateService.GetBuiltInWallpaperPath(capBw.FileName);
+                                if (!string.IsNullOrEmpty(imgPath))
+                                    WallpaperService.ApplyImageFile(_state, imgPath);
+                                NotifyChanged();
+                                RenderNow();
+                            });
+                        }
+                    }
+                    bx += w + gap;
+                }
+                py = rowY + chipH + 16.0f;
+            }
         }
     }
 }

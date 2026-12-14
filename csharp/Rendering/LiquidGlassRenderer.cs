@@ -999,6 +999,13 @@ namespace OpenPixel.Rendering
         public float MeasureTextWidth(string text, float fontSizeDip, bool bold = false, bool mono = false)
         {
             if (string.IsNullOrEmpty(text)) return 0.0f;
+            if (!mono && MultiScriptTextRenderer.NeedsComplexShaping(text))
+            {
+                float scale = Math.Clamp(GlobalAppState.Instance.Settings.TextScale, 0.85f, 1.5f);
+                float pxSize = Math.Max(9.0f, fontSizeDip * scale * _dpiScale * 1.15f);
+                float pxW = MultiScriptTextRenderer.MeasureWidth(text, "Segoe UI", bold ? 700 : 400, false, pxSize);
+                return MathF.Ceiling(pxW / Math.Max(1.0f, _dpiScale)) + 4.0f;
+            }
             Graphics mg = _g ?? EnsureMeasureGraphics();
             Font font = ResolveMeasuredFont(fontSizeDip, bold, mono);
             var formatKey = (H: StringAlignment.Near, V: StringAlignment.Center, NoWrap: true);
@@ -1099,6 +1106,11 @@ namespace OpenPixel.Rendering
             }
 
             Color finalColor = ApplyOpacity(color);
+            if (!mono && MultiScriptTextRenderer.NeedsComplexShaping(text))
+            {
+                MultiScriptTextRenderer.DrawOnGdiGraphics(_g, text, rect, fontSizeDip, bold, finalColor, hAlign, vAlign);
+                return;
+            }
             // GDI+ PixelOffsetMode.HighQuality shifts glyphs by -0.5px, blurring small 8-12pt text
             // on the idle notch and taskbar clock. Use PixelOffsetMode.Default for razor-sharp text.
             var prevPixelOffset = _g.PixelOffsetMode;

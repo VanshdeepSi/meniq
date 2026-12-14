@@ -15,20 +15,21 @@ namespace OpenPixel.Services
     /// </summary>
     public static class WindowsAppInstaller
     {
-        private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenPixelUltimate";
+        private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AuraDesk";
+        private const string LegacyUltimateUninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenPixelUltimate";
         private const string LegacyUninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenPixel";
         private const string RunRegPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private const string AppName = "OpenPixel Ultimate";
-        public const string ExeFileName = "OpenPixelUltimate.exe";
+        private const string AppName = "AuraDesk";
+        public const string ExeFileName = "AuraDesk.exe";
 
         public static string DefaultInstallDir =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "OpenPixelUltimate");
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "AuraDesk");
 
         public static string StartMenuDir =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "OpenPixel Ultimate");
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "AuraDesk");
 
         public static string StartMenuShortcutPath =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "OpenPixel Ultimate.lnk");
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "AuraDesk.lnk");
 
         public static void CleanupLegacyStockOpenPixel()
         {
@@ -36,16 +37,24 @@ namespace OpenPixel.Services
             {
                 using var runKey = Registry.CurrentUser.OpenSubKey(RunRegPath, writable: true);
                 runKey?.DeleteValue("OpenPixel", throwOnMissingValue: false);
+                runKey?.DeleteValue("OpenPixelUltimate", throwOnMissingValue: false);
             }
             catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallRegPath, throwOnMissingSubKey: false); } catch { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(LegacyUltimateUninstallRegPath, throwOnMissingSubKey: false); } catch { }
             try
             {
                 string smRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs");
-                string legacyLnk = Path.Combine(smRoot, "OpenPixel.lnk");
-                string legacyDir = Path.Combine(smRoot, "OpenPixel");
-                if (File.Exists(legacyLnk)) File.Delete(legacyLnk);
-                if (Directory.Exists(legacyDir)) Directory.Delete(legacyDir, recursive: true);
+                foreach (string legacyLnkName in new[] { "OpenPixel.lnk", "OpenPixel Ultimate.lnk" })
+                {
+                    string legacyLnk = Path.Combine(smRoot, legacyLnkName);
+                    if (File.Exists(legacyLnk)) File.Delete(legacyLnk);
+                }
+                foreach (string legacyDirName in new[] { "OpenPixel", "OpenPixel Ultimate" })
+                {
+                    string legacyDir = Path.Combine(smRoot, legacyDirName);
+                    if (Directory.Exists(legacyDir)) Directory.Delete(legacyDir, recursive: true);
+                }
             }
             catch { }
         }
@@ -110,13 +119,13 @@ namespace OpenPixel.Services
                 if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return;
                 string appDir = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory;
 
-                // Create top-level Start Menu shortcut pointing to this isolated OpenPixelUltimate executable
-                CreateShortcut(StartMenuShortcutPath, exePath, "", appDir, "OpenPixel Ultimate Dynamic Island, Taskbar & Lyrics Studio");
+                // Create top-level Start Menu shortcut pointing to this isolated AuraDesk executable
+                CreateShortcut(StartMenuShortcutPath, exePath, "", appDir, "AuraDesk Dynamic Island, Taskbar, Widgets & Lyrics Studio");
 
-                // Create Start Menu folder with OpenPixel Ultimate + Uninstall shortcuts
+                // Create Start Menu folder with AuraDesk + Uninstall shortcuts
                 Directory.CreateDirectory(StartMenuDir);
-                CreateShortcut(Path.Combine(StartMenuDir, "OpenPixel Ultimate.lnk"), exePath, "", appDir, "Launch OpenPixel Ultimate");
-                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall OpenPixel Ultimate.lnk"), exePath, "--uninstall", appDir, "Uninstall OpenPixel Ultimate");
+                CreateShortcut(Path.Combine(StartMenuDir, "AuraDesk.lnk"), exePath, "", appDir, "Launch AuraDesk");
+                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall AuraDesk.lnk"), exePath, "--uninstall", appDir, "Uninstall AuraDesk");
 
                 // Register in Windows Settings -> Apps -> Installed apps (HKCU, no admin required)
                 using var key = Registry.CurrentUser.CreateSubKey(UninstallRegPath);
@@ -124,7 +133,7 @@ namespace OpenPixel.Services
                 {
                     key.SetValue("DisplayName", AppName);
                     key.SetValue("DisplayVersion", AutoUpdater.CurrentVersion);
-                    key.SetValue("Publisher", "OpenPixel Ultimate");
+                    key.SetValue("Publisher", "AuraDesk");
                     key.SetValue("InstallLocation", appDir);
                     key.SetValue("DisplayIcon", exePath);
                     key.SetValue("UninstallString", $"\"{exePath}\" --uninstall");
@@ -161,11 +170,12 @@ namespace OpenPixel.Services
                 string srcDir = Path.GetFullPath(Path.GetDirectoryName(srcExe) ?? "").TrimEnd('\\');
                 string dstDir = Path.GetFullPath(DefaultInstallDir).TrimEnd('\\');
 
-                // Already running from the isolated OpenPixelUltimate location — clean legacy stock keys & loose DLLs once
+                // Already running from the isolated AuraDesk location — clean legacy keys & loose DLLs once
                 if (string.Equals(srcDir, dstDir, StringComparison.OrdinalIgnoreCase))
                 {
                     CleanupLegacyStockOpenPixel();
-                    if (!File.Exists(Path.Combine(dstDir, "OpenPixelUltimate.dll")) &&
+                    if (!File.Exists(Path.Combine(dstDir, "AuraDesk.dll")) &&
+                        !File.Exists(Path.Combine(dstDir, "OpenPixelUltimate.dll")) &&
                         !File.Exists(Path.Combine(dstDir, "OpenPixel.dll")))
                         CleanupLegacyLooseDlls(dstDir);
                     return false;
@@ -179,16 +189,17 @@ namespace OpenPixel.Services
                     Directory.Exists(Path.Combine(srcDir, ".git")))
                     return false;
 
-                // Only self-install when running as a self-contained single-file EXE (no loose OpenPixelUltimate.dll)
-                if (File.Exists(Path.Combine(srcDir, "OpenPixelUltimate.dll")) ||
+                // Only self-install when running as a self-contained single-file EXE (no loose AuraDesk.dll)
+                if (File.Exists(Path.Combine(srcDir, "AuraDesk.dll")) ||
+                    File.Exists(Path.Combine(srcDir, "OpenPixelUltimate.dll")) ||
                     File.Exists(Path.Combine(srcDir, "OpenPixel.dll"))) return false;
 
                 CleanupLegacyStockOpenPixel();
                 string dstExe = Path.Combine(dstDir, ExeFileName);
                 Directory.CreateDirectory(dstDir);
 
-                // Close any older installed instance in %LOCALAPPDATA%\Programs\OpenPixelUltimate or stock OpenPixel
-                foreach (var procName in new[] { "OpenPixelUltimate", "OpenPixel" })
+                // Close any older installed instance in %LOCALAPPDATA%\Programs\AuraDesk or legacy OpenPixel
+                foreach (var procName in new[] { "AuraDesk", "OpenPixelUltimate", "OpenPixel" })
                 {
                     foreach (var p in Process.GetProcessesByName(procName))
                     {
@@ -197,7 +208,7 @@ namespace OpenPixel.Services
                             if (p.Id == Environment.ProcessId) continue;
                             string pPath = p.MainModule?.FileName ?? "";
                             if (pPath.StartsWith(dstDir, StringComparison.OrdinalIgnoreCase) ||
-                                procName == "OpenPixel")
+                                procName != "AuraDesk")
                                 p.Kill();
                         }
                         catch { }
@@ -222,17 +233,17 @@ namespace OpenPixel.Services
 
                 CleanupLegacyLooseDlls(dstDir);
 
-                // Register Start Menu, Settings -> Apps -> Installed Apps, and Auto-Startup pointing to OpenPixelUltimate.exe
-                CreateShortcut(StartMenuShortcutPath, dstExe, "", dstDir, "OpenPixel Ultimate Dynamic Island, Taskbar & Lyrics Studio");
+                // Register Start Menu, Settings -> Apps -> Installed Apps, and Auto-Startup pointing to AuraDesk.exe
+                CreateShortcut(StartMenuShortcutPath, dstExe, "", dstDir, "AuraDesk Dynamic Island, Taskbar, Widgets & Lyrics Studio");
                 Directory.CreateDirectory(StartMenuDir);
-                CreateShortcut(Path.Combine(StartMenuDir, "OpenPixel Ultimate.lnk"), dstExe, "", dstDir, "Launch OpenPixel Ultimate");
-                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall OpenPixel Ultimate.lnk"), dstExe, "--uninstall", dstDir, "Uninstall OpenPixel Ultimate");
+                CreateShortcut(Path.Combine(StartMenuDir, "AuraDesk.lnk"), dstExe, "", dstDir, "Launch AuraDesk");
+                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall AuraDesk.lnk"), dstExe, "--uninstall", dstDir, "Uninstall AuraDesk");
 
                 using (var key = Registry.CurrentUser.CreateSubKey(UninstallRegPath))
                 {
                     key?.SetValue("DisplayName", AppName);
                     key?.SetValue("DisplayVersion", AutoUpdater.CurrentVersion);
-                    key?.SetValue("Publisher", "OpenPixel Ultimate");
+                    key?.SetValue("Publisher", "AuraDesk");
                     key?.SetValue("InstallLocation", dstDir);
                     key?.SetValue("DisplayIcon", dstExe);
                     key?.SetValue("UninstallString", $"\"{dstExe}\" --uninstall");
@@ -245,7 +256,8 @@ namespace OpenPixel.Services
                 using (var runKey = Registry.CurrentUser.CreateSubKey(RunRegPath))
                 {
                     runKey?.DeleteValue("OpenPixel", throwOnMissingValue: false);
-                    runKey?.SetValue("OpenPixelUltimate", "\"" + dstExe + "\"");
+                    runKey?.DeleteValue("OpenPixelUltimate", throwOnMissingValue: false);
+                    runKey?.SetValue("AuraDesk", "\"" + dstExe + "\"");
                 }
 
                 Process.Start(new ProcessStartInfo
@@ -313,7 +325,7 @@ namespace OpenPixel.Services
                 if (!string.Equals(Path.GetFullPath(srcDir).TrimEnd('\\'), Path.GetFullPath(dstDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                 {
                     // Stop any running instance in destination before copying
-                    foreach (var procName in new[] { "OpenPixelUltimate", "OpenPixel" })
+                    foreach (var procName in new[] { "AuraDesk", "OpenPixelUltimate", "OpenPixel" })
                     {
                         foreach (var p in Process.GetProcessesByName(procName))
                         {
@@ -324,7 +336,8 @@ namespace OpenPixel.Services
                     System.Threading.Thread.Sleep(300);
 
                     Directory.CreateDirectory(dstDir);
-                    if (File.Exists(Path.Combine(srcDir, "OpenPixelUltimate.dll")) ||
+                    if (File.Exists(Path.Combine(srcDir, "AuraDesk.dll")) ||
+                        File.Exists(Path.Combine(srcDir, "OpenPixelUltimate.dll")) ||
                         File.Exists(Path.Combine(srcDir, "OpenPixel.dll")))
                     {
                         CopyDirectoryRecursive(srcDir, dstDir);
@@ -337,16 +350,16 @@ namespace OpenPixel.Services
                 }
 
                 // Register shortcuts pointing to the installed copy
-                CreateShortcut(StartMenuShortcutPath, dstExe, "", dstDir, "OpenPixel Ultimate Dynamic Island, Taskbar & Lyrics Studio");
+                CreateShortcut(StartMenuShortcutPath, dstExe, "", dstDir, "AuraDesk Dynamic Island, Taskbar, Widgets & Lyrics Studio");
                 Directory.CreateDirectory(StartMenuDir);
-                CreateShortcut(Path.Combine(StartMenuDir, "OpenPixel Ultimate.lnk"), dstExe, "", dstDir, "Launch OpenPixel Ultimate");
-                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall OpenPixel Ultimate.lnk"), dstExe, "--uninstall", dstDir, "Uninstall OpenPixel Ultimate");
+                CreateShortcut(Path.Combine(StartMenuDir, "AuraDesk.lnk"), dstExe, "", dstDir, "Launch AuraDesk");
+                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall AuraDesk.lnk"), dstExe, "--uninstall", dstDir, "Uninstall AuraDesk");
 
                 using (var key = Registry.CurrentUser.CreateSubKey(UninstallRegPath))
                 {
                     key?.SetValue("DisplayName", AppName);
                     key?.SetValue("DisplayVersion", AutoUpdater.CurrentVersion);
-                    key?.SetValue("Publisher", "OpenPixel Ultimate");
+                    key?.SetValue("Publisher", "AuraDesk");
                     key?.SetValue("InstallLocation", dstDir);
                     key?.SetValue("DisplayIcon", dstExe);
                     key?.SetValue("UninstallString", $"\"{dstExe}\" --uninstall");
@@ -359,10 +372,10 @@ namespace OpenPixel.Services
                 if (!quiet)
                 {
                     MessageBox.Show(
-                        $"OpenPixel {AutoUpdater.CurrentVersion} is now installed!\n\n" +
-                        "You can open it anytime from your Windows Start Menu by searching \"OpenPixel\", " +
+                        $"AuraDesk {AutoUpdater.CurrentVersion} is now installed!\n\n" +
+                        "You can open it anytime from your Windows Start Menu by searching \"AuraDesk\", " +
                         "or remove it anytime from Windows Settings → Apps → Installed apps.",
-                        "OpenPixel Installed",
+                        "AuraDesk Installed",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                 }
@@ -400,8 +413,8 @@ namespace OpenPixel.Services
             string currentExe = Process.GetCurrentProcess().MainModule?.FileName ?? "";
             string currentDir = Path.GetDirectoryName(currentExe) ?? AppContext.BaseDirectory;
 
-            // 1. Close all other running OpenPixelUltimate / OpenPixel instances
-            foreach (var procName in new[] { "OpenPixelUltimate", "OpenPixel" })
+            // 1. Close all other running AuraDesk / OpenPixel instances
+            foreach (var procName in new[] { "AuraDesk", "OpenPixelUltimate", "OpenPixel" })
             {
                 foreach (var p in Process.GetProcessesByName(procName))
                 {
@@ -414,6 +427,7 @@ namespace OpenPixel.Services
             try
             {
                 using var runKey = Registry.CurrentUser.OpenSubKey(RunRegPath, writable: true);
+                runKey?.DeleteValue("AuraDesk", throwOnMissingValue: false);
                 runKey?.DeleteValue("OpenPixelUltimate", throwOnMissingValue: false);
                 runKey?.DeleteValue("OpenPixel", throwOnMissingValue: false);
             }
@@ -421,9 +435,12 @@ namespace OpenPixel.Services
 
             // 3. Remove Windows Installed Apps / Uninstall registry entry
             try { Registry.CurrentUser.DeleteSubKeyTree(UninstallRegPath, throwOnMissingSubKey: false); } catch { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(LegacyUltimateUninstallRegPath, throwOnMissingSubKey: false); } catch { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallRegPath, throwOnMissingSubKey: false); } catch { }
             ShellIntegration.RemoveConverterVerb();
 
             // 4. Remove Start Menu shortcuts
+            CleanupLegacyStockOpenPixel();
             try { if (File.Exists(StartMenuShortcutPath)) File.Delete(StartMenuShortcutPath); } catch { }
             try { if (Directory.Exists(StartMenuDir)) Directory.Delete(StartMenuDir, recursive: true); } catch { }
 
@@ -432,7 +449,9 @@ namespace OpenPixel.Services
             {
                 string[] dataDirs =
                 {
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AuraDesk"),
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenPixel"),
+                    Path.Combine(currentDir, "AuraDeskData"),
                     Path.Combine(currentDir, "OpenPixelData")
                 };
                 foreach (string d in dataDirs)

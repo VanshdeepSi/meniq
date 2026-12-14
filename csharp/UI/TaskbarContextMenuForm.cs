@@ -33,6 +33,10 @@ namespace OpenPixel.UI
         private const float PadX = 8.0f;
         private const float PadY = 7.0f;
 
+        [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hWnd);
+
         private readonly GlobalAppState _state;
         private readonly List<TaskbarMenuItemSpec> _items = new();
         private float _scale = 1.0f;
@@ -128,7 +132,15 @@ namespace OpenPixel.UI
             RenderNow();
             if (!Visible) Show();
             Win32Layered.SetWindowPos(Handle, new IntPtr(-1), px, py, physW, physH, 0x0040); // SWP_SHOWWINDOW
-            Win32Layered.SetForegroundWindow(Handle);
+            if (!Win32Layered.SetForegroundWindow(Handle))
+            {
+                IntPtr fg = Win32Layered.GetForegroundWindow();
+                uint fgTid = fg != IntPtr.Zero ? Win32Layered.GetWindowThreadProcessId(fg, out _) : 0;
+                uint curTid = GetCurrentThreadId();
+                bool attached = fgTid != 0 && fgTid != curTid && AttachThreadInput(curTid, fgTid, true);
+                try { BringWindowToTop(Handle); Win32Layered.SetForegroundWindow(Handle); }
+                finally { if (attached) AttachThreadInput(curTid, fgTid, false); }
+            }
             Activate();
             Focus();
         }

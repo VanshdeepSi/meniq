@@ -20,6 +20,9 @@ namespace OpenPixel.Core
         public int ScalePercent { get; set; } = 100;
         public int StyleMode { get; set; } = 0;
         public int CustomAccentArgb { get; set; } = 0;
+        public int OpacityPercent { get; set; } = 100;
+        public float GlassBlurOverride { get; set; } = -1.0f;
+        public float CornerRadiusDip { get; set; } = 22.0f;
     }
 
     public sealed class AppAudioSession
@@ -219,6 +222,9 @@ namespace OpenPixel.Core
         public string TaskbarDateFormat { get; set; } = "short"; // "short", "compact", "hidden"
         public bool TaskbarPinsMigratedFromWindows { get; set; } = false;
         public List<PinnedTaskbarItemConfig> TaskbarPinnedItems { get; set; } = new();
+        public int ProceduralWallpaperTheme { get; set; } = 0; // 0=Off, 1=AuroraSilk, 2=ObsidianMesh, 3=CarbonMinimal, 4=SunsetGrain, 5=DeepOcean, 6=AlbumChameleon
+        public string ActiveBuiltInWallpaper { get; set; } = "";
+        public string ActiveDesktopTemplateId { get; set; } = "";
         public bool LiveVideoWallpaperEnabled { get; set; } = false;
         public string LiveVideoWallpaperPath { get; set; } = "";
         public Dictionary<int, string> MonitorVideoWallpapers { get; set; } = new();
@@ -731,6 +737,8 @@ namespace OpenPixel.Core
     {
         public static long GetTickMs() => Environment.TickCount64;
 
+        private static bool _legacyMigrated;
+
         public static string GetAppDataDirectory()
         {
             try
@@ -738,19 +746,81 @@ namespace OpenPixel.Core
                 string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                 if (!string.IsNullOrEmpty(localAppData))
                 {
-                    string dir = Path.Combine(localAppData, "OpenPixel");
+                    string dir = Path.Combine(localAppData, "AuraDesk");
                     Directory.CreateDirectory(dir);
                     string probe = Path.Combine(dir, ".write_probe");
                     File.WriteAllText(probe, "ok");
                     File.Delete(probe);
+                    MigrateLegacyOpenPixelDataOnce(localAppData, dir);
                     return dir;
                 }
             }
             catch { }
 
-            string fallback = Path.Combine(AppContext.BaseDirectory, "OpenPixelData");
+            string fallback = Path.Combine(AppContext.BaseDirectory, "AuraDeskData");
             Directory.CreateDirectory(fallback);
             return fallback;
+        }
+
+        private static void MigrateLegacyOpenPixelDataOnce(string localAppData, string auraDir)
+        {
+            if (_legacyMigrated) return;
+            _legacyMigrated = true;
+            try
+            {
+                string targetSettings = Path.Combine(auraDir, "settings.json");
+                string legacyDir = Path.Combine(localAppData, "OpenPixel");
+                if (!Directory.Exists(legacyDir)) return;
+
+                foreach (string name in new[] { "settings.json", "clipboard_pins.json", "reminders.json", "telemetry_history.json" })
+                {
+                    string src = Path.Combine(legacyDir, name);
+                    string dst = Path.Combine(auraDir, name);
+                    if (File.Exists(src) && !File.Exists(dst))
+                    {
+                        try { File.Copy(src, dst, overwrite: false); } catch { }
+                    }
+                }
+                foreach (string sub in new[] { "clipboard_images", "lyrics_cache" })
+                {
+                    string srcSub = Path.Combine(legacyDir, sub);
+                    string dstSub = Path.Combine(auraDir, sub);
+                    if (Directory.Exists(srcSub) && !Directory.Exists(dstSub))
+                    {
+                        try
+                        {
+                            Directory.CreateDirectory(dstSub);
+                            foreach (string f in Directory.GetFiles(srcSub))
+                            {
+                                try { File.Copy(f, Path.Combine(dstSub, Path.GetFileName(f)), overwrite: false); } catch { }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                _ = targetSettings;
+            }
+            catch { }
+        }
+
+        public static string GetTemplatesDirectory()
+        {
+            string dir = Path.Combine(GetAppDataDirectory(), "templates");
+            try { Directory.CreateDirectory(dir); } catch { }
+            return dir;
+        }
+
+        public static string GetCrashLogPath() => Path.Combine(GetAppDataDirectory(), "crash.log");
+
+        public static void LogCrash(string context, Exception ex)
+        {
+            if (ex == null) return;
+            try
+            {
+                string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{context}] {ex}\n\n";
+                File.AppendAllText(GetCrashLogPath(), line, System.Text.Encoding.UTF8);
+            }
+            catch { }
         }
 
         public static string GetConfigFilePath() => Path.Combine(GetAppDataDirectory(), "settings.json");
@@ -771,7 +841,7 @@ namespace OpenPixel.Core
                 string pics = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
                 if (!string.IsNullOrEmpty(pics))
                 {
-                    string cap = Path.Combine(pics, "OpenPixel Captures");
+                    string cap = Path.Combine(pics, "AuraDesk Captures");
                     Directory.CreateDirectory(cap);
                     return cap;
                 }
@@ -782,8 +852,8 @@ namespace OpenPixel.Core
             return fallback;
         }
 
-        // Launch-at-startup points exclusively to the custom isolated executable (Environment.ProcessPath)
-        // and removes any legacy stock "OpenPixel" Run entry.
+        // Launch-at-startup points exclusively to the AuraDesk executable (Environment.ProcessPath)
+        // and removes any legacy "OpenPixel" / "OpenPixelUltimate" Run entries.
         public static void ApplyLaunchAtStartup(bool enabled)
         {
             try
@@ -792,6 +862,7 @@ namespace OpenPixel.Core
                     @"Software\Microsoft\Windows\CurrentVersion\Run");
                 if (key == null) return;
                 key.DeleteValue("OpenPixel", false);
+                key.DeleteValue("OpenPixelUltimate", false);
                 if (enabled)
                 {
                     string exe = Environment.ProcessPath;
@@ -800,13 +871,13 @@ namespace OpenPixel.Core
                     if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
                         exe = Path.Combine(
                             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                            "Programs", "OpenPixelUltimate", "OpenPixelUltimate.exe");
+                            "Programs", "AuraDesk", "AuraDesk.exe");
                     if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
-                        key.SetValue("OpenPixelUltimate", "\"" + exe + "\"");
+                        key.SetValue("AuraDesk", "\"" + exe + "\"");
                 }
                 else
                 {
-                    key.DeleteValue("OpenPixelUltimate", false);
+                    key.DeleteValue("AuraDesk", false);
                 }
             }
             catch { }
@@ -816,16 +887,11 @@ namespace OpenPixel.Core
         {
             try
             {
-                string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-                if (!string.IsNullOrEmpty(appData))
-                {
-                    string dir = Path.Combine(appData, "OpenPixel");
-                    Directory.CreateDirectory(dir);
-                    return Path.Combine(dir, "openpixel.log");
-                }
+                string dir = GetAppDataDirectory();
+                return Path.Combine(dir, "auradesk.log");
             }
             catch { }
-            return Path.Combine(GetAppDataDirectory(), "openpixel.log");
+            return Path.Combine(AppContext.BaseDirectory, "auradesk.log");
         }
 
         public static void InitializeDefaults(GlobalAppState state)

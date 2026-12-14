@@ -3625,6 +3625,7 @@ namespace OpenPixel.Services
                     isDesktopOrShellClass ||
                     isDesktopContextMenu ||
                     isExplorerDesktop ||
+                    fgExe.Equals("AuraDesk.exe", StringComparison.OrdinalIgnoreCase) ||
                     fgExe.Equals("OpenPixel.exe", StringComparison.OrdinalIgnoreCase) ||
                     fgExe.Equals("OpenPixelUltimate.exe", StringComparison.OrdinalIgnoreCase) ||
                     fgExe.Equals("SearchHost.exe", StringComparison.OrdinalIgnoreCase) ||
@@ -3641,6 +3642,7 @@ namespace OpenPixel.Services
                 }
                 else if (isOwnProcess || isDesktopContextMenu || isExplorerDesktop ||
                          fgClass == "Shell_TrayWnd" || fgClass == "Shell_SecondaryTrayWnd" ||
+                         fgExe.Equals("AuraDesk.exe", StringComparison.OrdinalIgnoreCase) ||
                          fgExe.Equals("OpenPixel.exe", StringComparison.OrdinalIgnoreCase) ||
                          fgExe.Equals("OpenPixelUltimate.exe", StringComparison.OrdinalIgnoreCase))
                 {
@@ -3925,7 +3927,8 @@ namespace OpenPixel.Services
         {
             if (string.IsNullOrWhiteSpace(appOrPath)) return true;
             string name = Path.GetFileName(appOrPath);
-            if (name.Equals("OpenPixel.exe", StringComparison.OrdinalIgnoreCase) ||
+            if (name.Equals("AuraDesk.exe", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("OpenPixel.exe", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("OpenPixelUltimate.exe", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("audiodg.exe", StringComparison.OrdinalIgnoreCase) ||

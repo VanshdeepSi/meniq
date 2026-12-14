@@ -46,6 +46,9 @@ namespace OpenPixel.UI
         public Color CustomAccent { get; set; } = Color.FromArgb(255, 239, 237, 232);
         // 0 = follow Settings global widget color; non-zero = per-widget color set via right-click "Choose colour..."
         public int CustomColorArgb { get; set; } = 0;
+        public int OpacityPercent { get; set; } = 100;
+        public float GlassBlurOverride { get; set; } = -1.0f;
+        public float CornerRadiusDip { get; set; } = 22.0f;
         public int ScalePercent { get; private set; } = 100;
 
         private bool _isDragging;
@@ -553,7 +556,8 @@ namespace OpenPixel.UI
                 }
                 else
                 {
-                    float cardR = 22.0f;
+                    float cardR = Math.Clamp(CornerRadiusDip, 4.0f, 36.0f);
+                    float effBlur = GlassBlurOverride >= 0.0f ? Math.Clamp(GlassBlurOverride, 0.0f, 40.0f) : _state.Settings.GlassBlurRadius;
                     using GraphicsPath clipPath = RoundedPath(box, cardR);
                     Region prevClip = _renderer.G.Clip;
                     _renderer.G.SetClip(clipPath, CombineMode.Replace);
@@ -568,7 +572,7 @@ namespace OpenPixel.UI
                     {
                         drewGlass = _renderer.RenderWidgetGlassBackdrop(
                             new Rectangle(_screenX, _screenY, Width, Height),
-                            2, 2, Width - 4, Height - 4, _state.Settings.GlassBlurRadius,
+                            2, 2, Width - 4, Height - 4, effBlur,
                             cornerSheen: 0.85f);
                         if (drewGlass && !isLightSurface)
                         {
@@ -713,7 +717,8 @@ namespace OpenPixel.UI
                     _renderer.DrawLine(rx + 9, ry + 14, rx + 14, ry + 9, gripCol, 1.8f);
                 }
 
-                _renderer.EndLayeredFrame(Handle, PresentPoint(), noBackground ? (byte)255 : (byte)246);
+                byte layerAlpha = (byte)Math.Clamp((noBackground ? 255 : 246) * Math.Clamp(OpacityPercent, 35, 100) / 100, 50, 255);
+                _renderer.EndLayeredFrame(Handle, PresentPoint(), layerAlpha);
             }
             catch
             {
@@ -2359,9 +2364,9 @@ namespace OpenPixel.UI
                     }
                 }
 
-                // Subtle 48px grid snap when not locked to center or another widget
-                const int gridStep = 48;
-                const int gridSnap = 6;
+                // Subtle 12px snap grid when not aligned to center or sibling widget
+                const int gridStep = 12;
+                const int gridSnap = 5;
                 if (!snapX && !alignX.HasValue)
                 {
                     int gx = mon.Left + (int)Math.Round((nx - mon.Left) / (double)gridStep) * gridStep;
@@ -2848,6 +2853,8 @@ namespace OpenPixel.UI
             h += 30;    // lock toggle
             h += 44;    // scale pills
             h += 44;    // surface pills
+            h += 44;    // corner radius & opacity pills
+            h += 44;    // glass intensity pills
             if (Screen.AllScreens.Length > 1) h += 44; // move to display (supports 6+ monitors)
             h += 30;    // choose colour
             if (_widget.WidgetType == WidgetType.DayClock)
@@ -3075,6 +3082,65 @@ namespace OpenPixel.UI
                     if (_widget.WidgetType == WidgetType.DayClock) _state.Settings.DayClockScalePercent = pct;
                     AuxiliaryWindows.NotifyWidgetLayoutChanged(_state, _widget);
                     ConfigManager.SaveAtomic(_state);
+                });
+            }
+            y += 28.0f;
+
+            // Corner radius & opacity row
+            _renderer.DrawTextStr("Opacity / Corners", new RectangleF(padX + 6.0f, y + 2.0f, innerW, 14.0f), 8.6f, true, muted);
+            y += 17.0f;
+            int[] opacities = { 65, 85, 100 };
+            float[] radii = { 10.0f, 22.0f, 32.0f };
+            string[] rNames = { "Sharp", "Round", "Pill" };
+            float subW = (innerW - pillGap * 5) / 6.0f;
+            for (int i = 0; i < 3; i++)
+            {
+                int opVal = opacities[i];
+                var rOp = new RectangleF(padX + i * (subW + pillGap), y, subW, 23.0f);
+                bool selOp = Math.Abs(_widget.OpacityPercent - opVal) <= 5;
+                _renderer.FillRoundedRect(rOp, 7.0f, selOp ? Color.FromArgb(62, accent.R, accent.G, accent.B) : (_renderer.IsHovered(rOp, _hoverX, _hoverY) ? hoverBg : chipBg));
+                _renderer.DrawTextStr($"{opVal}%", rOp, 8.2f, selOp, selOp ? ink : muted, hAlign: StringAlignment.Center);
+                _renderer.AddHitRegion($"wm-op-{opVal}", rOp, () =>
+                {
+                    _widget.OpacityPercent = opVal;
+                    AuxiliaryWindows.NotifyWidgetLayoutChanged(_state, _widget);
+                    ConfigManager.SaveAtomic(_state);
+                    _widget.RenderNow();
+                });
+
+                float radVal = radii[i];
+                var rRad = new RectangleF(padX + (3 + i) * (subW + pillGap), y, subW, 23.0f);
+                bool selRad = Math.Abs(_widget.CornerRadiusDip - radVal) < 3.0f;
+                _renderer.FillRoundedRect(rRad, 7.0f, selRad ? Color.FromArgb(62, accent.R, accent.G, accent.B) : (_renderer.IsHovered(rRad, _hoverX, _hoverY) ? hoverBg : chipBg));
+                _renderer.DrawTextStr(rNames[i], rRad, 8.0f, selRad, selRad ? ink : muted, hAlign: StringAlignment.Center);
+                _renderer.AddHitRegion($"wm-cr-{i}", rRad, () =>
+                {
+                    _widget.CornerRadiusDip = radVal;
+                    AuxiliaryWindows.NotifyWidgetLayoutChanged(_state, _widget);
+                    ConfigManager.SaveAtomic(_state);
+                    _widget.RenderNow();
+                });
+            }
+            y += 28.0f;
+
+            // Glass intensity row
+            _renderer.DrawTextStr("Glass blur intensity", new RectangleF(padX + 6.0f, y + 2.0f, innerW, 14.0f), 8.6f, true, muted);
+            y += 17.0f;
+            (float BlurVal, string BlurLabel)[] blurs = { (-1.0f, "Auto"), (8.0f, "Soft"), (24.0f, "Deep") };
+            float bW = (innerW - pillGap * 2) / 3.0f;
+            for (int i = 0; i < 3; i++)
+            {
+                float bv = blurs[i].BlurVal;
+                var rB = new RectangleF(padX + i * (bW + pillGap), y, bW, 23.0f);
+                bool selB = (_widget.GlassBlurOverride < 0 && bv < 0) || (_widget.GlassBlurOverride >= 0 && Math.Abs(_widget.GlassBlurOverride - bv) < 4.0f);
+                _renderer.FillRoundedRect(rB, 8.0f, selB ? Color.FromArgb(62, accent.R, accent.G, accent.B) : (_renderer.IsHovered(rB, _hoverX, _hoverY) ? hoverBg : chipBg));
+                _renderer.DrawTextStr(blurs[i].BlurLabel, rB, 9.0f, selB, selB ? ink : muted, hAlign: StringAlignment.Center);
+                _renderer.AddHitRegion($"wm-bl-{i}", rB, () =>
+                {
+                    _widget.GlassBlurOverride = bv;
+                    AuxiliaryWindows.NotifyWidgetLayoutChanged(_state, _widget);
+                    ConfigManager.SaveAtomic(_state);
+                    _widget.RenderNow();
                 });
             }
             y += 28.0f;
