@@ -2276,6 +2276,17 @@ namespace OpenPixel.Services
 
         private static readonly Dictionary<string, string> _shelfThumbCache = new(StringComparer.OrdinalIgnoreCase);
 
+        internal static void InvalidateShelfThumb(string fullPath)
+        {
+            if (string.IsNullOrWhiteSpace(fullPath)) return;
+            lock (_shelfThumbCache) { _shelfThumbCache.Remove(fullPath); }
+        }
+
+        internal static void ClearShelfThumbCache()
+        {
+            lock (_shelfThumbCache) { _shelfThumbCache.Clear(); }
+        }
+
         internal static string EncodeShelfThumbJpegBase64(string fullPath)
         {
             if (string.IsNullOrWhiteSpace(fullPath)) return "";

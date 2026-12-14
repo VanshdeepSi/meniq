@@ -1781,6 +1781,12 @@ namespace OpenPixel.UI
                             paneX, ref py, paneW, contentTheme,
                             () => PickStorageDirectory("Select Templates & Wallpapers Folder", ConfigManager.GetTemplatesDirectory(s), dir => { s.TemplatesDirectory = dir; NotifyChanged(); }));
 
+                        FlatToggleRow(
+                            "Delete phone-received files from disk on Clear",
+                            "Removes temporary Phone Shelf uploads from %LOCALAPPDATA%\\meniq\\PhoneShelf when cleared; local PC files are never deleted.",
+                            paneX, ref py, paneW, s.DeletePhoneShelfOnClear, "shelf-autoclean", contentTheme, 64.0f, true,
+                            () => { s.DeletePhoneShelfOnClear = !s.DeletePhoneShelfOnClear; NotifyChanged(); });
+
                         py += 8.0f;
                         Section("EASY SNAP (WINDOW ZONES)", paneX, ref py, contentTheme);
                         FlatToggleRow(

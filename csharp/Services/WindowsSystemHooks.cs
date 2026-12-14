@@ -4916,13 +4916,127 @@ namespace OpenPixel.Services
                         Extension = ext,
                         FileSize = size,
                         IsImage = isImg,
-                        Selected = false
+                        Selected = false,
+                        Origin = ShelfItemOrigin.LocalPcReference
                     });
                     added++;
                 }
             }
             if (added > 0) MeniqLinkProtocol.BroadcastSnapshot(state, "shelf");
             return added;
+        }
+
+        private static bool IsInsidePhoneShelfStaging(string fullPath)
+        {
+            if (string.IsNullOrWhiteSpace(fullPath)) return false;
+            try
+            {
+                string staging = Path.GetFullPath(ConfigManager.GetPhoneShelfStagingDirectory())
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string target = Path.GetFullPath(fullPath);
+                return target.StartsWith(staging, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        internal static void TryDeleteOwnedPhoneUploadFile(ShelfFileItem item, AppSettings settings)
+        {
+            if (item == null || item.Origin != ShelfItemOrigin.PhoneUpload) return;
+            if (settings != null && !settings.DeletePhoneShelfOnClear) return;
+            string full = item.FullPath;
+            if (string.IsNullOrWhiteSpace(full) || !IsInsidePhoneShelfStaging(full)) return;
+            try
+            {
+                if (File.Exists(full))
+                    File.Delete(full);
+            }
+            catch { }
+        }
+
+        public static void RemoveShelfFileAt(GlobalAppState state, int index)
+        {
+            if (state == null || index < 0) return;
+            ShelfFileItem removed = null;
+            AppSettings settings;
+            lock (state.SyncRoot)
+            {
+                settings = state.Settings;
+                if (index >= state.ShelfFiles.Count) return;
+                removed = state.ShelfFiles[index];
+                state.ShelfFiles.RemoveAt(index);
+            }
+            if (removed != null)
+            {
+                OpenPixel.UI.IslandTabsRenderer.ReleaseShelfThumb(removed.FullPath);
+                LocalNetworkServers.InvalidateShelfThumb(removed.FullPath);
+                TryDeleteOwnedPhoneUploadFile(removed, settings);
+                MeniqLinkProtocol.BroadcastSnapshot(state, "shelf");
+            }
+        }
+
+        public static int ClearShelfFiles(GlobalAppState state)
+        {
+            if (state == null) return 0;
+            List<ShelfFileItem> removed;
+            AppSettings settings;
+            lock (state.SyncRoot)
+            {
+                settings = state.Settings;
+                removed = new List<ShelfFileItem>(state.ShelfFiles);
+                state.ShelfFiles.Clear();
+            }
+            OpenPixel.UI.IslandTabsRenderer.ReleaseAllShelfThumbs();
+            LocalNetworkServers.ClearShelfThumbCache();
+            foreach (var item in removed)
+                TryDeleteOwnedPhoneUploadFile(item, settings);
+            MeniqLinkProtocol.BroadcastSnapshot(state, "shelf");
+            return removed.Count;
+        }
+
+        public static string SaveShelfFileCopy(GlobalAppState state, ShelfFileItem item)
+        {
+            if (state == null || item == null || string.IsNullOrWhiteSpace(item.FullPath) || !File.Exists(item.FullPath))
+                return "";
+            try
+            {
+                string savedPath = MeniqLinkProtocol.SaveShelfItemToPhoneDrops(item.FullPath, state.Settings);
+                if (!string.IsNullOrEmpty(savedPath))
+                {
+                    lock (state.SyncRoot)
+                    {
+                        long nowMs = ConfigManager.GetTickMs();
+                        state.ToastPopupType = TopPopupType.Notice;
+                        state.ToastTitle = "Saved Copy";
+                        state.ToastSubtitle = Path.GetFileName(savedPath);
+                        state.ToastAppName = "Phone Drops";
+                        state.ToastAccent = Color.FromArgb(255, 48, 209, 88);
+                        state.ToastIsReminder = false;
+                        state.ToastStartMs = nowMs;
+                        state.ToastExpireMs = nowMs + 3000;
+                        state.ToastActive = true;
+                    }
+                    RequestUiWake();
+                }
+                return savedPath;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                lock (state.SyncRoot)
+                {
+                    long nowMs = ConfigManager.GetTickMs();
+                    state.ToastPopupType = TopPopupType.Notice;
+                    state.ToastTitle = "Save Blocked";
+                    state.ToastSubtitle = "Pick an unprotected folder in Settings -> General";
+                    state.ToastAccent = Color.FromArgb(255, 245, 166, 35);
+                    state.ToastIsReminder = false;
+                    state.ToastStartMs = nowMs;
+                    state.ToastExpireMs = nowMs + 4200;
+                    state.ToastActive = true;
+                }
+                RequestUiWake();
+                return "";
+            }
+            catch { return ""; }
         }
 
         public static void StartShelfDragOut(Control source, GlobalAppState state)

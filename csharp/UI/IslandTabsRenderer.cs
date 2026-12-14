@@ -2773,7 +2773,7 @@ namespace OpenPixel.UI
                         float trHov = EaseHover(state, "shelf-clr", r.IsHovered(clrBtn, state.PointerDipX, state.PointerDipY));
                         if (trHov > 0.02f) r.FillRoundedRect(clrBtn, 13.0f, Color.FromArgb((int)(28 * trHov), 255, 255, 255));
                         r.DrawLucideIcon("trash", clrBtn.X + 13.0f, clrBtn.Y + 13.0f, 14.5f, theme.TextMuted);
-                        r.AddHitRegion("shelf-clr", clrBtn, () => state.ShelfFiles.Clear());
+                        r.AddHitRegion("shelf-clr", clrBtn, () => WindowsSystemHooks.ClearShelfFiles(state));
                     }
 
                     if (state.ShelfFiles.Count == 0)
@@ -2855,17 +2855,23 @@ namespace OpenPixel.UI
                                 DrawShelfThumb(r, tile, ext);
                             }
 
-                            // Hover remove button in top-right of tile
+                            // Hover remove & Save Copy buttons on tile
                             if (fHov > 0.25f)
                             {
                                 var rmRect = new RectangleF(tile.Right - 14.0f, tile.Y - 4.0f, 18.0f, 18.0f);
                                 r.FillCircle(rmRect.X + 9.0f, rmRect.Y + 9.0f, 8.5f, Color.FromArgb(225, 28, 28, 32));
                                 r.DrawLucideIcon("x", rmRect.X + 9.0f, rmRect.Y + 9.0f, 9.0f, theme.TextPrimary);
                                 int rmIdx = fileIdx;
-                                r.AddHitRegion($"shelf-rm-{i}", rmRect, () =>
+                                r.AddHitRegion($"shelf-rm-{i}", rmRect, () => WindowsSystemHooks.RemoveShelfFileAt(state, rmIdx));
+
+                                if (f.Origin == ShelfItemOrigin.PhoneUpload)
                                 {
-                                    if (rmIdx < state.ShelfFiles.Count) state.ShelfFiles.RemoveAt(rmIdx);
-                                });
+                                    var saveRect = new RectangleF(tile.X - 4.0f, tile.Bottom - 16.0f, 42.0f, 18.0f);
+                                    r.FillRoundedRect(saveRect, 9.0f, Color.FromArgb(232, 34, 150, 96));
+                                    r.DrawTextStr("Save", saveRect, 8.8f, true, Color.White, hAlign: StringAlignment.Center);
+                                    var saveItem = f;
+                                    r.AddHitRegion($"shelf-save-{i}", saveRect, () => WindowsSystemHooks.SaveShelfFileCopy(state, saveItem));
+                                }
                             }
 
                             r.DrawTextStr(MiddleEllipsis(f.DisplayName, 12), new RectangleF(hitRect.X, tile.Bottom + 4.0f, hitRect.Width, 20.0f), 11.4f, false,
@@ -4700,6 +4706,31 @@ namespace OpenPixel.UI
 
         private static readonly Dictionary<string, Bitmap> ShelfThumbCache = new(StringComparer.OrdinalIgnoreCase);
 
+        internal static void ReleaseShelfThumb(string fullPath)
+        {
+            if (string.IsNullOrWhiteSpace(fullPath)) return;
+            lock (ShelfThumbCache)
+            {
+                if (ShelfThumbCache.TryGetValue(fullPath, out Bitmap? bmp))
+                {
+                    ShelfThumbCache.Remove(fullPath);
+                    try { bmp?.Dispose(); } catch { }
+                }
+            }
+        }
+
+        internal static void ReleaseAllShelfThumbs()
+        {
+            lock (ShelfThumbCache)
+            {
+                foreach (var kv in ShelfThumbCache)
+                {
+                    try { kv.Value?.Dispose(); } catch { }
+                }
+                ShelfThumbCache.Clear();
+            }
+        }
+
         private static Bitmap? LoadShelfImageThumb(string fullPath)
         {
             if (string.IsNullOrEmpty(fullPath)) return null;
@@ -4709,18 +4740,26 @@ namespace OpenPixel.UI
                 if (!File.Exists(fullPath)) return null;
                 try
                 {
-                    using var src = Image.FromFile(fullPath);
+                    byte[] bytes = File.ReadAllBytes(fullPath);
+                    using var ms = new MemoryStream(bytes);
+                    using var src = Image.FromStream(ms, useEmbeddedColorManagement: false, validateImageData: false);
                     var thumb = new Bitmap(96, 80);
                     using (var tg = Graphics.FromImage(thumb))
                     {
                         tg.InterpolationMode = InterpolationMode.HighQualityBicubic;
                         tg.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        // Center-crop cover fill so photos look crisp inside the Polaroid frame
                         float scale = MathF.Max(96.0f / Math.Max(1, src.Width), 80.0f / Math.Max(1, src.Height));
                         float dw = src.Width * scale, dh = src.Height * scale;
                         tg.DrawImage(src, (96.0f - dw) * 0.5f, (80.0f - dh) * 0.5f, dw, dh);
                     }
-                    if (ShelfThumbCache.Count > 24) ShelfThumbCache.Clear();
+                    if (ShelfThumbCache.Count >= 24)
+                    {
+                        foreach (var kv in ShelfThumbCache)
+                        {
+                            try { kv.Value?.Dispose(); } catch { }
+                        }
+                        ShelfThumbCache.Clear();
+                    }
                     ShelfThumbCache[fullPath] = thumb;
                     return thumb;
                 }

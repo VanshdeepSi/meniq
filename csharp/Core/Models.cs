@@ -825,6 +825,12 @@ namespace OpenPixel.Core
         public Color UserColor { get; set; } = Color.FromArgb(255, 168, 112, 255);
     }
 
+    public enum ShelfItemOrigin
+    {
+        LocalPcReference = 0,
+        PhoneUpload = 1
+    }
+
     public sealed class ShelfFileItem
     {
         public string FullPath { get; set; } = "";
@@ -833,6 +839,7 @@ namespace OpenPixel.Core
         public long FileSize { get; set; }
         public bool IsImage { get; set; }
         public bool Selected { get; set; }
+        public ShelfItemOrigin Origin { get; set; } = ShelfItemOrigin.LocalPcReference;
     }
 
     public sealed class ClipboardEntry

@@ -302,6 +302,25 @@ namespace OpenPixel.Services
                 return true;
             }
 
+            if (path.Equals("/api/shelf/delete", StringComparison.OrdinalIgnoreCase) ||
+                path.Equals("/api/shelf/clear", StringComparison.OrdinalIgnoreCase))
+            {
+                if (path.EndsWith("clear", StringComparison.OrdinalIgnoreCase))
+                {
+                    int n = WindowsSystemHooks.ClearShelfFiles(state);
+                    resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes($"{{\"ok\":true,\"cleared\":{n}}}"), "");
+                    return true;
+                }
+                if (qParams.TryGetValue("idx", out string sDelIdx) && int.TryParse(sDelIdx, out int delIdx))
+                {
+                    WindowsSystemHooks.RemoveShelfFileAt(state, delIdx);
+                    resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes("{\"ok\":true}"), "");
+                    return true;
+                }
+                resp = ("400 Bad Request", "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Bad idx\"}"), "");
+                return true;
+            }
+
             return false;
         }
 
@@ -474,14 +493,21 @@ namespace OpenPixel.Services
                     DisplayName = Path.GetFileName(savedPath),
                     Extension = ext,
                     FileSize = savedBytes,
-                    IsImage = isImg
+                    IsImage = isImg,
+                    Origin = ShelfItemOrigin.PhoneUpload
                 };
 
+                List<ShelfFileItem> trimmed = null;
                 lock (state.SyncRoot)
                 {
                     state.ShelfFiles.Insert(0, item);
                     while (state.ShelfFiles.Count > 12)
+                    {
+                        var last = state.ShelfFiles[state.ShelfFiles.Count - 1];
                         state.ShelfFiles.RemoveAt(state.ShelfFiles.Count - 1);
+                        trimmed ??= new List<ShelfFileItem>();
+                        trimmed.Add(last);
+                    }
 
                     long nowMs = ConfigManager.GetTickMs();
                     state.ToastPopupType = TopPopupType.Notice;
@@ -493,6 +519,16 @@ namespace OpenPixel.Services
                     state.ToastStartMs = nowMs;
                     state.ToastExpireMs = nowMs + 4200;
                     state.ToastActive = true;
+                }
+
+                if (trimmed != null)
+                {
+                    foreach (var old in trimmed)
+                    {
+                        OpenPixel.UI.IslandTabsRenderer.ReleaseShelfThumb(old.FullPath);
+                        LocalNetworkServers.InvalidateShelfThumb(old.FullPath);
+                        WindowsSystemHooks.TryDeleteOwnedPhoneUploadFile(old, state.Settings);
+                    }
                 }
 
                 ConfigManager.FlushPersistentCollectionsIfChanged(state);

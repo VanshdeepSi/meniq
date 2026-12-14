@@ -3496,24 +3496,26 @@ namespace OpenPixel
                     bool droppedOnDisk = Directory.Exists(dropDir) &&
                         Directory.GetFiles(dropDir, "*meniq_selftest_probe.txt").Length > 0;
 
+                    string localRefPath = Path.Combine(Path.GetTempPath(), "meniq_local_ref_keep.txt");
+                    File.WriteAllText(localRefPath, "keep-local-pc-file");
+                    WindowsSystemHooks.AddFilesToShelf(state, new[] { localRefPath });
+                    WindowsSystemHooks.ClearShelfFiles(state);
+                    bool phoneDeletedOnClear = Directory.GetFiles(dropDir, "*meniq_selftest_probe.txt").Length == 0;
+                    bool localPreservedOnClear = File.Exists(localRefPath);
+                    try { File.Delete(localRefPath); } catch { }
+
                     linkServerOk = iosResp.IsSuccessStatusCode &&
                                    iosBody.Contains("meniq", StringComparison.OrdinalIgnoreCase) &&
                                    pingResp.IsSuccessStatusCode &&
                                    clipPost.IsSuccessStatusCode &&
                                    clipGet.Contains(probeText, StringComparison.Ordinal) &&
                                    upResp.IsSuccessStatusCode &&
-                                   droppedOnDisk;
+                                   droppedOnDisk &&
+                                   phoneDeletedOnClear &&
+                                   localPreservedOnClear;
 
-                    // Cleanup synthetic test artifacts from disk & in-memory state
-                    try
-                    {
-                        foreach (var f in Directory.GetFiles(dropDir, "*meniq_selftest_probe.txt"))
-                            File.Delete(f);
-                    }
-                    catch { }
                     lock (state.SyncRoot)
                     {
-                        state.ShelfFiles.RemoveAll(f => f.DisplayName.EndsWith("meniq_selftest_probe.txt", StringComparison.OrdinalIgnoreCase));
                         state.ClipboardHistory.RemoveAll(c => string.Equals(c.Text, probeText, StringComparison.Ordinal));
                     }
                 }
