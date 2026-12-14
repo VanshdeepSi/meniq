@@ -130,7 +130,8 @@ namespace OpenPixel.Core
         AiAgents = 11,
         Tools = 12,
         Keys = 13,
-        About = 14
+        About = 14,
+        Lyrics = 15
     }
 
     public enum GameOverlayMode
@@ -459,10 +460,211 @@ namespace OpenPixel.Core
     // ========================================================================
     // Domain Models (ZERO PLACEHOLDERS — Clean Idle Defaults)
     // ========================================================================
+    public enum LyricsPresetId
+    {
+        AppleLiquidGlass = 0,
+        KineticPop = 1,
+        EditorialMinimal = 2,
+        RetroCrtSynth = 3,
+        AmbientDream = 4
+    }
+
+    public enum LyricsLayoutTemplate
+    {
+        LeftArtRightLyrics = 0,
+        RightArtLeftLyrics = 1,
+        LyricsOnly = 2,
+        AlbumArtOnly = 3,
+        CompactStrip = 4
+    }
+
+    public enum LyricsAlignment
+    {
+        Left = 0,
+        Center = 1,
+        Right = 2
+    }
+
+    public sealed class LyricSyllable
+    {
+        public double StartSec { get; set; }
+        public double EndSec { get; set; }
+        public string Text { get; set; } = "";
+        public int StartIndex { get; set; }
+    }
+
     public sealed class LyricLine
     {
         public double TimestampSec { get; set; }
+        public double EndSec { get; set; } = -1.0;
         public string Text { get; set; } = "";
+        public string Translation { get; set; } = "";
+        public string Romanization { get; set; } = "";
+        public bool HasRealSyllables { get; set; } = false;
+        public bool IsBackgroundVocal { get; set; } = false;
+        public string AgentId { get; set; } = "";
+        public List<LyricSyllable> Syllables { get; set; } = new();
+    }
+
+    public sealed class LyricsStudioSettings
+    {
+        public LyricsPresetId Preset { get; set; } = LyricsPresetId.AppleLiquidGlass;
+        public LyricsLayoutTemplate FullscreenLayout { get; set; } = LyricsLayoutTemplate.LeftArtRightLyrics;
+        public LyricsLayoutTemplate FloatingLayout { get; set; } = LyricsLayoutTemplate.CompactStrip;
+
+        public bool FloatingEnabled { get; set; } = false;
+        public bool FloatingClickThrough { get; set; } = false;
+        public bool FloatingLocked { get; set; } = false;
+        public int FloatingX { get; set; } = -1;
+        public int FloatingY { get; set; } = -1;
+        public int FloatingW { get; set; } = 520;
+        public int FloatingH { get; set; } = 210;
+        public bool DesktopLayerLyricsEnabled { get; set; } = false;
+
+        public float AlbumArtCornerRadius { get; set; } = 22.0f;
+        public float AlbumArtGlowIntensity { get; set; } = 0.65f;
+        public bool AlbumArtTilt3D { get; set; } = true;
+        public bool DynamicCoverTransitions { get; set; } = true;
+
+        public string FontFamily { get; set; } = "Segoe UI";
+        public int FontWeight { get; set; } = 700; // 400=Reg, 600=Semi, 700=Bold, 900=Black
+        public bool Italic { get; set; } = false;
+        public float FontSize { get; set; } = 32.0f;
+        public float LetterSpacing { get; set; } = 0.0f;
+        public float LineSpacing { get; set; } = 1.38f;
+        public LyricsAlignment Alignment { get; set; } = LyricsAlignment.Left;
+        public int ActiveColorArgb { get; set; } = 0;   // 0 = pure white / accent
+        public int InactiveColorArgb { get; set; } = 0; // 0 = white @ 42%
+        public float ActiveScale { get; set; } = 1.12f;
+        public float TextShadowRadius { get; set; } = 8.0f;
+        public float TextStrokeWidth { get; set; } = 0.0f;
+        public float GlowRadius { get; set; } = 10.0f;
+        public bool ShowTranslation { get; set; } = true;
+        public bool ShowRomanization { get; set; } = false;
+
+        public bool SyllableKaraokeEnabled { get; set; } = true;
+        public bool LongNoteGlowEnabled { get; set; } = true;
+        public float SpringStiffness { get; set; } = 140.0f;
+        public float SpringDamping { get; set; } = 20.0f;
+        public float DistanceBlurIntensity { get; set; } = 5.0f;
+        public float DistanceFadeStrength { get; set; } = 0.72f;
+        public float PerspectiveTiltFan { get; set; } = 0.0f;
+
+        public bool FluidGradientEnabled { get; set; } = true;
+        public float FluidSpeed { get; set; } = 1.0f;
+        public bool ChameleonPaletteMode { get; set; } = true;
+        public float FogParticlesIntensity { get; set; } = 0.25f;
+        public float AudioReactiveIntensity { get; set; } = 0.55f;
+        public bool ShowAudioSpectrum { get; set; } = true;
+
+        public bool CrtEnabled { get; set; } = false;
+        public float CrtCurvature { get; set; } = 0.14f;
+        public float CrtScanlines { get; set; } = 0.45f;
+        public float PhosphorMask { get; set; } = 0.30f;
+        public float PixelateSize { get; set; } = 0.0f;
+        public int PaletteQuantizeLevels { get; set; } = 0;
+
+        public bool HideWhenPaused { get; set; } = false;
+        public float HidePausedDelaySec { get; set; } = 4.0f;
+        public bool PauseInFullscreenGames { get; set; } = true;
+        public bool BatterySaverMode { get; set; } = true;
+        public int MaxFpsAC { get; set; } = 60;
+        public int MaxFpsBattery { get; set; } = 30;
+
+        public List<string> LocalLyricsFolders { get; set; } = new();
+        public Dictionary<string, int> TrackOffsetMs { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public int GetTrackOffsetMs(string trackKey)
+        {
+            if (string.IsNullOrEmpty(trackKey) || TrackOffsetMs == null) return 0;
+            return TrackOffsetMs.TryGetValue(trackKey, out int v) ? Math.Clamp(v, -500, 500) : 0;
+        }
+
+        public void SetTrackOffsetMs(string trackKey, int offsetMs)
+        {
+            if (string.IsNullOrEmpty(trackKey)) return;
+            TrackOffsetMs ??= new(StringComparer.OrdinalIgnoreCase);
+            int clamped = Math.Clamp(offsetMs, -500, 500);
+            if (clamped == 0) TrackOffsetMs.Remove(trackKey);
+            else
+            {
+                if (TrackOffsetMs.Count > 256) TrackOffsetMs.Clear();
+                TrackOffsetMs[trackKey] = clamped;
+            }
+        }
+
+        public void ApplyPreset(LyricsPresetId preset)
+        {
+            Preset = preset;
+            switch (preset)
+            {
+                case LyricsPresetId.AppleLiquidGlass:
+                    FontFamily = "Segoe UI"; FontWeight = 700; Italic = false; FontSize = 32.0f;
+                    LetterSpacing = 0.0f; LineSpacing = 1.38f; Alignment = LyricsAlignment.Left;
+                    ActiveColorArgb = 0; InactiveColorArgb = 0; ActiveScale = 1.12f;
+                    TextShadowRadius = 6.0f; TextStrokeWidth = 0.0f; GlowRadius = 10.0f;
+                    SyllableKaraokeEnabled = true; LongNoteGlowEnabled = true;
+                    DistanceBlurIntensity = 5.0f; DistanceFadeStrength = 0.72f; PerspectiveTiltFan = 0.0f;
+                    FluidGradientEnabled = true; FluidSpeed = 1.0f; ChameleonPaletteMode = true;
+                    FogParticlesIntensity = 0.15f; AudioReactiveIntensity = 0.50f; ShowAudioSpectrum = true;
+                    CrtEnabled = false; PixelateSize = 0.0f; PaletteQuantizeLevels = 0;
+                    AlbumArtCornerRadius = 22.0f; AlbumArtGlowIntensity = 0.65f; AlbumArtTilt3D = true;
+                    break;
+
+                case LyricsPresetId.KineticPop:
+                    FontFamily = "Impact"; FontWeight = 900; Italic = false; FontSize = 38.0f;
+                    LetterSpacing = 0.6f; LineSpacing = 1.28f; Alignment = LyricsAlignment.Center;
+                    ActiveColorArgb = unchecked((int)0xFFFFF04A); InactiveColorArgb = unchecked((int)0x66FFFFFF);
+                    ActiveScale = 1.24f; TextShadowRadius = 10.0f; TextStrokeWidth = 1.6f; GlowRadius = 14.0f;
+                    SyllableKaraokeEnabled = true; LongNoteGlowEnabled = true;
+                    DistanceBlurIntensity = 1.5f; DistanceFadeStrength = 0.85f; PerspectiveTiltFan = 0.35f;
+                    FluidGradientEnabled = true; FluidSpeed = 1.55f; ChameleonPaletteMode = true;
+                    FogParticlesIntensity = 0.0f; AudioReactiveIntensity = 0.90f; ShowAudioSpectrum = true;
+                    CrtEnabled = false; PixelateSize = 0.0f; PaletteQuantizeLevels = 0;
+                    AlbumArtCornerRadius = 14.0f; AlbumArtGlowIntensity = 0.95f; AlbumArtTilt3D = true;
+                    break;
+
+                case LyricsPresetId.EditorialMinimal:
+                    FontFamily = "Georgia"; FontWeight = 400; Italic = true; FontSize = 30.0f;
+                    LetterSpacing = 0.3f; LineSpacing = 1.56f; Alignment = LyricsAlignment.Left;
+                    ActiveColorArgb = unchecked((int)0xFFF8F4EC); InactiveColorArgb = unchecked((int)0x48E8E2D8);
+                    ActiveScale = 1.06f; TextShadowRadius = 2.0f; TextStrokeWidth = 0.0f; GlowRadius = 2.0f;
+                    SyllableKaraokeEnabled = true; LongNoteGlowEnabled = false;
+                    DistanceBlurIntensity = 2.0f; DistanceFadeStrength = 0.65f; PerspectiveTiltFan = 0.0f;
+                    FluidGradientEnabled = true; FluidSpeed = 0.45f; ChameleonPaletteMode = true;
+                    FogParticlesIntensity = 0.0f; AudioReactiveIntensity = 0.20f; ShowAudioSpectrum = false;
+                    CrtEnabled = false; PixelateSize = 0.0f; PaletteQuantizeLevels = 0;
+                    AlbumArtCornerRadius = 12.0f; AlbumArtGlowIntensity = 0.30f; AlbumArtTilt3D = false;
+                    break;
+
+                case LyricsPresetId.RetroCrtSynth:
+                    FontFamily = "Consolas"; FontWeight = 700; Italic = false; FontSize = 29.0f;
+                    LetterSpacing = 1.2f; LineSpacing = 1.36f; Alignment = LyricsAlignment.Left;
+                    ActiveColorArgb = unchecked((int)0xFF66FFE8); InactiveColorArgb = unchecked((int)0x5575D6C8);
+                    ActiveScale = 1.12f; TextShadowRadius = 4.0f; TextStrokeWidth = 0.0f; GlowRadius = 18.0f;
+                    SyllableKaraokeEnabled = true; LongNoteGlowEnabled = true;
+                    DistanceBlurIntensity = 2.5f; DistanceFadeStrength = 0.70f; PerspectiveTiltFan = 0.15f;
+                    FluidGradientEnabled = true; FluidSpeed = 1.1f; ChameleonPaletteMode = false;
+                    FogParticlesIntensity = 0.25f; AudioReactiveIntensity = 0.85f; ShowAudioSpectrum = true;
+                    CrtEnabled = true; CrtCurvature = 0.16f; CrtScanlines = 0.55f; PhosphorMask = 0.38f;
+                    PixelateSize = 0.0f; PaletteQuantizeLevels = 24;
+                    AlbumArtCornerRadius = 10.0f; AlbumArtGlowIntensity = 0.85f; AlbumArtTilt3D = false;
+                    break;
+
+                case LyricsPresetId.AmbientDream:
+                    FontFamily = "Segoe UI"; FontWeight = 600; Italic = false; FontSize = 31.0f;
+                    LetterSpacing = 0.4f; LineSpacing = 1.48f; Alignment = LyricsAlignment.Center;
+                    ActiveColorArgb = 0; InactiveColorArgb = 0; ActiveScale = 1.14f;
+                    TextShadowRadius = 12.0f; TextStrokeWidth = 0.0f; GlowRadius = 20.0f;
+                    SyllableKaraokeEnabled = true; LongNoteGlowEnabled = true;
+                    DistanceBlurIntensity = 6.5f; DistanceFadeStrength = 0.78f; PerspectiveTiltFan = 0.25f;
+                    FluidGradientEnabled = true; FluidSpeed = 0.75f; ChameleonPaletteMode = true;
+                    FogParticlesIntensity = 0.75f; AudioReactiveIntensity = 0.65f; ShowAudioSpectrum = true;
+                    CrtEnabled = false; PixelateSize = 0.0f; PaletteQuantizeLevels = 0;
+                    AlbumArtCornerRadius = 26.0f; AlbumArtGlowIntensity = 0.90f; AlbumArtTilt3D = true;
+                    break;
+            }
+        }
     }
 
     public sealed class MediaSessionState
@@ -476,6 +678,7 @@ namespace OpenPixel.Core
         public string SourceAppName { get; set; } = "";
         public double PositionSec { get; set; } = 0.0;
         public double DurationSec { get; set; } = 0.0;
+        [JsonIgnore] public long PositionSampleTicks { get; set; } = 0;
         public Color DominantColor { get; set; } = Color.FromArgb(255, 78, 179, 255);
         public Color SecondaryColor { get; set; } = Color.FromArgb(255, 26, 122, 240);
         [JsonIgnore] public Bitmap AlbumArt { get; set; }
@@ -483,7 +686,27 @@ namespace OpenPixel.Core
         public List<LyricLine> Lyrics { get; set; } = new();
         public int ActiveLyricIndex { get; set; } = -1;
         public string LyricsTrackKey { get; set; } = "";
+        public string LyricsProviderName { get; set; } = "";
+        public bool LyricsHasTranslation { get; set; } = false;
+        public bool LyricsHasRomanization { get; set; } = false;
         public bool LyricsFetching { get; set; } = false;
+
+        public double GetInterpolatedPositionSec(int offsetMs = 0)
+        {
+            double pos = PositionSec;
+            if (IsPlaying && PositionSampleTicks > 0)
+            {
+                double dt = System.Diagnostics.Stopwatch.GetElapsedTime(PositionSampleTicks).TotalSeconds;
+                if (dt > 0.0 && dt < 3.5)
+                    pos += dt;
+            }
+            pos += offsetMs / 1000.0;
+            if (DurationSec > 0.5)
+                pos = Math.Clamp(pos, 0.0, DurationSec);
+            else if (pos < 0.0)
+                pos = 0.0;
+            return pos;
+        }
     }
 
     public sealed class AudioEndpointInfo

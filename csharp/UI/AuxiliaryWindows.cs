@@ -620,6 +620,7 @@ namespace OpenPixel.UI
             foreach (DesktopWidgetForm w in _widgets) { try { w.Close(); w.Dispose(); } catch { } }
             _widgets.Clear();
             StopLiveVideoWallpaper();
+            LyricsWindowManager.CloseAll();
             try { _taskbarForm?.Close(); _taskbarForm?.Dispose(); } catch { }
             try { _lyricsDrawer?.Close(); _lyricsDrawer?.Dispose(); } catch { }
             try { _chatDrawer?.Close(); _chatDrawer?.Dispose(); } catch { }

@@ -252,6 +252,9 @@ namespace OpenPixel.Core
         public int WallpaperRotationMinutes { get; set; } = 0;
         public int WallpaperIndex { get; set; } = 0;
         public long WallpaperLastChangeMs { get; set; } = 0;
+
+        // 11. Creative Lyrics Studio (SkiaSharp + SkSL)
+        public LyricsStudioSettings LyricsStudio { get; set; } = new();
     }
 
     // ========================================================================

@@ -1390,8 +1390,9 @@ namespace OpenPixel.UI
                                             state.Media.ActiveLyricIndex < state.Media.Lyrics.Count;
                 if (showLiveRestingLyric)
                 {
-                    // Crisp rise-up animation whenever a new lyric line arrives
-                    string lyricLine = state.Media.Lyrics[state.Media.ActiveLyricIndex].Text ?? "";
+                    // Crisp rise-up animation + subtle syllable progress sweep inside closed resting notch
+                    LyricLine activeLyr = state.Media.Lyrics[state.Media.ActiveLyricIndex];
+                    string lyricLine = activeLyr.Text ?? "";
                     float elapsed = Math.Max(0.0f, timeSec - state.RestingLyricChangeSec);
                     float riseT = s.ReduceMotion ? 1.0f : Math.Clamp(elapsed / 0.34f, 0.0f, 1.0f);
                     float ease = 1.0f - MathF.Pow(1.0f - riseT, 3.0f);
@@ -1402,9 +1403,22 @@ namespace OpenPixel.UI
                     try
                     {
                         r.G.SetClip(clipRect, CombineMode.Intersect);
+                        int offMs = s.LyricsStudio?.GetTrackOffsetMs(state.Media.LyricsTrackKey) ?? 0;
+                        double pSec = state.Media.GetInterpolatedPositionSec(offMs);
+                        double nextTs = activeLyr.EndSec > activeLyr.TimestampSec + 0.1
+                            ? activeLyr.EndSec
+                            : (state.Media.ActiveLyricIndex + 1 < state.Media.Lyrics.Count ? state.Media.Lyrics[state.Media.ActiveLyricIndex + 1].TimestampSec : activeLyr.TimestampSec + 3.5);
+                        float sweep01 = Math.Clamp((float)((pSec - activeLyr.TimestampSec) / Math.Max(0.3, nextTs - activeLyr.TimestampSec)), 0.06f, 1.0f);
+
+                        var textRect = new RectangleF(clipRect.X, clipRect.Y + dy, clipRect.Width, clipRect.Height);
+                        r.Opacity = prevOp * Math.Clamp((0.15f + 0.85f * ease) * 0.56f, 0.0f, 1.0f);
+                        r.DrawTextStr(lyricLine, textRect, 10.4f, true, Color.FromArgb(255, 250, 250, 252), hAlign: StringAlignment.Center);
+
+                        float textW = MathF.Min(clipRect.Width, r.MeasureTextWidth(lyricLine, 10.4f, true));
+                        float textStart = clipRect.X + (clipRect.Width - textW) * 0.5f;
+                        r.G.SetClip(new RectangleF(textStart - 2.0f, clipRect.Y, (textW + 4.0f) * sweep01, clipRect.Height), CombineMode.Intersect);
                         r.Opacity = prevOp * Math.Clamp(0.15f + 0.85f * ease, 0.0f, 1.0f);
-                        r.DrawTextStr(lyricLine, new RectangleF(clipRect.X, clipRect.Y + dy, clipRect.Width, clipRect.Height),
-                            10.4f, true, Color.FromArgb(255, 250, 250, 252), hAlign: StringAlignment.Center);
+                        r.DrawTextStr(lyricLine, textRect, 10.4f, true, Color.FromArgb(255, 255, 255, 255), hAlign: StringAlignment.Center);
                     }
                     finally
                     {
@@ -2216,7 +2230,7 @@ namespace OpenPixel.UI
                         ConfigManager.SaveAtomic(state);
                     });
 
-                    // Lyrics button + Fullscreen Creative Studio button right next to it (hidden for local media files)
+                    // Lyrics button + Floating Canvas button + Fullscreen Creative Studio button (hidden for local media files)
                     if (!isLocalMedia)
                     {
                         var lyrBtn = new RectangleF(palBtn.Right + 6.0f, rowY - 2.0f, 24.0f, 24.0f);
@@ -2229,7 +2243,20 @@ namespace OpenPixel.UI
                             WindowsSystemHooks.RequestUiWake();
                         });
 
-                        var fsBtn = new RectangleF(lyrBtn.Right + 6.0f, rowY - 2.0f, 24.0f, 24.0f);
+                        var floatBtn = new RectangleF(lyrBtn.Right + 6.0f, rowY - 2.0f, 24.0f, 24.0f);
+                        bool flOpen = s.LyricsStudio.FloatingEnabled || LyricsWindowManager.IsFloatingOpen;
+                        r.FillRoundedRect(floatBtn, 8.0f, flOpen ? sliderCol : Color.FromArgb(28, musicInk.R, musicInk.G, musicInk.B));
+                        r.DrawLucideIcon("sparkles", floatBtn.X + 12.0f, floatBtn.Y + 12.0f, 12.5f,
+                            flOpen ? ThemeSpec.AdaptiveInkForBackground(sliderCol) : musicInk);
+                        r.AddHitRegion("music-lyrics-float", floatBtn, () =>
+                        {
+                            s.LyricsStudio.FloatingEnabled = !s.LyricsStudio.FloatingEnabled;
+                            LyricsWindowManager.SyncAll(state);
+                            ConfigManager.SaveAtomic(state);
+                            WindowsSystemHooks.RequestUiWake();
+                        });
+
+                        var fsBtn = new RectangleF(floatBtn.Right + 6.0f, rowY - 2.0f, 24.0f, 24.0f);
                         bool fsOpen = FullscreenLyricsForm.IsOpen;
                         r.FillRoundedRect(fsBtn, 8.0f, fsOpen ? sliderCol : Color.FromArgb(28, musicInk.R, musicInk.G, musicInk.B));
                         r.DrawLucideIcon("maximize", fsBtn.X + 12.0f, fsBtn.Y + 12.0f, 12.5f,
@@ -2240,7 +2267,7 @@ namespace OpenPixel.UI
                     if (state.ShowLyricsInIsland)
                     {
                         // Seamless, box-free lyrics directly on the unified Music card gradient
-                        // with smooth top & bottom opacity fade so lines appear/dissolve out of nowhere.
+                        // with syllable-level karaoke sweep + optional translation + top/bottom smoothstep fade.
                         float lyrY = top + 174.0f;
                         float lyrH = 136.0f;
                         var lyrBox = new RectangleF(bodyLeft - 4.0f, lyrY, bodyW + 8.0f, lyrH);
@@ -2263,22 +2290,20 @@ namespace OpenPixel.UI
                         else
                         {
                             int count = state.Media.Lyrics.Count;
+                            int offMs = s.LyricsStudio?.GetTrackOffsetMs(state.Media.LyricsTrackKey) ?? 0;
+                            double livePos = state.Media.GetInterpolatedPositionSec(offMs);
                             int activeIdx = Math.Clamp(state.Media.ActiveLyricIndex, 0, count - 1);
                             float smoothIdx = Math.Clamp(state.LyricsSmoothIndex, 0.0f, Math.Max(0, count - 1));
                             float rowPitch = 34.0f;
                             float centerY = lyrY + lyrH * 0.50f;
-                            float fadeBand = 38.0f; // smooth fade-in from bottom & fade-out at top
-
-                            double curStart = state.Media.Lyrics[activeIdx].TimestampSec;
-                            double nextStart = activeIdx + 1 < count ? state.Media.Lyrics[activeIdx + 1].TimestampSec : (curStart + 4.0);
-                            double lineDur = Math.Max(0.4, nextStart - curStart);
-                            float lineProg = Math.Clamp((float)((state.Media.PositionSec + 0.18 - curStart) / lineDur), 0.0f, 1.0f);
+                            float fadeBand = 38.0f;
 
                             int fromI = Math.Max(0, activeIdx - 3);
                             int toI = Math.Min(count - 1, activeIdx + 3);
                             float savedOp = r.Opacity;
                             for (int i = fromI; i <= toI; ++i)
                             {
+                                LyricLine curLine = state.Media.Lyrics[i];
                                 float rel = i - smoothIdx;
                                 float lineCenterY = centerY + rel * rowPitch;
                                 float distFromTop = lineCenterY - lyrY;
@@ -2287,7 +2312,6 @@ namespace OpenPixel.UI
                                 if (edgeDist <= 2.0f) continue;
 
                                 float edgeFade = Math.Clamp(edgeDist / fadeBand, 0.0f, 1.0f);
-                                // Smoothstep so lines materialize and dissolve gracefully
                                 edgeFade = edgeFade * edgeFade * (3.0f - 2.0f * edgeFade);
 
                                 float dist = MathF.Abs(rel);
@@ -2296,22 +2320,53 @@ namespace OpenPixel.UI
                                 float finalAlpha = baseAlpha * edgeFade;
                                 if (finalAlpha <= 0.02f) continue;
 
-                                float fontSize = isActive ? 15.2f : 11.6f;
-                                string txt = state.Media.Lyrics[i].Text ?? "";
-                                var lineRect = new RectangleF(bodyLeft + 6.0f, lineCenterY - 16.0f, bodyW - 12.0f, 32.0f);
+                                float fontSize = isActive ? 14.8f : 11.4f;
+                                string txt = curLine.Text ?? "";
+                                bool hasTrans = isActive && (s.LyricsStudio?.ShowTranslation ?? true) && !string.IsNullOrWhiteSpace(curLine.Translation);
+                                float topOff = hasTrans ? -19.0f : -16.0f;
+                                var lineRect = new RectangleF(bodyLeft + 6.0f, lineCenterY + topOff, bodyW - 12.0f, 26.0f);
 
                                 if (isActive)
                                 {
-                                    // Base crisp semi-lit active line (no box!)
-                                    r.Opacity = savedOp * finalAlpha * 0.50f;
+                                    r.Opacity = savedOp * finalAlpha * 0.48f;
                                     r.DrawTextStr(txt, lineRect, fontSize, true, Color.FromArgb(255, 255, 255, 255), hAlign: StringAlignment.Center);
-                                    // Karaoke left-to-right bright white sweep clipped to lineProg
+
+                                    float sweepFraction;
+                                    if (curLine.HasRealSyllables && curLine.Syllables.Count > 1 && (s.LyricsStudio?.SyllableKaraokeEnabled ?? true))
+                                    {
+                                        // Real syllable-weighted exact sweep progress across line text width
+                                        int totalChars = Math.Max(1, txt.Length);
+                                        double litChars = 0.0;
+                                        for (int si = 0; si < curLine.Syllables.Count; ++si)
+                                        {
+                                            var syl = curLine.Syllables[si];
+                                            double sdur = Math.Max(0.05, syl.EndSec - syl.StartSec);
+                                            double sp = Math.Clamp((livePos - syl.StartSec) / sdur, 0.0, 1.0);
+                                            litChars += sp * syl.Text.Length;
+                                        }
+                                        sweepFraction = Math.Clamp((float)(litChars / totalChars), 0.04f, 1.0f);
+                                    }
+                                    else
+                                    {
+                                        double curStart = curLine.TimestampSec;
+                                        double nextStart = curLine.EndSec > curStart + 0.1 ? curLine.EndSec : (i + 1 < count ? state.Media.Lyrics[i + 1].TimestampSec : curStart + 4.0);
+                                        sweepFraction = Math.Clamp((float)((livePos + 0.14 - curStart) / Math.Max(0.4, nextStart - curStart)), 0.04f, 1.0f);
+                                    }
+
+                                    float measW = MathF.Min(lineRect.Width, r.MeasureTextWidth(txt, fontSize, true));
+                                    float textStartX = lineRect.X + (lineRect.Width - measW) * 0.5f;
                                     Region preSweep = r.G.Clip;
-                                    float sweepW = lineRect.Width * Math.Clamp(lineProg * 1.06f, 0.05f, 1.0f);
-                                    r.G.SetClip(new RectangleF(lineRect.X, lineRect.Y, sweepW, lineRect.Height), CombineMode.Intersect);
+                                    r.G.SetClip(new RectangleF(textStartX - 2.0f, lineRect.Y, (measW + 4.0f) * sweepFraction, lineRect.Height), CombineMode.Intersect);
                                     r.Opacity = savedOp * finalAlpha;
                                     r.DrawTextStr(txt, lineRect, fontSize, true, Color.FromArgb(255, 255, 255, 255), hAlign: StringAlignment.Center);
                                     r.G.Clip = preSweep;
+
+                                    if (hasTrans)
+                                    {
+                                        r.Opacity = savedOp * finalAlpha * 0.72f;
+                                        r.DrawTextStr(curLine.Translation, new RectangleF(bodyLeft + 6.0f, lineCenterY + 5.0f, bodyW - 12.0f, 16.0f),
+                                            9.4f, false, Color.FromArgb(255, 224, 228, 240), hAlign: StringAlignment.Center);
+                                    }
                                 }
                                 else
                                 {
@@ -2319,7 +2374,7 @@ namespace OpenPixel.UI
                                     r.DrawTextStr(txt, lineRect, fontSize, false, Color.FromArgb(255, 236, 238, 244), hAlign: StringAlignment.Center);
                                 }
 
-                                double seekTs = state.Media.Lyrics[i].TimestampSec;
+                                double seekTs = curLine.TimestampSec;
                                 if (seekTs >= 0.0)
                                 {
                                     r.AddHitRegion($"lyr-seek-{i}", lineRect, () => WindowsSystemHooks.SeekMediaPosition(state, seekTs));

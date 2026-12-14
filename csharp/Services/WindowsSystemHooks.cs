@@ -1607,10 +1607,16 @@ namespace OpenPixel.Services
                     if (trackChanged || !isPlaying || prevPos <= 0.05 || Math.Abs(deltaPos) > 2.2)
                     {
                         state.Media.PositionSec = posSec;
+                        state.Media.PositionSampleTicks = Stopwatch.GetTimestamp();
                     }
                     else if (deltaPos > 0.25)
                     {
                         state.Media.PositionSec = prevPos + deltaPos * 0.35;
+                        state.Media.PositionSampleTicks = Stopwatch.GetTimestamp();
+                    }
+                    else if (isPlaying && state.Media.PositionSampleTicks == 0)
+                    {
+                        state.Media.PositionSampleTicks = Stopwatch.GetTimestamp();
                     }
                     state.PlaySpring.SetTarget(isPlaying ? 100.0f : 0.0f, state.Settings.ReduceMotion);
 
@@ -1638,6 +1644,9 @@ namespace OpenPixel.Services
                         state.Media.Lyrics.Clear();
                         state.Media.ActiveLyricIndex = -1;
                         state.Media.LyricsTrackKey = "";
+                        state.Media.LyricsProviderName = "";
+                        state.Media.LyricsHasTranslation = false;
+                        state.Media.LyricsHasRomanization = false;
                     }
 
                     UpdateActiveLyricIndexLocked(state);
@@ -1925,7 +1934,7 @@ namespace OpenPixel.Services
             return (DeriveFriendlyNameFromAumid(aumid), null);
         }
 
-        private static void StartFetchLyricsAsync(GlobalAppState state, string trackKey, string title, string artist, string album, double durationSec)
+        private static void StartFetchLyricsAsync(GlobalAppState state, string trackKey, string title, string artist, string album, double durationSec, bool forceRefresh = false)
         {
             CancellationTokenSource nextCts;
             lock (MediaLock)
@@ -1945,83 +1954,23 @@ namespace OpenPixel.Services
             {
                 try
                 {
-                    // Clean Spotify / YouTube / YouTube Music titles & artists for high-hit synced lyrics lookup
-                    string cleanTitle = CleanMediaTitleForLyrics(title);
-                    string cleanArtist = CleanMediaArtistForLyrics(artist);
-                    if (cleanTitle.Contains(" - ") && (string.IsNullOrWhiteSpace(cleanArtist) || cleanArtist.Contains("VEVO", StringComparison.OrdinalIgnoreCase) || cleanArtist.Contains("Topic", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        var parts = cleanTitle.Split(" - ", 2, StringSplitOptions.TrimEntries);
-                        if (parts.Length == 2 && parts[0].Length > 0 && parts[1].Length > 0)
-                        {
-                            cleanArtist = parts[0];
-                            cleanTitle = parts[1];
-                        }
-                    }
-
-                    List<LyricLine> parsed = null;
-                    // 1. Try exact LRCLIB /api/get first
-                    var url = new StringBuilder("https://lrclib.net/api/get?track_name=");
-                    url.Append(Uri.EscapeDataString(cleanTitle));
-                    if (!string.IsNullOrWhiteSpace(cleanArtist)) url.Append("&artist_name=").Append(Uri.EscapeDataString(cleanArtist));
-                    if (!string.IsNullOrWhiteSpace(album)) url.Append("&album_name=").Append(Uri.EscapeDataString(album));
-                    if (durationSec > 1.0) url.Append("&duration=").Append((int)Math.Round(durationSec));
-
-                    using (var resp = await SharedHttp.GetAsync(url.ToString(), nextCts.Token).ConfigureAwait(false))
-                    {
-                        if (resp.IsSuccessStatusCode)
-                        {
-                            string json = await resp.Content.ReadAsStringAsync(nextCts.Token).ConfigureAwait(false);
-                            using var doc = JsonDocument.Parse(json);
-                            parsed = ExtractLyricsFromLrcLibObject(doc.RootElement);
-                        }
-                    }
-
-                    // 2. Fallback to LRCLIB /api/search (handles YouTube Music, remixes, channel names, slight duration diffs)
-                    if (parsed == null || parsed.Count == 0)
-                    {
-                        string query = string.IsNullOrWhiteSpace(cleanArtist) ? cleanTitle : $"{cleanArtist} {cleanTitle}";
-                        string searchUrl = "https://lrclib.net/api/search?q=" + Uri.EscapeDataString(query);
-                        using var sResp = await SharedHttp.GetAsync(searchUrl, nextCts.Token).ConfigureAwait(false);
-                        if (sResp.IsSuccessStatusCode)
-                        {
-                            string sJson = await sResp.Content.ReadAsStringAsync(nextCts.Token).ConfigureAwait(false);
-                            using var sDoc = JsonDocument.Parse(sJson);
-                            if (sDoc.RootElement.ValueKind == JsonValueKind.Array)
-                            {
-                                List<LyricLine> plainFallback = null;
-                                foreach (var item in sDoc.RootElement.EnumerateArray())
-                                {
-                                    if (item.TryGetProperty("syncedLyrics", out var sProp) && sProp.ValueKind == JsonValueKind.String)
-                                    {
-                                        string synced = sProp.GetString();
-                                        if (!string.IsNullOrWhiteSpace(synced))
-                                        {
-                                            parsed = ParseLrcLyrics(synced);
-                                            if (parsed.Count > 0) break;
-                                        }
-                                    }
-                                    if (plainFallback == null && item.TryGetProperty("plainLyrics", out var pProp) && pProp.ValueKind == JsonValueKind.String)
-                                    {
-                                        var pl = ParsePlainLyrics(pProp.GetString());
-                                        if (pl.Count > 0) plainFallback = pl;
-                                    }
-                                }
-                                if ((parsed == null || parsed.Count == 0) && plainFallback != null)
-                                    parsed = plainFallback;
-                            }
-                        }
-                    }
+                    LyricsSearchResult res = await LyricsSearchManager.FetchBestLyricsAsync(
+                        state, title, artist, album, durationSec, forceRefresh, nextCts.Token).ConfigureAwait(false);
 
                     lock (state.SyncRoot)
                     {
                         if (state.Media.LyricsTrackKey == trackKey)
                         {
                             state.Media.Lyrics.Clear();
-                            if (parsed != null) state.Media.Lyrics.AddRange(parsed);
+                            if (res?.Lines != null) state.Media.Lyrics.AddRange(res.Lines);
+                            state.Media.LyricsProviderName = res?.ProviderName ?? "";
+                            state.Media.LyricsHasTranslation = res?.HasTranslation ?? false;
+                            state.Media.LyricsHasRomanization = res?.HasRomanization ?? false;
                             state.Media.LyricsFetching = false;
                             UpdateActiveLyricIndexLocked(state);
                         }
                     }
+                    NotifyUiWake();
                 }
                 catch
                 {
@@ -2030,82 +1979,47 @@ namespace OpenPixel.Services
             }, nextCts.Token);
         }
 
-        private static List<LyricLine> ExtractLyricsFromLrcLibObject(JsonElement el)
+        public static void ForceRefreshLyrics(GlobalAppState state)
         {
-            string synced = el.TryGetProperty("syncedLyrics", out var sProp) && sProp.ValueKind == JsonValueKind.String
-                ? sProp.GetString() : null;
-            string plain = el.TryGetProperty("plainLyrics", out var pProp) && pProp.ValueKind == JsonValueKind.String
-                ? pProp.GetString() : null;
-            return !string.IsNullOrWhiteSpace(synced) ? ParseLrcLyrics(synced) : ParsePlainLyrics(plain);
-        }
-
-        private static string CleanMediaTitleForLyrics(string raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return "";
-            string s = Regex.Replace(raw, @"\s*[\(\[](?:official\s*(?:music\s*)?video|official\s*audio|lyric(?:s)?\s*video|lyrics|audio|hd|4k|mv|visualizer|live)[\)\]]", "", RegexOptions.IgnoreCase);
-            s = Regex.Replace(s, @"\s*[\(\[](?:feat\.?|ft\.?)[^\)\]]*[\)\]]", "", RegexOptions.IgnoreCase);
-            return s.Trim();
-        }
-
-        private static string CleanMediaArtistForLyrics(string raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return "";
-            string s = Regex.Replace(raw, @"\s*-\s*Topic$", "", RegexOptions.IgnoreCase);
-            s = Regex.Replace(s, @"VEVO$", "", RegexOptions.IgnoreCase);
-            return s.Trim();
-        }
-
-        private static readonly Regex LrcTagRegex = new(@"\[(\d{1,3}):(\d{2})(?:[\.:](\d{1,3}))?\]", RegexOptions.Compiled);
-
-        public static List<LyricLine> ParseLrcLyrics(string lrcText)
-        {
-            var list = new List<LyricLine>();
-            if (string.IsNullOrWhiteSpace(lrcText)) return list;
-            foreach (string rawLine in lrcText.Split('\n'))
+            if (state == null) return;
+            string tk, title, artist, album;
+            double dur;
+            lock (state.SyncRoot)
             {
-                string line = rawLine.Trim();
-                if (string.IsNullOrEmpty(line)) continue;
-                var matches = LrcTagRegex.Matches(line);
-                if (matches.Count == 0) continue;
-                string lyricText = LrcTagRegex.Replace(line, "").Trim();
-                if (string.IsNullOrEmpty(lyricText)) lyricText = "♪";
-                foreach (Match m in matches)
-                {
-                    if (!int.TryParse(m.Groups[1].Value, out int min)) continue;
-                    if (!int.TryParse(m.Groups[2].Value, out int sec)) continue;
-                    double frac = 0.0;
-                    if (m.Groups[3].Success)
-                    {
-                        string fStr = m.Groups[3].Value;
-                        if (double.TryParse(fStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out double fVal))
-                            frac = fVal / Math.Pow(10.0, fStr.Length);
-                    }
-                    list.Add(new LyricLine { TimestampSec = min * 60.0 + sec + frac, Text = lyricText });
-                }
+                var m = state.Media;
+                if (!m.HasSession || string.IsNullOrWhiteSpace(m.Title)) return;
+                tk = string.IsNullOrEmpty(m.LyricsTrackKey) ? $"{m.Title}|{m.Artist}|{m.Album}" : m.LyricsTrackKey;
+                title = m.Title;
+                artist = m.Artist;
+                album = m.Album;
+                dur = m.DurationSec;
             }
-            list.Sort((a, b) => a.TimestampSec.CompareTo(b.TimestampSec));
-            return list;
+            StartFetchLyricsAsync(state, tk, title, artist, album, dur, forceRefresh: true);
         }
 
-        private static List<LyricLine> ParsePlainLyrics(string plainText)
+        public static void NudgeTrackLyricsOffset(GlobalAppState state, int deltaMs)
         {
-            var list = new List<LyricLine>();
-            if (string.IsNullOrWhiteSpace(plainText)) return list;
-            foreach (string rawLine in plainText.Split('\n'))
+            if (state == null) return;
+            lock (state.SyncRoot)
             {
-                string line = rawLine.Trim();
-                if (!string.IsNullOrEmpty(line))
-                    list.Add(new LyricLine { TimestampSec = -1.0, Text = line });
+                string tk = state.Media.LyricsTrackKey;
+                if (string.IsNullOrEmpty(tk)) return;
+                int cur = state.Settings.LyricsStudio.GetTrackOffsetMs(tk);
+                state.Settings.LyricsStudio.SetTrackOffsetMs(tk, cur + deltaMs);
+                UpdateActiveLyricIndexLocked(state);
             }
-            return list;
+            ConfigManager.SaveAtomic(state);
+            NotifyUiWake();
         }
+
+        public static List<LyricLine> ParseLrcLyrics(string lrcText) => LyricsParser.ParseLrcOrEnhanced(lrcText);
 
         public static void UpdateActiveLyricIndexLocked(GlobalAppState state)
         {
             var lyrics = state.Media.Lyrics;
             if (lyrics.Count == 0) { state.Media.ActiveLyricIndex = -1; return; }
-            // +0.18s visual lead matches Spotify's live highlight cadence precisely
-            double pos = state.Media.PositionSec + 0.18;
+            int offsetMs = state.Settings?.LyricsStudio?.GetTrackOffsetMs(state.Media.LyricsTrackKey) ?? 0;
+            double pos = state.Media.GetInterpolatedPositionSec(offsetMs) + 0.14;
             int active = -1;
             for (int i = 0; i < lyrics.Count; ++i)
             {
@@ -6180,6 +6094,7 @@ namespace OpenPixel.Services
                         {
                             lock (st.SyncRoot) st.ActiveAudioRenderDeviceId = devId;
                             RebindRenderCallback();
+                            LoopbackAudioAnalyzer.NotifyDeviceChanged();
                             WindowsSystemHooks.SyncSystemAudioState(st, allowPopup: false);
                             WindowsSystemHooks.RefreshAudioEndpoints(st, force: true);
                             _wakeUi?.Invoke();

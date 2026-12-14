@@ -6,6 +6,7 @@ using System.Windows.Forms;
 using OpenPixel.Core;
 using OpenPixel.Rendering;
 using OpenPixel.Services;
+using SkiaSharp;
 
 namespace OpenPixel.UI
 {
@@ -124,6 +125,13 @@ namespace OpenPixel.UI
         private readonly List<(SettingsCategory Cat, string Label, string Icon)> _visibleCats = new();
         private DesktopWidgetForm _widgetPreviewForm;
         private readonly HashSet<WidgetType> _failedDesktopPreviews = new();
+        private LyricsStudioRenderer _lyricsPreviewRenderer;
+        private SKSurface _lyricsPreviewSurf;
+        private Bitmap _lyricsPreviewBmp;
+        private int _lyricsPreviewW, _lyricsPreviewH;
+        private string[] _installedFontFamilies;
+        private int _fontPickerScroll;
+        private bool _fontPickerOpen;
 
         private static readonly (SettingsCategory Cat, string Label, string Icon)[] Categories =
         {
@@ -134,6 +142,7 @@ namespace OpenPixel.UI
             (SettingsCategory.Taskbar,       "Taskbar",       "taskbar"),
             (SettingsCategory.Widgets,       "Widgets",       "gauge"),
             (SettingsCategory.Wallpaper,     "Wallpaper",     "image"),
+            (SettingsCategory.Lyrics,        "Lyrics Studio", "music"),
             (SettingsCategory.Calls,         "Calls",         "mic"),
             (SettingsCategory.Streaming,     "Streaming",     "radio"),
             (SettingsCategory.Gaming,        "Gaming",        "gamepad"),
@@ -201,6 +210,11 @@ namespace OpenPixel.UI
             new("Play a live video wallpaper", "Hardware-accelerated looping MP4/MOV/MKV/WebM wallpaper across all monitors", SettingsCategory.Wallpaper, "live video wallpaper mp4 mkv mov webm openplayer multi monitor"),
             new("Pause wallpaper under maximized windows", "Automatically pause live video when covered by a maximized window or game", SettingsCategory.Wallpaper, "pause video wallpaper covered maximized battery cpu gpu"),
             new("Wallpaper colors (Hue, Saturation, Brightness, Contrast)", "Live color grading sliders for your video wallpaper", SettingsCategory.Wallpaper, "hue saturation brightness contrast color grading wallpaper"),
+
+            // Lyrics Studio
+            new("Lyrics Studio & Aesthetic Presets", "Apple Liquid Glass, Kinetic Pop, Editorial, Retro CRT, Ambient Dream lyrics presets", SettingsCategory.Lyrics, "lyrics studio presets apple kinetic retro crt dream"),
+            new("Floating Lyrics & Desktop Layer", "Transparent movable canvas, click-through ghost mode, behind-icons WorkerW mode", SettingsCategory.Lyrics, "floating lyrics desktop wallpaper transparent click through lock"),
+            new("Syllable Sync, Fonts & Shaders", "TTML/YRC syllable sweep, any Windows font, CRT scanlines, fluid gradient & audio spectrum", SettingsCategory.Lyrics, "ttml lrc font size weight blur glow crt scanline curvature fluid shader audio spectrum beat offset"),
 
             // Calls
             new("Global mic mute notice & voice waveform", "Ctrl+Alt+M mute banner and curved voice wave bar along the notch", SettingsCategory.Calls, "microphone mic mute voice waveform discord call"),
@@ -610,6 +624,8 @@ namespace OpenPixel.UI
             }
             catch { }
         }
+
+        public bool SaveSnapshotPng(string path) => _renderer.SaveSurfacePng(path);
 
         public void RenderNow()
         {
@@ -1807,6 +1823,12 @@ namespace OpenPixel.UI
                         break;
                     }
 
+                    case SettingsCategory.Lyrics:
+                    {
+                        RenderLyricsStudioSettingsPage(paneX, ref py, paneW, s, cardBg, hairline, contentTheme);
+                        break;
+                    }
+
                     case SettingsCategory.Taskbar:
                     {
                         Section("OPENPIXEL TASKBAR", paneX, ref py, contentTheme);
@@ -2830,6 +2852,7 @@ namespace OpenPixel.UI
             SettingsCategory.Island => "Placement, hover behaviour and privacy",
             SettingsCategory.Panels => "Tab behaviour and notification detail",
             SettingsCategory.Widgets => "Desktop widgets and clock format",
+            SettingsCategory.Lyrics => "Apple Liquid Glass presets, TTML syllable sync, fonts and SkSL shaders",
             SettingsCategory.Calls => "Microphone notices",
             SettingsCategory.Streaming => "Chat overlay and capture status",
             SettingsCategory.Gaming => "Fullscreen game overlay",
@@ -3947,11 +3970,430 @@ namespace OpenPixel.UI
                 _bgCacheBitmap?.Dispose();
                 try { _widgetPreviewForm?.Dispose(); } catch { }
                 _widgetPreviewForm = null;
+                _lyricsPreviewSurf?.Dispose();
+                _lyricsPreviewSurf = null;
+                _lyricsPreviewBmp?.Dispose();
+                _lyricsPreviewBmp = null;
+                _lyricsPreviewRenderer?.Dispose();
+                _lyricsPreviewRenderer = null;
                 _wheelBitmap = null;
                 _bgCacheBitmap = null;
                 _renderer.Dispose();
             }
             base.Dispose(disposing);
+        }
+
+        private string[] GetInstalledFontFamilies()
+        {
+            if (_installedFontFamilies != null) return _installedFontFamilies;
+            var list = new List<string>();
+            try
+            {
+                foreach (FontFamily ff in FontFamily.Families)
+                {
+                    if (!string.IsNullOrWhiteSpace(ff.Name))
+                        list.Add(ff.Name);
+                }
+            }
+            catch { }
+            if (list.Count == 0) list.AddRange(new[] { "Segoe UI", "Inter", "Georgia", "Impact", "Consolas" });
+            list.Sort(StringComparer.OrdinalIgnoreCase);
+            _installedFontFamilies = list.ToArray();
+            return _installedFontFamilies;
+        }
+
+        private void RenderLyricsStudioLiveBanner(float x, ref float y, float w, ThemeSpec theme)
+        {
+            int pw = Math.Clamp((int)MathF.Ceiling(w), 260, 680);
+            int ph = 166;
+            if (!IsRowVisible(y, ph + 10.0f)) { y += ph + 12.0f; return; }
+
+            _lyricsPreviewRenderer ??= new LyricsStudioRenderer();
+            if (_lyricsPreviewSurf == null || _lyricsPreviewBmp == null || _lyricsPreviewW != pw || _lyricsPreviewH != ph)
+            {
+                _lyricsPreviewSurf?.Dispose();
+                _lyricsPreviewBmp?.Dispose();
+                _lyricsPreviewBmp = new Bitmap(pw, ph, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                _lyricsPreviewSurf = SKSurface.Create(new SKImageInfo(pw, ph, SKColorType.Bgra8888, SKAlphaType.Premul));
+                _lyricsPreviewW = pw;
+                _lyricsPreviewH = ph;
+            }
+
+            try
+            {
+                var cfg = _state.Settings.LyricsStudio ?? new LyricsStudioSettings();
+                float previewT = 3.9f + (Environment.TickCount64 % 8000) / 1000.0f * 0.1f;
+                _lyricsPreviewRenderer.RenderFrame(
+                    _lyricsPreviewSurf.Canvas, pw, ph, 0.016f, previewT, _state,
+                    cfg.FullscreenLayout, isFullscreen: false, transparentCanvas: false, showToolbarChrome: false,
+                    new Point(-999, -999), 1, 0, batterySaverActive: false, hits: null, useSampleIfIdle: true);
+
+                var bd = _lyricsPreviewBmp.LockBits(new Rectangle(0, 0, pw, ph),
+                    System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                try
+                {
+                    using var pix = _lyricsPreviewSurf.PeekPixels();
+                    if (pix != null)
+                    {
+                        var info = new SKImageInfo(pw, ph, SKColorType.Bgra8888, SKAlphaType.Premul);
+                        pix.ReadPixels(info, bd.Scan0, bd.Stride, 0, 0);
+                    }
+                }
+                finally { _lyricsPreviewBmp.UnlockBits(bd); }
+
+                using var clip = _renderer.CreateIslandOrNotchPath(x, y, w, ph, 14.0f, 0, EdgePlacement.TopCenter);
+                Region prevClip = _renderer.G.Clip;
+                _renderer.G.SetClip(clip, CombineMode.Intersect);
+                _renderer.G.DrawImage(_lyricsPreviewBmp, new RectangleF(x, y, w, ph));
+                _renderer.G.Clip = prevClip;
+                _renderer.DrawRoundedRect(new RectangleF(x, y, w, ph), 14.0f, Color.FromArgb(62, 255, 255, 255), 1.0f);
+            }
+            catch { }
+            y += ph + 14.0f;
+        }
+
+        private void RenderLyricsStudioSettingsPage(
+            float paneX, ref float py, float paneW, AppSettings s, Color cardBg, Color hairline, ThemeSpec contentTheme)
+        {
+            var cfg = s.LyricsStudio ??= new LyricsStudioSettings();
+            void ChangedStudio()
+            {
+                LyricsWindowManager.SyncAll(_state);
+                NotifyChanged();
+            }
+
+            Section("LIVE STUDIO PREVIEW", paneX, ref py, contentTheme);
+            RenderLyricsStudioLiveBanner(paneX, ref py, paneW, contentTheme);
+
+            // Quick launch & timing offset strip (measured auto-wrapped pills, zero clipping/overflow)
+            {
+                float btnH = 30.0f;
+                float gap = 8.0f;
+                float bx = paneX;
+                float rowY = py;
+                void DrawActionBtn(string id, string lbl, bool active, float minWidth, Action click)
+                {
+                    float tw = _renderer.MeasureTextWidth(lbl, 9.8f, true);
+                    float width = Math.Max(minWidth, tw + 20.0f);
+                    if (bx > paneX + 0.5f && bx + width > paneX + paneW + 0.5f)
+                    {
+                        bx = paneX;
+                        rowY += btnH + 7.0f;
+                    }
+                    var rect = new RectangleF(bx, rowY, width, btnH);
+                    if (IsRowVisible(rowY, btnH))
+                    {
+                        float hov = GetHover(id, _renderer.IsHovered(rect, _mouseX, _mouseY));
+                        Color fill = active ? contentTheme.Accent : Color.FromArgb((int)(24 + 22 * hov), 255, 255, 255);
+                        _renderer.FillRoundedRect(rect, 9.0f, fill);
+                        _renderer.DrawTextStr(lbl, rect, 9.8f, true,
+                            active ? ThemeSpec.AdaptiveInkForBackground(contentTheme.Accent) : contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                        if (ControlVisible(rect)) _renderer.AddHitRegion(id, rect, click);
+                    }
+                    bx += width + gap;
+                }
+
+                DrawActionBtn("ls-fs", FullscreenLyricsForm.IsOpen ? "Close Fullscreen" : "Fullscreen Studio", FullscreenLyricsForm.IsOpen, 118.0f, () =>
+                {
+                    FullscreenLyricsForm.Toggle(_state);
+                    RenderNow();
+                });
+                DrawActionBtn("ls-fl", cfg.FloatingEnabled ? "Floating: On" : "Floating Canvas", cfg.FloatingEnabled, 108.0f, () =>
+                {
+                    cfg.FloatingEnabled = !cfg.FloatingEnabled;
+                    ChangedStudio();
+                });
+                DrawActionBtn("ls-ref", "Refetch Lyrics", false, 92.0f, () =>
+                {
+                    WindowsSystemHooks.ForceRefreshLyrics(_state);
+                });
+                int curOff = cfg.GetTrackOffsetMs(_state.Media.LyricsTrackKey);
+                DrawActionBtn("ls-off-m", "-50ms", false, 48.0f, () => { WindowsSystemHooks.NudgeTrackLyricsOffset(_state, -50); RenderNow(); });
+                DrawActionBtn("ls-off-p", curOff == 0 ? "+50ms" : $"+50 ({curOff}ms)", false, 52.0f, () => { WindowsSystemHooks.NudgeTrackLyricsOffset(_state, +50); RenderNow(); });
+                py = rowY + btnH + 14.0f;
+            }
+
+            Section("1-CLICK AESTHETIC PRESETS", paneX, ref py, contentTheme);
+            {
+                (LyricsPresetId Id, string Name)[] presets =
+                {
+                    (LyricsPresetId.AppleLiquidGlass, "Apple Glass"),
+                    (LyricsPresetId.KineticPop, "Kinetic Pop"),
+                    (LyricsPresetId.EditorialMinimal, "Editorial"),
+                    (LyricsPresetId.RetroCrtSynth, "Retro CRT"),
+                    (LyricsPresetId.AmbientDream, "Ambient Dream")
+                };
+                float gap = 6.0f;
+                float[] chipW = new float[presets.Length];
+                float sumW = 0.0f;
+                for (int i = 0; i < presets.Length; ++i)
+                {
+                    chipW[i] = _renderer.MeasureTextWidth(presets[i].Name, 9.5f, cfg.Preset == presets[i].Id) + 18.0f;
+                    sumW += chipW[i];
+                }
+                float availW = paneW - gap * (presets.Length - 1);
+                float scale = sumW > 1.0f ? availW / sumW : 1.0f;
+                if (IsRowVisible(py, 32.0f))
+                {
+                    float cx = paneX;
+                    for (int i = 0; i < presets.Length; ++i)
+                    {
+                        float wChip = chipW[i] * scale;
+                        var pr = new RectangleF(cx, py, wChip, 30.0f);
+                        bool act = cfg.Preset == presets[i].Id;
+                        float hov = GetHover($"ls-pr-{i}", _renderer.IsHovered(pr, _mouseX, _mouseY));
+                        Color fill = act ? Color.FromArgb(255, 237, 237, 237) : Color.FromArgb((int)(20 + 18 * hov), 255, 255, 255);
+                        _renderer.FillRoundedRect(pr, 9.0f, fill);
+                        _renderer.DrawTextStr(presets[i].Name, pr, 9.5f, act,
+                            act ? Color.FromArgb(255, 16, 16, 18) : contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                        var cap = presets[i].Id;
+                        if (ControlVisible(pr))
+                            _renderer.AddHitRegion($"ls-pr-{i}", pr, () => { cfg.ApplyPreset(cap); ChangedStudio(); });
+                        cx += wChip + gap;
+                    }
+                }
+                py += 42.0f;
+            }
+
+            Section("DISPLAY MODES & LAYOUT", paneX, ref py, contentTheme);
+            Segmented("Fullscreen layout", "Template for fullscreen studio", paneX, ref py, paneW,
+                new[] { "Left Art", "Right Art", "Lyrics", "Art Only" },
+                Math.Clamp((int)cfg.FullscreenLayout, 0, 3), "ls-fslay", contentTheme,
+                idx => { cfg.FullscreenLayout = (LyricsLayoutTemplate)idx; ChangedStudio(); });
+
+            Segmented("Floating layout", "Template for floating canvas", paneX, ref py, paneW,
+                new[] { "Left", "Right", "Lyrics", "Art", "Strip" },
+                Math.Clamp((int)cfg.FloatingLayout, 0, 4), "ls-fllay", contentTheme,
+                idx => { cfg.FloatingLayout = (LyricsLayoutTemplate)idx; ChangedStudio(); });
+
+            FlatToggleRow("Desktop wallpaper layer mode (WorkerW)",
+                "Render ambient lyrics softly behind your desktop icons (survives Show Desktop).",
+                paneX, ref py, paneW, cfg.DesktopLayerLyricsEnabled, "ls-desklayer", contentTheme, 64.0f, true,
+                () => { cfg.DesktopLayerLyricsEnabled = !cfg.DesktopLayerLyricsEnabled; ChangedStudio(); });
+
+            FlatToggleRow("Floating click-through mode (Ghost)",
+                "Pass all mouse clicks directly through the floating lyrics window to apps underneath.",
+                paneX, ref py, paneW, cfg.FloatingClickThrough, "ls-ct", contentTheme, 62.0f, cfg.FloatingEnabled,
+                () => { cfg.FloatingClickThrough = !cfg.FloatingClickThrough; ChangedStudio(); });
+
+            FlatToggleRow("Lock floating position & size",
+                "Prevent accidental dragging or resizing of the floating canvas.",
+                paneX, ref py, paneW, cfg.FloatingLocked, "ls-lock", contentTheme, 56.0f, cfg.FloatingEnabled,
+                () => { cfg.FloatingLocked = !cfg.FloatingLocked; ChangedStudio(); });
+
+            FlatSliderRow("Album art corner radius", "Roundedness of cover artwork", $"{(int)cfg.AlbumArtCornerRadius} px",
+                paneX, ref py, paneW, (cfg.AlbumArtCornerRadius - 6.0f) / 38.0f, "ls-artrad", contentTheme,
+                n => { cfg.AlbumArtCornerRadius = Math.Clamp(6.0f + MathF.Round(n * 38.0f), 6.0f, 44.0f); ChangedStudio(); });
+
+            FlatSliderRow("Album art ambient glow", "Soft aura behind cover artwork", $"{(int)(cfg.AlbumArtGlowIntensity * 100)}%",
+                paneX, ref py, paneW, cfg.AlbumArtGlowIntensity, "ls-artglow", contentTheme,
+                n => { cfg.AlbumArtGlowIntensity = Math.Clamp(n, 0.0f, 1.0f); ChangedStudio(); });
+
+            FlatToggleRow("3D Album Art Tilt & Dynamic Transitions",
+                "Subtle perspective parallax when hovering artwork and smooth palette crossfades.",
+                paneX, ref py, paneW, cfg.AlbumArtTilt3D, "ls-tilt3d", contentTheme, 60.0f, true,
+                () => { cfg.AlbumArtTilt3D = !cfg.AlbumArtTilt3D; ChangedStudio(); });
+
+            Section("TYPOGRAPHY & LYRICS STYLE", paneX, ref py, contentTheme);
+            {
+                float rowH = 34.0f;
+                if (IsRowVisible(py, rowH))
+                {
+                    _renderer.DrawTextStr("Font family", new RectangleF(paneX, py + 4, 150, 24), 11.4f, true, contentTheme.TextPrimary);
+                    var fontBtn = new RectangleF(paneX + 160, py + 2, paneW - 234, 28);
+                    var cycBtn = new RectangleF(fontBtn.Right + 6, py + 2, 68, 28);
+                    float fHov = GetHover("ls-fnt-pick", _renderer.IsHovered(fontBtn, _mouseX, _mouseY));
+                    _renderer.FillRoundedRect(fontBtn, 8, Color.FromArgb((int)(22 + 18 * fHov), 255, 255, 255));
+                    _renderer.DrawTextStr(cfg.FontFamily, new RectangleF(fontBtn.X + 10, fontBtn.Y, fontBtn.Width - 20, fontBtn.Height),
+                        10.2f, true, contentTheme.TextPrimary);
+                    if (ControlVisible(fontBtn))
+                        _renderer.AddHitRegion("ls-fnt-pick", fontBtn, () => { _fontPickerOpen = !_fontPickerOpen; RenderNow(); });
+
+                    float cHov = GetHover("ls-fnt-next", _renderer.IsHovered(cycBtn, _mouseX, _mouseY));
+                    _renderer.FillRoundedRect(cycBtn, 8, Color.FromArgb((int)(22 + 18 * cHov), 255, 255, 255));
+                    _renderer.DrawTextStr("Next >", cycBtn, 9.6f, true, contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                    if (ControlVisible(cycBtn))
+                    {
+                        _renderer.AddHitRegion("ls-fnt-next", cycBtn, () =>
+                        {
+                            string[] fams = GetInstalledFontFamilies();
+                            int cur = Array.FindIndex(fams, f => f.Equals(cfg.FontFamily, StringComparison.OrdinalIgnoreCase));
+                            cfg.FontFamily = fams[(cur + 1 + fams.Length) % fams.Length];
+                            ChangedStudio();
+                        });
+                    }
+                }
+                py += rowH + 6.0f;
+
+                if (_fontPickerOpen)
+                {
+                    string[] fams = GetInstalledFontFamilies();
+                    int showCount = Math.Min(8, fams.Length);
+                    _fontPickerScroll = Math.Clamp(_fontPickerScroll, 0, Math.Max(0, fams.Length - showCount));
+                    float boxH = showCount * 24.0f + 34.0f;
+                    if (IsRowVisible(py, boxH))
+                    {
+                        _renderer.FillRoundedRect(new RectangleF(paneX + 160, py, paneW - 160, boxH), 10, Color.FromArgb(240, 18, 19, 24));
+                        for (int fi = 0; fi < showCount; ++fi)
+                        {
+                            string fam = fams[_fontPickerScroll + fi];
+                            var fr = new RectangleF(paneX + 166, py + 6 + fi * 24, paneW - 172, 22);
+                            bool sel = fam.Equals(cfg.FontFamily, StringComparison.OrdinalIgnoreCase);
+                            if (sel) _renderer.FillRoundedRect(fr, 6, Color.FromArgb(55, contentTheme.Accent.R, contentTheme.Accent.G, contentTheme.Accent.B));
+                            _renderer.DrawTextStr(fam, fr, 9.5f, sel, sel ? contentTheme.Accent : contentTheme.TextPrimary);
+                            if (ControlVisible(fr))
+                                _renderer.AddHitRegion($"ls-fp-{fi}", fr, () => { cfg.FontFamily = fam; _fontPickerOpen = false; ChangedStudio(); });
+                        }
+                        var prevPage = new RectangleF(paneX + 166, py + showCount * 24 + 8, 70, 20);
+                        var nextPage = new RectangleF(prevPage.Right + 8, prevPage.Y, 70, 20);
+                        _renderer.FillRoundedRect(prevPage, 6, Color.FromArgb(26, 255, 255, 255));
+                        _renderer.FillRoundedRect(nextPage, 6, Color.FromArgb(26, 255, 255, 255));
+                        _renderer.DrawTextStr("< Prev", prevPage, 8.8f, true, contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                        _renderer.DrawTextStr("More >", nextPage, 8.8f, true, contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                        if (ControlVisible(prevPage)) _renderer.AddHitRegion("ls-fpp", prevPage, () => { _fontPickerScroll = Math.Max(0, _fontPickerScroll - 8); RenderNow(); });
+                        if (ControlVisible(nextPage)) _renderer.AddHitRegion("ls-fpn", nextPage, () => { _fontPickerScroll = Math.Min(Math.Max(0, fams.Length - showCount), _fontPickerScroll + 8); RenderNow(); });
+                    }
+                    py += boxH + 10.0f;
+                }
+            }
+
+            int[] weights = { 400, 600, 700, 900 };
+            int wIdx = Array.IndexOf(weights, cfg.FontWeight); if (wIdx < 0) wIdx = 2;
+            Segmented("Font weight", "Stroke thickness of lyrics", paneX, ref py, paneW,
+                new[] { "Regular", "Semi", "Bold", "Black" }, wIdx, "ls-wt", contentTheme,
+                idx => { cfg.FontWeight = weights[idx]; ChangedStudio(); });
+
+            FlatToggleRow("Italic style", "Slant lyric typography smoothly", paneX, ref py, paneW,
+                cfg.Italic, "ls-italic", contentTheme, 48.0f, true,
+                () => { cfg.Italic = !cfg.Italic; ChangedStudio(); });
+
+            Segmented("Text alignment", "Horizontal lyric anchoring", paneX, ref py, paneW,
+                new[] { "Left", "Center", "Right" }, Math.Clamp((int)cfg.Alignment, 0, 2), "ls-align", contentTheme,
+                idx => { cfg.Alignment = (LyricsAlignment)idx; ChangedStudio(); });
+
+            FlatSliderRow("Font size", "Base lyric size in points", $"{(int)cfg.FontSize} pt",
+                paneX, ref py, paneW, (cfg.FontSize - 18.0f) / 42.0f, "ls-fsz", contentTheme,
+                n => { cfg.FontSize = Math.Clamp(18.0f + MathF.Round(n * 42.0f), 18.0f, 60.0f); ChangedStudio(); });
+
+            FlatSliderRow("Active line zoom scale", "Magnification of active singing line", $"{cfg.ActiveScale:F2}x",
+                paneX, ref py, paneW, (cfg.ActiveScale - 1.0f) / 0.40f, "ls-scale", contentTheme,
+                n => { cfg.ActiveScale = Math.Clamp(1.0f + n * 0.40f, 1.0f, 1.40f); ChangedStudio(); });
+
+            FlatSliderRow("Letter spacing", "Extra horizontal tracking between characters", $"{cfg.LetterSpacing:F1} px",
+                paneX, ref py, paneW, cfg.LetterSpacing / 8.0f, "ls-lsp", contentTheme,
+                n => { cfg.LetterSpacing = Math.Clamp(MathF.Round(n * 80.0f) / 10.0f, 0.0f, 8.0f); ChangedStudio(); });
+
+            FlatSliderRow("Line spacing", "Vertical breathing room between lyric lines", $"{cfg.LineSpacing:F2}x",
+                paneX, ref py, paneW, (cfg.LineSpacing - 1.05f) / 1.15f, "ls-lnsp", contentTheme,
+                n => { cfg.LineSpacing = Math.Clamp(1.05f + n * 1.15f, 1.05f, 2.20f); ChangedStudio(); });
+
+            FlatSliderRow("Active glow radius", "Soft halo luminance behind active words", $"{(int)cfg.GlowRadius} px",
+                paneX, ref py, paneW, cfg.GlowRadius / 26.0f, "ls-glow", contentTheme,
+                n => { cfg.GlowRadius = Math.Clamp(MathF.Round(n * 26.0f), 0.0f, 26.0f); ChangedStudio(); });
+
+            FlatSliderRow("Text outline stroke", "Crisp outline around lyrics over bright backgrounds", $"{cfg.TextStrokeWidth:F1} px",
+                paneX, ref py, paneW, cfg.TextStrokeWidth / 3.5f, "ls-strk", contentTheme,
+                n => { cfg.TextStrokeWidth = Math.Clamp(MathF.Round(n * 35.0f) / 10.0f, 0.0f, 3.5f); ChangedStudio(); });
+
+            {
+                (int Argb, string Name)[] swatches =
+                {
+                    (0, "Adaptive"), (unchecked((int)0xFFFFFFFF), "White"), (unchecked((int)0xFFFFF04A), "Pop Gold"),
+                    (unchecked((int)0xFF66FFE8), "Cyber Mint"), (unchecked((int)0xFFFF88B8), "Rose"), (unchecked((int)0xFF8FB8FF), "Sky")
+                };
+                if (IsRowVisible(py, 36.0f))
+                {
+                    _renderer.DrawTextStr("Active text tint", new RectangleF(paneX, py + 4, 148, 24), 11.2f, true, contentTheme.TextPrimary);
+                    float sx = paneX + 160.0f;
+                    for (int si = 0; si < swatches.Length; ++si)
+                    {
+                        bool sel = cfg.ActiveColorArgb == swatches[si].Argb;
+                        Color c = swatches[si].Argb == 0 ? contentTheme.Accent : Color.FromArgb(swatches[si].Argb);
+                        var sr = new RectangleF(sx + si * 30.0f, py + 5.0f, 22.0f, 22.0f);
+                        _renderer.FillCircle(sr.X + 11, sr.Y + 11, sel ? 8.5f : 10.0f, c);
+                        if (sel) _renderer.DrawCircle(sr.X + 11, sr.Y + 11, 10.5f, Color.White, 1.6f);
+                        int capArgb = swatches[si].Argb;
+                        if (ControlVisible(sr))
+                            _renderer.AddHitRegion($"ls-col-{si}", sr, () => { cfg.ActiveColorArgb = capArgb; ChangedStudio(); });
+                    }
+                }
+                py += 40.0f;
+            }
+
+            FlatToggleRow("Show translated lyrics line", "Display secondary translated lyrics under main singing line when provided.",
+                paneX, ref py, paneW, cfg.ShowTranslation, "ls-trans", contentTheme, 56.0f, true,
+                () => { cfg.ShowTranslation = !cfg.ShowTranslation; ChangedStudio(); });
+
+            FlatToggleRow("Show romanization / phonetic guide", "Display romaji / pinyin pronunciation under non-Latin lyrics when available.",
+                paneX, ref py, paneW, cfg.ShowRomanization, "ls-roma", contentTheme, 56.0f, true,
+                () => { cfg.ShowRomanization = !cfg.ShowRomanization; ChangedStudio(); });
+
+            Section("EFFECTS & VISUAL SHADERS (SKSL)", paneX, ref py, contentTheme);
+            FlatToggleRow("Word/syllable karaoke sweep + long-note glow", "Progressively light up each word/syllable from TTML/YRC/ELRC with sustained glow lift.",
+                paneX, ref py, paneW, cfg.SyllableKaraokeEnabled, "ls-kar", contentTheme, 62.0f, true,
+                () => { cfg.SyllableKaraokeEnabled = !cfg.SyllableKaraokeEnabled; cfg.LongNoteGlowEnabled = cfg.SyllableKaraokeEnabled; ChangedStudio(); });
+
+            FlatSliderRow("Distance blur falloff", "Progressive depth-of-field blur on non-active lines", $"{cfg.DistanceBlurIntensity:F1}",
+                paneX, ref py, paneW, cfg.DistanceBlurIntensity / 12.0f, "ls-dblur", contentTheme,
+                n => { cfg.DistanceBlurIntensity = Math.Clamp(MathF.Round(n * 120.0f) / 10.0f, 0.0f, 12.0f); ChangedStudio(); });
+
+            FlatSliderRow("3D perspective fan curve", "Curved arc swing across distant lyric rows", $"{(int)(cfg.PerspectiveTiltFan * 100)}%",
+                paneX, ref py, paneW, cfg.PerspectiveTiltFan, "ls-fan", contentTheme,
+                n => { cfg.PerspectiveTiltFan = Math.Clamp(n, 0.0f, 1.0f); ChangedStudio(); });
+
+            FlatToggleRow("Adaptive chameleon album/wallpaper palette", "Automatically extract 4 gradient mesh colors from album cover or desktop wallpaper.",
+                paneX, ref py, paneW, cfg.ChameleonPaletteMode, "ls-cham", contentTheme, 60.0f, true,
+                () => { cfg.ChameleonPaletteMode = !cfg.ChameleonPaletteMode; ChangedStudio(); });
+
+            FlatSliderRow("Fluid shader speed", "Domain-warped gradient velocity (0.5x offscreen GPU pass)", $"{cfg.FluidSpeed:F2}x",
+                paneX, ref py, paneW, (cfg.FluidSpeed - 0.1f) / 2.9f, "ls-fspd", contentTheme,
+                n => { cfg.FluidSpeed = Math.Clamp(0.1f + n * 2.9f, 0.1f, 3.0f); ChangedStudio(); });
+
+            FlatSliderRow("Atmospheric fog & particles", "Drifting bokeh mist and particles shader intensity", $"{(int)(cfg.FogParticlesIntensity * 100)}%",
+                paneX, ref py, paneW, cfg.FogParticlesIntensity, "ls-fog", contentTheme,
+                n => { cfg.FogParticlesIntensity = Math.Clamp(n, 0.0f, 1.0f); ChangedStudio(); });
+
+            FlatToggleRow("Real-time WASAPI audio spectrum & beat pulse", "Demand-driven FFT spectrum bars & bass-reactive art pulse while playing.",
+                paneX, ref py, paneW, cfg.ShowAudioSpectrum, "ls-spec", contentTheme, 60.0f, true,
+                () => { cfg.ShowAudioSpectrum = !cfg.ShowAudioSpectrum; ChangedStudio(); });
+
+            FlatToggleRow("Retro CRT monitor shader", "Enable SkSL barrel curvature, scanlines, and RGB phosphor aperture mask.",
+                paneX, ref py, paneW, cfg.CrtEnabled, "ls-crt", contentTheme, 58.0f, true,
+                () => { cfg.CrtEnabled = !cfg.CrtEnabled; ChangedStudio(); });
+
+            FlatSliderRow("CRT curvature & scanline intensity", "Tube curve + horizontal scanline depth", $"{(int)(cfg.CrtScanlines * 100)}%",
+                paneX, ref py, paneW, cfg.CrtScanlines, "ls-crtscan", contentTheme,
+                n => { cfg.CrtScanlines = Math.Clamp(n, 0.0f, 1.0f); cfg.CrtCurvature = Math.Clamp(n * 0.28f, 0.0f, 0.28f); ChangedStudio(); });
+
+            FlatSliderRow("Pixelation grid", "Retro mosaic pixel block size (0 = smooth)", cfg.PixelateSize < 1.5f ? "Off" : $"{(int)cfg.PixelateSize} px",
+                paneX, ref py, paneW, cfg.PixelateSize / 16.0f, "ls-pix", contentTheme,
+                n => { cfg.PixelateSize = Math.Clamp(MathF.Round(n * 16.0f), 0.0f, 16.0f); ChangedStudio(); });
+
+            FlatSliderRow("Color palette quantization", "Bit-depth posterization (0 = full 24-bit color)", cfg.PaletteQuantizeLevels < 2 ? "Full" : $"{cfg.PaletteQuantizeLevels} lv",
+                paneX, ref py, paneW, cfg.PaletteQuantizeLevels / 32.0f, "ls-quant", contentTheme,
+                n => { int v = (int)MathF.Round(n * 32.0f); cfg.PaletteQuantizeLevels = v < 3 ? 0 : Math.Clamp(v, 3, 32); ChangedStudio(); });
+
+            Section("SMART AUTO-BEHAVIOR & BATTERY", paneX, ref py, contentTheme);
+            FlatToggleRow("Auto-hide floating canvas when paused", "Fades out and stops rendering completely when music is paused.",
+                paneX, ref py, paneW, cfg.HideWhenPaused, "ls-hpause", contentTheme, 56.0f, true,
+                () => { cfg.HideWhenPaused = !cfg.HideWhenPaused; ChangedStudio(); });
+
+            FlatToggleRow("Auto-pause during fullscreen games & locked screen", "0% GPU/CPU usage whenever DirectX/Vulkan fullscreen apps run or PC locks.",
+                paneX, ref py, paneW, cfg.PauseInFullscreenGames, "ls-hgame", contentTheme, 60.0f, true,
+                () => { cfg.PauseInFullscreenGames = !cfg.PauseInFullscreenGames; ChangedStudio(); });
+
+            FlatToggleRow("Battery saver mode (unplugged optimization)", "Automatically disables fog, particles, CRT shaders & WASAPI spectrum on battery.",
+                paneX, ref py, paneW, cfg.BatterySaverMode, "ls-bsave", contentTheme, 62.0f, true,
+                () => { cfg.BatterySaverMode = !cfg.BatterySaverMode; ChangedStudio(); });
+
+            FlatSliderRow("AC power max framerate", "Frame cap while plugged in", $"{cfg.MaxFpsAC} FPS",
+                paneX, ref py, paneW, (cfg.MaxFpsAC - 30.0f) / 114.0f, "ls-fpsac", contentTheme,
+                n => { cfg.MaxFpsAC = Math.Clamp((int)MathF.Round(30.0f + n * 114.0f), 30, 144); ChangedStudio(); });
+
+            FlatSliderRow("Battery max framerate", "Frame cap on battery power", $"{cfg.MaxFpsBattery} FPS",
+                paneX, ref py, paneW, (cfg.MaxFpsBattery - 15.0f) / 45.0f, "ls-fpsbat", contentTheme,
+                n => { cfg.MaxFpsBattery = Math.Clamp((int)MathF.Round(15.0f + n * 45.0f), 15, 60); ChangedStudio(); });
+            py += 16.0f;
         }
     }
 }

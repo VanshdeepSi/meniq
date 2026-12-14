@@ -493,6 +493,7 @@ namespace OpenPixel
             {
                 AuxiliaryWindows.HookDisplayReclamp(_state);
                 AuxiliaryWindows.RestorePinnedWidgets(_state);
+                LyricsWindowManager.SyncAll(_state);
                 if (_forceOnboarding || !_state.Settings.HasCompletedOnboarding)
                 {
                     _state.Settings.LastSeenVersion = AppVersion.Value;
@@ -2403,12 +2404,12 @@ namespace OpenPixel
             };
             int failed = 0;
 
-            bool Shot(string name, bool open, PanelId panel, bool playing)
+            bool Shot(string name, bool open, PanelId panel, bool playing, bool showLyrics = false)
             {
                 state.IslandOpen = open;
                 state.ActivePanel = panel;
                 state.PreviousPanel = panel;
-                state.ShowLyricsInIsland = false;
+                state.ShowLyricsInIsland = showLyrics;
                 state.ShowCalendarInIsland = false;
                 state.ShowDeckInIsland = false;
                 media.IsPlaying = playing;
@@ -2417,16 +2418,18 @@ namespace OpenPixel
                 state.PanelSpring.Snap(open ? 100.0f : 0.0f);
                 state.OpenSpring.Snap(open ? 100.0f : 0.0f);
                 state.FadeSpring.Snap(open ? 100.0f : 0.0f);
-                state.CardWidthSpring.Snap(open ? DipMetrics.CardW : DipMetrics.PillW);
-                state.CardHeightSpring.Snap(open ? ThemeSpec.GetExpandedHeight(panel) : DipMetrics.PillH);
+                state.CardWidthSpring.Snap(open ? (showLyrics ? 560.0f : DipMetrics.CardW) : DipMetrics.PillW);
+                state.CardHeightSpring.Snap(open ? (ThemeSpec.GetExpandedHeight(panel) + (showLyrics ? 140.0f : 0.0f)) : DipMetrics.PillH);
                 state.NotchSpring.Snap(100.0f);
 
-IslandTabsRenderer.ComputeCurrentIslandGeometry(state, 520, out float dl, out float dt, out float dw, out float dh, out _);
+                int frameW = showLyrics ? 588 : 520;
+                int frameH = showLyrics ? 344 : 290;
+                IslandTabsRenderer.ComputeCurrentIslandGeometry(state, frameW, out float dl, out float dt, out float dw, out float dh, out _);
                 Console.WriteLine($"HUD_SHOT {name} l={dl:F1} t={dt:F1} w={dw:F1} h={dh:F1}");
 
                 using var r = new LiquidGlassRenderer();
-                if (!r.BeginLayeredFrame(520, 290, 1.0f)) return false;
-                IslandTabsRenderer.RenderIslandFrame(r, state, new Rectangle(1000, 0, 520, 290), 520, 290, 1.0f, () => { }, _ => { });
+                if (!r.BeginLayeredFrame(frameW, frameH, 1.0f)) return false;
+                IslandTabsRenderer.RenderIslandFrame(r, state, new Rectangle(1000, 0, frameW, frameH), frameW, frameH, 1.0f, () => { }, _ => { });
                 r.EndLayeredFrame(IntPtr.Zero, new Point(1000, 0), 255);
                 return r.SaveSurfacePng(Path.Combine(dir, name + ".png"));
             }
@@ -2439,6 +2442,32 @@ IslandTabsRenderer.ComputeCurrentIslandGeometry(state, 520, out float dl, out fl
 
             if (!Shot("01-pill", false, PanelId.Music, true)) ++failed;
             if (!Shot("02-music-playing", true, PanelId.Music, true)) ++failed;
+            media.Lyrics.Clear();
+            media.Lyrics.Add(new LyricLine { TimestampSec = 58.0, EndSec = 61.5, Text = "Glass reflections on midnight rain" });
+            media.Lyrics.Add(new LyricLine
+            {
+                TimestampSec = 61.6, EndSec = 65.8,
+                Text = "Everything we want comes alive tonight",
+                Translation = "Every melody shimmers in the glass",
+                HasRealSyllables = true,
+                Syllables = new()
+                {
+                    new() { StartSec = 61.6, EndSec = 62.3, Text = "Every", StartIndex = 0 },
+                    new() { StartSec = 62.3, EndSec = 62.7, Text = "thing ", StartIndex = 5 },
+                    new() { StartSec = 62.7, EndSec = 63.1, Text = "we ", StartIndex = 11 },
+                    new() { StartSec = 63.1, EndSec = 63.6, Text = "want ", StartIndex = 14 },
+                    new() { StartSec = 63.6, EndSec = 64.2, Text = "comes ", StartIndex = 19 },
+                    new() { StartSec = 64.2, EndSec = 65.0, Text = "alive ", StartIndex = 25 },
+                    new() { StartSec = 65.0, EndSec = 65.8, Text = "tonight", StartIndex = 31 },
+                }
+            });
+            media.Lyrics.Add(new LyricLine { TimestampSec = 66.0, EndSec = 70.0, Text = "Floating softly across open skies" });
+            media.ActiveLyricIndex = 1;
+            media.LyricsProviderName = "AMLL TTML";
+            if (!Shot("02b-music-lyrics", true, PanelId.Music, true, showLyrics: true)) ++failed;
+            media.Lyrics.Clear();
+            media.ActiveLyricIndex = -1;
+            media.LyricsProviderName = "";
             if (!Shot("03-music-paused", true, PanelId.Music, false)) ++failed;
 
             // Frame 04 is the music card with the album-colour backdrop on, a state of
@@ -2495,6 +2524,40 @@ IslandTabsRenderer.ComputeCurrentIslandGeometry(state, 520, out float dl, out fl
                 s.TaskbarDateFormat = prevDateFmt;
             }
             catch { }
+
+            // Phase 4 Creative Lyrics Studio snapshots (Apple Liquid Glass Fullscreen, Retro CRT Preset, Floating Transparent Canvas)
+            try
+            {
+                var origLyrics = s.LyricsStudio;
+                s.LyricsStudio = new LyricsStudioSettings();
+                s.LyricsStudio.ApplyPreset(LyricsPresetId.AppleLiquidGlass);
+                using (var fsGlass = FullscreenLyricsForm.CreateForSnapshot(state))
+                {
+                    fsGlass.SaveSnapshotPng(Path.Combine(dir, "18-lyrics-studio-glass.png"), 1280, 720, 4.1f);
+                }
+                s.LyricsStudio.ApplyPreset(LyricsPresetId.RetroCrtSynth);
+                using (var fsCrt = FullscreenLyricsForm.CreateForSnapshot(state))
+                {
+                    fsCrt.SaveSnapshotPng(Path.Combine(dir, "19-lyrics-studio-crt.png"), 1280, 720, 4.1f);
+                }
+                s.LyricsStudio.ApplyPreset(LyricsPresetId.AppleLiquidGlass);
+                s.LyricsStudio.FloatingLayout = LyricsLayoutTemplate.CompactStrip;
+                bool okFloat = FloatingLyricsForm.SaveTestSnapshotPng(state, Path.Combine(dir, "20-lyrics-floating.png"), 540, 210);
+                Console.WriteLine($"LYRICS_FLOATING_SNAP ok={okFloat}");
+                s.LyricsStudio = origLyrics;
+
+                var prevCat = state.ActiveSettingsCat;
+                state.ActiveSettingsCat = SettingsCategory.Lyrics;
+                using (var sw = new SettingsWindow(state, null))
+                {
+                    sw.Show();
+                    sw.RenderNow();
+                    sw.SaveSnapshotPng(Path.Combine(dir, "21-settings-lyrics.png"));
+                    sw.Hide();
+                }
+                state.ActiveSettingsCat = prevCat;
+            }
+            catch (Exception ex) { Console.WriteLine("LYRICS_SNAP_ERR: " + ex); }
 
             Console.WriteLine($"HUD_FONT geist={OpenPixel.Rendering.UiFonts.IsGeist} scale={OpenPixel.Rendering.UiFonts.SizeScaleFactor} mono={OpenPixel.Rendering.UiFonts.MonoFamilyName}");
             Console.WriteLine($"HUD_TEST dir={Path.GetFullPath(dir)} shots={4 + panels.Length - failed} failed={failed}");
@@ -3370,6 +3433,29 @@ IslandTabsRenderer.ComputeCurrentIslandGeometry(state, 520, out float dl, out fl
                 catch { hoverOk = false; }
                 Check("Taskbar Hover Preview & DWM Thumbnail cleanup (0 leaked thumbnail handles on dismiss)", hoverOk && cleanZeroLeak);
             }
+
+            // Phase 4 Creative Lyrics Studio: TTML/YRC/ELRC syllable parsers + SkiaSharp/SkSL rendering
+            string ttmlSample = @"<?xml version=""1.0"" encoding=""utf-8""?>
+<tt xmlns=""http://www.w3.org/ns/ttml"" xmlns:ttm=""http://www.w3.org/ns/ttml#metadata"">
+  <body><div><p begin=""00:01.000"" end=""00:04.200"" ttm:agent=""v1""><span begin=""00:01.000"" end=""00:02.000"">Hel</span><span begin=""00:02.000"" end=""00:03.200"">lo </span><span begin=""00:03.200"" end=""00:04.200"">World</span><span ttm:role=""x-translation"">Bonjour Monde</span></p></div></body>
+</tt>";
+            var ttmlLines = LyricsParser.ParseAuto(ttmlSample);
+            var yrcLines = LyricsParser.ParseAuto("[1000,2500](1000,800,0)Sky(1800,900,0)line");
+            var elrcLines = LyricsParser.ParseAuto("[00:02.00]<00:02.00>Glow <00:02.80>Bright");
+            bool parserOk = ttmlLines.Count == 1 && ttmlLines[0].HasRealSyllables && ttmlLines[0].Syllables.Count == 3 &&
+                            ttmlLines[0].Translation == "Bonjour Monde" &&
+                            yrcLines.Count == 1 && yrcLines[0].Syllables.Count == 2 &&
+                            elrcLines.Count == 1 && elrcLines[0].Syllables.Count == 2;
+            bool skiaStudioOk = false;
+            try
+            {
+                using var studioForm = FullscreenLyricsForm.CreateForSnapshot(state);
+                string testPng = Path.Combine(Path.GetTempPath(), "openpixel-studio-check.png");
+                skiaStudioOk = studioForm.SaveSnapshotPng(testPng, 640, 360, 4.0f) && File.Exists(testPng);
+                try { File.Delete(testPng); } catch { }
+            }
+            catch { skiaStudioOk = false; }
+            Check("Creative Lyrics Studio: TTML/YRC/ELRC syllable parsing + SkiaSharp/SkSL render OK", parserOk && skiaStudioOk);
             using (var startProbe = new StartMenuForm(state))
             {
                 bool startOk = true;
