@@ -79,7 +79,7 @@ namespace OpenPixel.Services
 
     /// <summary>
     /// Built-in lightweight WebP wallpaper extractor & 1-click Desktop Templates engine
-    /// storing normalized resolution-independent templates in %LOCALAPPDATA%\AuraDesk\templates\.
+    /// storing normalized resolution-independent templates in %LOCALAPPDATA%\meniq\templates\.
     /// </summary>
     public static class DesktopTemplateService
     {

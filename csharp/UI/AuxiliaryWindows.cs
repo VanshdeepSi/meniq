@@ -1537,9 +1537,13 @@ namespace OpenPixel.UI
 
         protected override void WndProc(ref Message m)
         {
+            const int WM_DISPLAYCHANGE = 0x007E;
             if (m.Msg == WM_POWERBROADCAST && m.WParam.ToInt32() == PBT_APMPOWERSTATUSCHANGE)
             {
+                PowerAndDisplayProfile.EnsureZeroEcoQoSThrottling();
                 WindowsSystemHooks.RefreshBatteryState(_state, allowToast: true);
+                PowerAndDisplayProfile.RefreshDisplayRefreshRate(_state);
+                _animTimer.Interval = PowerAndDisplayProfile.GetAdaptiveTimerIntervalMs(_state);
                 _paintPending = true;
                 WakeTaskbarAnimation();
                 if (IsHandleCreated && !IsDisposed)
@@ -1551,6 +1555,13 @@ namespace OpenPixel.UI
                             _hoverPopup.RefreshBattery(_state);
                     }));
                 }
+            }
+            else if (m.Msg == WM_DISPLAYCHANGE)
+            {
+                PowerAndDisplayProfile.RefreshDisplayRefreshRate(_state);
+                _animTimer.Interval = PowerAndDisplayProfile.GetAdaptiveTimerIntervalMs(_state);
+                _paintPending = true;
+                WakeTaskbarAnimation();
             }
             base.WndProc(ref m);
         }
@@ -2275,10 +2286,11 @@ namespace OpenPixel.UI
                                MathF.Abs(_waveAmp - _waveTargetAmp) >= 0.02f ||
                                _draggingPinActive;
             var settledCaptureRect = new Rectangle(x, monitor.Bottom - physH - BottomMargin, physW, physH);
+            bool onBattery = PowerAndDisplayProfile.IsBatteryLowPowerActive(_state);
             SKImage backdropImg = _backdropCache.GetBackdropImage(
                 settledCaptureRect, physW, physH, logicalW, logicalH, tbScale, notchR, FlarePad,
                 _state.Settings.Theme, MathF.Max(8.0f, _state.Settings.GlassBlurRadius),
-                _tbIsFullscreen, isAnimating || dockHovered, out bool usedLiveGlass);
+                _tbIsFullscreen, isAnimating || dockHovered, onBattery, out bool usedLiveGlass);
 
             if (backdropImg != null)
             {

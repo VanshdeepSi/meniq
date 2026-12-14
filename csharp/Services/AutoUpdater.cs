@@ -6,7 +6,7 @@ using OpenPixel.Core;
 namespace OpenPixel.Services
 {
     /// <summary>
-    /// Version metadata holder for AuraDesk.
+    /// Version metadata holder for meniq.
     /// Upstream GitHub Releases OTA auto-updating is permanently disabled so
     /// external releases can never overwrite this private personal build.
     /// </summary>
@@ -20,7 +20,7 @@ namespace OpenPixel.Services
 
         private static string UpdateDataRoot => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AuraDesk");
+            "meniq");
 
         public static void ShowInstalledUpdateNotice(GlobalAppState state)
         {

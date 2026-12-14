@@ -3625,6 +3625,7 @@ namespace OpenPixel.Services
                     isDesktopOrShellClass ||
                     isDesktopContextMenu ||
                     isExplorerDesktop ||
+                    fgExe.Equals("meniq.exe", StringComparison.OrdinalIgnoreCase) ||
                     fgExe.Equals("AuraDesk.exe", StringComparison.OrdinalIgnoreCase) ||
                     fgExe.Equals("OpenPixel.exe", StringComparison.OrdinalIgnoreCase) ||
                     fgExe.Equals("OpenPixelUltimate.exe", StringComparison.OrdinalIgnoreCase) ||
@@ -3642,6 +3643,7 @@ namespace OpenPixel.Services
                 }
                 else if (isOwnProcess || isDesktopContextMenu || isExplorerDesktop ||
                          fgClass == "Shell_TrayWnd" || fgClass == "Shell_SecondaryTrayWnd" ||
+                         fgExe.Equals("meniq.exe", StringComparison.OrdinalIgnoreCase) ||
                          fgExe.Equals("AuraDesk.exe", StringComparison.OrdinalIgnoreCase) ||
                          fgExe.Equals("OpenPixel.exe", StringComparison.OrdinalIgnoreCase) ||
                          fgExe.Equals("OpenPixelUltimate.exe", StringComparison.OrdinalIgnoreCase))
@@ -3927,7 +3929,8 @@ namespace OpenPixel.Services
         {
             if (string.IsNullOrWhiteSpace(appOrPath)) return true;
             string name = Path.GetFileName(appOrPath);
-            if (name.Equals("AuraDesk.exe", StringComparison.OrdinalIgnoreCase) ||
+            if (name.Equals("meniq.exe", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("AuraDesk.exe", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("OpenPixel.exe", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("OpenPixelUltimate.exe", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase) ||
@@ -4830,6 +4833,26 @@ namespace OpenPixel.Services
                     }
                 }
             }
+            MeniqLinkProtocol.BroadcastSnapshot(state, "clipboard");
+        }
+
+        internal static void RecordPhoneClipboardText(GlobalAppState state, string text, long nowMs)
+        {
+            if (state == null || string.IsNullOrWhiteSpace(text)) return;
+            string t = text.Trim();
+            _lastClipboardSignature = "TXT:" + t;
+            bool isLink = t.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                          t.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+            InsertClipboardEntry(state, new ClipboardEntry
+            {
+                Id = nowMs,
+                Category = isLink ? ClipboardCategory.Links : ClipboardCategory.Text,
+                Text = t,
+                Preview = t.Length > 72 ? t.Substring(0, 72) : t,
+                SourceInfo = "iPhone",
+                IsCurrent = true,
+                TimestampMs = nowMs
+            });
         }
 
         private static void RunClipboardOcrAsync(GlobalAppState state, ClipboardEntry entry, string imgPath)
@@ -4898,6 +4921,7 @@ namespace OpenPixel.Services
                     added++;
                 }
             }
+            if (added > 0) MeniqLinkProtocol.BroadcastSnapshot(state, "shelf");
             return added;
         }
 

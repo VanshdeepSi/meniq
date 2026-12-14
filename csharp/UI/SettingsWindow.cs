@@ -163,8 +163,8 @@ namespace OpenPixel.UI
         private static readonly SearchSettingItem[] SearchCatalog =
         {
             // General
-            new("Language", "Choose the display language for AuraDesk", SettingsCategory.General, "language locale english spanish french german"),
-            new("Run at startup", "Start AuraDesk automatically when signing in to Windows", SettingsCategory.General, "startup boot autostart launch windows login"),
+            new("Language", "Choose the display language for meniq", SettingsCategory.General, "language locale english spanish french german"),
+            new("Run at startup", "Start meniq automatically when signing in to Windows", SettingsCategory.General, "startup boot autostart launch windows login"),
             new("Draw with the processor", "Software rendering fallback if GPU driver causes black box or flicker", SettingsCategory.General, "cpu processor software render black box flicker gpu"),
             new("Easy Snap (Window Zones)", "Drag any window + hold Shift to snap into custom per-monitor zones", SettingsCategory.General, "easy snap window zones tiling shift layout spacing gap"),
 
@@ -172,7 +172,7 @@ namespace OpenPixel.UI
             new("Shape (Island / Notch)", "Floating island or notch joined to the top edge", SettingsCategory.Appearance, "shape island notch pill style"),
             new("Size & Open size", "Adjust the resting pill size and expanded open notch size", SettingsCategory.Appearance, "size pill open width height scale"),
             new("Idle length & Idle width", "Customize the length and thickness of the slim idle strip (or hide it)", SettingsCategory.Appearance, "idle length width thickness slim line hidden bar"),
-            new("Font size", "Scale text across AuraDesk (80% – 140%)", SettingsCategory.Appearance, "font size text scale bigger smaller readability"),
+            new("Font size", "Scale text across meniq (80% – 140%)", SettingsCategory.Appearance, "font size text scale bigger smaller readability"),
             new("Motion speed", "Fluid, balanced, or battery saver spring animations", SettingsCategory.Appearance, "motion animation speed fluid balanced battery"),
             new("Theme & Surface (Liquid Glass / Acrylic)", "Switch between Liquid Glass, Candy Glass, Acrylic, Pure Black, Soft themes", SettingsCategory.Appearance, "theme surface liquid glass acrylic candy frosted dark light rose lavender peach sakura"),
             new("Glass blur", "Adjust Liquid Glass & Acrylic backdrop blur intensity", SettingsCategory.Appearance, "glass blur radius transparency frosted"),
@@ -200,7 +200,7 @@ namespace OpenPixel.UI
             new("Excluded notification apps", "Block notifications from specific apps (Discord, Chrome, Slack...)", SettingsCategory.Panels, "exclude block mute apps notifications"),
 
             // Taskbar
-            new("AuraDesk bottom taskbar", "Custom Liquid Glass taskbar with Start, pinned apps, tray overflow & clock", SettingsCategory.Taskbar, "taskbar bottom bar dock tray overflow arrow"),
+            new("meniq bottom taskbar", "Custom Liquid Glass taskbar with Start, pinned apps, tray overflow & clock", SettingsCategory.Taskbar, "taskbar bottom bar dock tray overflow arrow"),
             new("Auto-hide taskbar when maximized", "Hide custom taskbar behind maximized windows", SettingsCategory.Taskbar, "taskbar auto hide maximized"),
             new("Show on every monitor & Window previews", "Multi-monitor taskbar, per-screen apps, hover previews, Win+1-9 shortcuts", SettingsCategory.Taskbar, "taskbar monitor previews win number shortcut"),
             new("Show battery percentage next to icon", "Display exact battery percentage inline beside the taskbar battery indicator", SettingsCategory.Taskbar, "battery percentage inline taskbar power clock date format"),
@@ -229,7 +229,7 @@ namespace OpenPixel.UI
             new("Stream chat drawer & OBS recording pill", "Movable Twitch/YouTube chat overlay and live OBS recording timer", SettingsCategory.Streaming, "stream twitch youtube chat obs recording"),
 
             // Gaming
-            new("Fullscreen game overlay & FPS strip", "Show compact telemetry/FPS strip or hide AuraDesk completely in games", SettingsCategory.Gaming, "gaming fps overlay fullscreen strip"),
+            new("Fullscreen game overlay & FPS strip", "Show compact telemetry/FPS strip or hide meniq completely in games", SettingsCategory.Gaming, "gaming fps overlay fullscreen strip"),
 
             // AI Agents
             new("Coding agent monitor (AI tokens)", "Track Claude Code, Codex, and Antigravity live & all-time token usage", SettingsCategory.AiAgents, "ai agents claude codex antigravity tokens usage tracker"),
@@ -241,7 +241,7 @@ namespace OpenPixel.UI
 
             // Shortcuts
             new("Quick Start launcher (Alt + Space)", "Raycast-style Rust command palette for apps, math, units & clipboard", SettingsCategory.Keys, "quick start raycast launcher alt space calculator"),
-            new("Global shortcuts", "Customize keyboard hotkeys for AuraDesk actions", SettingsCategory.Keys, "shortcuts hotkeys keybindings keyboard"),
+            new("Global shortcuts", "Customize keyboard hotkeys for meniq actions", SettingsCategory.Keys, "shortcuts hotkeys keybindings keyboard"),
 
             // Accessibility
             new("Higher contrast & Reduce motion", "Stronger borders, snap transitions without spring bounce, notice duration", SettingsCategory.Accessibility, "accessibility contrast reduce motion notice duration"),
@@ -282,7 +282,7 @@ namespace OpenPixel.UI
             _onSettingsChanged = onSettingsChanged;
             _onOpenIslandPreview = onOpenIslandPreview;
             _onOpenOnboarding = onOpenOnboarding;
-            Text = $"AuraDesk {AutoUpdater.CurrentVersion} Settings";
+            Text = $"meniq {AutoUpdater.CurrentVersion} Settings";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             try { Icon = BrandLogo.WindowIcon() ?? System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? ""); } catch { }
@@ -969,9 +969,9 @@ namespace OpenPixel.UI
                     }
                 }
 
-                // Top chrome bar: brand mark badge + bold AuraDesk + mono version + close X
+                // Top chrome bar: brand mark badge + bold meniq + mono version + close X
                 DrawTopBarBadge(new RectangleF(18, 12, 22, 22));
-                _renderer.DrawTextStr("AuraDesk", new RectangleF(48, 10, 96, 26), 13.0f, true, Color.FromArgb(255, 245, 245, 247));
+                _renderer.DrawTextStr("meniq", new RectangleF(48, 10, 96, 26), 13.0f, true, Color.FromArgb(255, 245, 245, 247));
                 _renderer.DrawTextStr(AppVersionString, new RectangleF(134, 12, 92, 24), 9.0f, false, Color.FromArgb(255, 120, 120, 126), mono: true);
 
                 var closeBtn = new RectangleF(LW - 38, 10, 26, 26);
@@ -1364,7 +1364,7 @@ namespace OpenPixel.UI
                         _renderer.DrawTextStr("Font", new RectangleF(paneX + 16, cy + 4, paneW - 32, 20), 11.4f, true, contentTheme.TextPrimary);
                         cy += 24.0f;
                         _renderer.DrawTextStr(
-                            "The letters the island, the taskbar and this window write in. Every one writes all of AuraDesk's languages; numbers keep their own even-width font.",
+                            "The letters the island, the taskbar and this window write in. Every one writes all of meniq's languages; numbers keep their own even-width font.",
                             new RectangleF(paneX + 16, cy, paneW - 32, 34), 9.4f, false, contentTheme.TextMuted, noWrap: false);
                         cy += 38.0f;
                         var fontBox = new RectangleF(paneX + 16, cy, Math.Min(paneW - 32, 360.0f), 68.0f);
@@ -1498,7 +1498,7 @@ namespace OpenPixel.UI
                                 WindowsSystemHooks.ApplyDemoMusicMockup(_state);
                                 NotifyChanged();
                             });
-                        ToggleCard("Hide from screenshots and recordings", "Optional privacy mode: hides AuraDesk windows from screenshots, OBS, and screen shares when enabled (off by default).", paneX, ref py, paneW,
+                        ToggleCard("Hide from screenshots and recordings", "Optional privacy mode: hides meniq windows from screenshots, OBS, and screen shares when enabled (off by default).", paneX, ref py, paneW,
                             s.HideFromScreenshots, "hideshots", cardBg, hairline, contentTheme, () =>
                             {
                                 s.HideFromScreenshots = !s.HideFromScreenshots;
@@ -1722,7 +1722,7 @@ namespace OpenPixel.UI
                         Section("GENERAL", paneX, ref py, contentTheme);
                         FlatToggleRow(
                             "Run at startup",
-                            "Start AuraDesk when you sign in to Windows.",
+                            "Start meniq when you sign in to Windows.",
                             paneX, ref py, paneW, s.LaunchAtStartup, "startup", contentTheme, 58.0f, true,
                             () =>
                             {
@@ -1733,7 +1733,7 @@ namespace OpenPixel.UI
 
                         FlatToggleRow(
                             "Draw with the processor",
-                            "If a black box shows around the island, or it flickers, your graphics card's driver is the likely cause: the processor draws AuraDesk instead. It uses a little more of the processor. Takes effect the next time AuraDesk starts (quit it from the tray and open it again).",
+                            "If a black box shows around the island, or it flickers, your graphics card's driver is the likely cause: the processor draws meniq instead. It uses a little more of the processor. Takes effect the next time meniq starts (quit it from the tray and open it again).",
                             paneX, ref py, paneW, s.DrawWithProcessor, "cpu", contentTheme, 96.0f, true,
                             () => { s.DrawWithProcessor = !s.DrawWithProcessor; NotifyChanged(); });
 
@@ -1845,10 +1845,10 @@ namespace OpenPixel.UI
 
                     case SettingsCategory.Taskbar:
                     {
-                        Section("AURADESK TASKBAR", paneX, ref py, contentTheme);
+                        Section("MENIQ TASKBAR", paneX, ref py, contentTheme);
                         FlatToggleRow(
-                            "AuraDesk taskbar",
-                            "A notch along the bottom of your main screen in place of Windows' taskbar, in the island's look: Start, your pinned and open apps, the song playing and the timer, the tray, quick settings and the clock. Right-click an app to pin it. Windows' taskbar comes back as it was when you turn this off or AuraDesk closes.",
+                            "meniq taskbar",
+                            "A notch along the bottom of your main screen in place of Windows' taskbar, in the island's look: Start, your pinned and open apps, the song playing and the timer, the tray, quick settings and the clock. Right-click an app to pin it. Windows' taskbar comes back as it was when you turn this off or meniq closes.",
                             paneX, ref py, paneW, s.BottomTaskbarEnabled, "tb-master", contentTheme, 108.0f, true,
                             () =>
                             {
@@ -1882,7 +1882,7 @@ namespace OpenPixel.UI
 
                         FlatToggleRow(
                             "Hide over maximized windows",
-                            "Maximized windows get the whole screen, and AuraDesk's taskbar steps aside while one is in front. Push the pointer to the bottom edge to bring it back. Off, windows stop above the taskbar.",
+                            "Maximized windows get the whole screen, and meniq's taskbar steps aside while one is in front. Push the pointer to the bottom edge to bring it back. Off, windows stop above the taskbar.",
                             paneX, ref py, paneW, s.TaskbarAutoHideMaximized, "tb-autohide", contentTheme, 82.0f, tbOn,
                             () =>
                             {
@@ -1904,7 +1904,7 @@ namespace OpenPixel.UI
 
                         FlatToggleRow(
                             "Windows key + number opens the taskbar's apps",
-                            "Win+1 to Win+9, and Win+0, bring forward the app at that place on AuraDesk's taskbar.",
+                            "Win+1 to Win+9, and Win+0, bring forward the app at that place on meniq's taskbar.",
                             paneX, ref py, paneW, s.TaskbarWinNumberHotkeys, "tb-winnum", contentTheme, 68.0f, tbOn,
                             () =>
                             {
@@ -1991,7 +1991,7 @@ namespace OpenPixel.UI
                             AccentButton("+ Add app", paneX + paneW - 108, py + 2, 108, contentTheme, () =>
                             {
                                 string app = TextPromptForm.Ask("Exclude notification app",
-                                    "Enter the app name to mute in AuraDesk notifications (e.g. Discord, Slack, Chrome):", "");
+                                    "Enter the app name to mute in meniq notifications (e.g. Discord, Slack, Chrome):", "");
                                 if (!string.IsNullOrWhiteSpace(app))
                                 {
                                     string clean = app.Trim();
@@ -2263,7 +2263,7 @@ namespace OpenPixel.UI
                     case SettingsCategory.Gaming:
                     {
                         Section("FULLSCREEN GAME OVERLAY", paneX, ref py, contentTheme);
-                        ToggleCard("Enable game overlay", "Off hides AuraDesk completely in fullscreen games", paneX, ref py, paneW,
+                        ToggleCard("Enable game overlay", "Off hides meniq completely in fullscreen games", paneX, ref py, paneW,
                             s.GameOverlayMasterEnabled, "overlay", cardBg, hairline, contentTheme, () =>
                             {
                                 s.GameOverlayMasterEnabled = !s.GameOverlayMasterEnabled;
@@ -2339,6 +2339,99 @@ namespace OpenPixel.UI
 
                     case SettingsCategory.Tools:
                     {
+                        Section("MENIQ LINK (IPHONE, CLIPBOARD & FILES)", paneX, ref py, contentTheme);
+                        LocalNetworkServers.DetectPrivateNetworkAndLocalIp(_state);
+                        LocalNetworkServers.EnsurePhoneLinkToken(_state);
+                        int linkPort = _state.ActiveLinkPort > 0 ? _state.ActiveLinkPort : (s.PcDeckPort > 0 ? s.PcDeckPort : 47821);
+                        if (_state.FirewallBlockedPort < 0)
+                            MeniqTunnelAndFirewall.CheckFirewallAsync(_state, linkPort);
+
+                        string linkUrl = LocalNetworkServers.BuildPhoneLinkUrl(_state);
+                        string activeAdapter = string.IsNullOrEmpty(_state.SelectedAdapterLabel) ? "No LAN/USB adapter" : _state.SelectedAdapterLabel;
+                        int wsCount = _state.ConnectedWsClients;
+                        string linkStatus = !string.IsNullOrEmpty(_state.TunnelPublicUrl)
+                            ? $"HTTPS Tunnel Active · {wsCount} connected"
+                            : wsCount > 0
+                                ? $"iPhone Connected ({wsCount}) · {activeAdapter}"
+                                : $"Waiting for Scan · {activeAdapter}";
+
+                        Card(py, 212.0f, paneX, paneW, cardBg, hairline);
+                        _renderer.DrawQrCode(linkUrl, paneX + 16, py + 16, 156, Color.FromArgb(255, 12, 12, 14), Color.FromArgb(255, 240, 239, 236));
+                        float mlX = paneX + 188;
+                        float mlW = paneW - 204;
+                        _renderer.DrawTextStr(linkStatus, new RectangleF(mlX, py + 14, mlW, 18), 9.6f, true, wsCount > 0 || !string.IsNullOrEmpty(_state.TunnelPublicUrl) ? Color.FromArgb(255, 118, 224, 158) : contentTheme.Accent, mono: true);
+                        _renderer.DrawTextStr("Scan with iPhone Camera for instant copy-paste & file drop", new RectangleF(mlX, py + 34, mlW, 18), 10.2f, false, contentTheme.TextPrimary);
+                        _renderer.DrawTextStr(linkUrl, new RectangleF(mlX, py + 54, mlW, 32), 8.6f, false, contentTheme.TextMuted, mono: true, noWrap: false);
+                        _renderer.DrawTextStr($"Drops auto-save to Downloads\\meniq-drop · Shelf sync ON", new RectangleF(mlX, py + 86, mlW, 18), 8.8f, false, contentTheme.TextFaint);
+
+                        float btnW = Math.Min(138.0f, (mlW - 12.0f) * 0.5f);
+                        string adapterBtnTxt = _state.NetworkAdapters.Count > 1
+                            ? $"Switch Net ({_state.NetworkAdapters.Count})"
+                            : "Refresh Net";
+                        SmallButton(adapterBtnTxt, mlX, py + 110, btnW, contentTheme, () =>
+                        {
+                            LocalNetworkServers.CycleSelectedNetworkAdapter(_state);
+                            int np = _state.ActiveLinkPort > 0 ? _state.ActiveLinkPort : 47821;
+                            MeniqTunnelAndFirewall.CheckFirewallAsync(_state, np, force: true);
+                            RenderNow();
+                        });
+                        string tunnelBtnTxt = s.HostelTunnelEnabled
+                            ? (_state.TunnelConnecting ? "Tunneling..." : "Tunnel: ON")
+                            : "Hostel HTTPS";
+                        SmallButton(tunnelBtnTxt, mlX + btnW + 8, py + 110, btnW, contentTheme, () =>
+                        {
+                            s.HostelTunnelEnabled = !s.HostelTunnelEnabled;
+                            if (s.HostelTunnelEnabled) MeniqTunnelAndFirewall.StartTunnelAsync(_state);
+                            else MeniqTunnelAndFirewall.StopTunnel(_state);
+                            NotifyChanged();
+                            RenderNow();
+                        });
+
+                        SmallButton("Copy URL", mlX, py + 146, btnW, contentTheme, () =>
+                        {
+                            try { Clipboard.SetText(linkUrl); } catch { }
+                            lock (_state.SyncRoot)
+                            {
+                                long nowMs = ConfigManager.GetTickMs();
+                                _state.ToastPopupType = TopPopupType.Notice;
+                                _state.ToastTitle = "Copied";
+                                _state.ToastSubtitle = "meniq Link URL copied";
+                                _state.ToastAppName = "meniq Link";
+                                _state.ToastAccent = Color.FromArgb(255, 43, 228, 234);
+                                _state.ToastIsReminder = false;
+                                _state.ToastStartMs = nowMs;
+                                _state.ToastExpireMs = nowMs + 2800;
+                                _state.ToastActive = true;
+                            }
+                            WindowsSystemHooks.RequestUiWake();
+                            RenderNow();
+                        });
+                        SmallButton("Reset Token", mlX + btnW + 8, py + 146, btnW, contentTheme, () =>
+                        {
+                            LocalNetworkServers.RegeneratePhoneLinkToken(_state);
+                            NotifyChanged();
+                            RenderNow();
+                        });
+                        py += 220.0f;
+
+                        if (_state.FirewallBlockedPort > 0 && string.IsNullOrEmpty(_state.TunnelPublicUrl))
+                        {
+                            int blockedPort = _state.FirewallBlockedPort;
+                            var fwRect = new RectangleF(paneX, py, paneW, 38.0f);
+                            bool fwHov = _renderer.IsHovered(fwRect, _mouseX, _mouseY);
+                            _renderer.FillRoundedRect(fwRect, 10.0f, Color.FromArgb(fwHov ? 52 : 34, 245, 178, 66));
+                            _renderer.DrawRoundedRect(fwRect, 10.0f, Color.FromArgb(145, 245, 178, 66), 1.0f);
+                            _renderer.DrawTextStr($"Windows Firewall is blocking port {blockedPort} — Click to allow meniq Link",
+                                new RectangleF(paneX + 14, py, paneW - 28, 38.0f), 9.8f, true, Color.FromArgb(255, 255, 212, 128));
+                            if (ControlVisible(fwRect))
+                                _renderer.AddHitRegion("fw-allow-link", fwRect, () =>
+                                {
+                                    MeniqTunnelAndFirewall.RequestAllowFirewallPort(_state, blockedPort);
+                                    RenderNow();
+                                });
+                            py += 46.0f;
+                        }
+
                         Section("PC DECK & PHONE APP", paneX, ref py, contentTheme);
                         string deckDesc = _state.IsNetworkPrivate
                             ? $"Private Wi-Fi \u00B7 {_state.LocalPrivateIp}:{s.PcDeckTlsPort} \u00B7 code {_state.ActivePairingCode}"
@@ -2364,7 +2457,7 @@ namespace OpenPixel.UI
                             float deckTextW = paneW - 196;
                             _renderer.DrawTextStr($"Pairing code \u00B7 2 min", new RectangleF(deckTextX, py + 16, deckTextW, 16), 9.0f, true, contentTheme.TextFaint, mono: true);
                             _renderer.DrawTextStr(_state.ActivePairingCode, new RectangleF(deckTextX, py + 32, deckTextW, 30), 19.0f, true, contentTheme.Accent, mono: true);
-                            _renderer.DrawTextStr("Scan with OpenPixel Deck on the same Wi-Fi", new RectangleF(deckTextX, py + 64, deckTextW, 18), 10.0f, false, contentTheme.TextMuted);
+                            _renderer.DrawTextStr("Scan with meniq / OpenPixel Deck on the same Wi-Fi", new RectangleF(deckTextX, py + 64, deckTextW, 18), 10.0f, false, contentTheme.TextMuted);
                             _renderer.DrawTextStr($"TLS pinned \u00B7 {_state.PairedDeckDevices.Count} phone(s)", new RectangleF(deckTextX, py + 82, deckTextW, 18), 9.5f, false, contentTheme.TextFaint);
 
                             SmallButton("New code", deckTextX, py + 106, 96, contentTheme, () =>
@@ -2495,7 +2588,7 @@ namespace OpenPixel.UI
                         Section("QUICK START (RAYCAST-STYLE LAUNCHER)", paneX, ref py, contentTheme);
                         FlatToggleRow(
                             "Enable Quick Start",
-                            "Rust-accelerated instant app launcher, calculator, unit converter, clipboard search, and window commands following your AuraDesk theme. Default shortcut: Alt + Space.",
+                            "Rust-accelerated instant app launcher, calculator, unit converter, clipboard search, and window commands following your meniq theme. Default shortcut: Alt + Space.",
                             paneX, ref py, paneW, s.QuickStartEnabled, "qs-enable", contentTheme, 74.0f, true,
                             () =>
                             {
@@ -2545,13 +2638,15 @@ namespace OpenPixel.UI
 
                     case SettingsCategory.About:
                     {
-                        Section($"AURADESK {AutoUpdater.CurrentVersion}", paneX, ref py, contentTheme);
-                        float aboutH = CardHeight(26.0f, 56.0f, 42.0f);
+                        Section($"MENIQ {AutoUpdater.CurrentVersion}", paneX, ref py, contentTheme);
+                        float aboutH = CardHeight(26.0f, 56.0f, 42.0f) + 64.0f;
                         Card(py, aboutH, paneX, paneW, cardBg, hairline);
                         float cy = py + 16.0f;
-                        _renderer.DrawTextStr("AuraDesk for Windows 10 & 11", new RectangleF(paneX + 16, cy, paneW - 32, 24), 13.0f, true, contentTheme.TextPrimary);
+                        BrandLogo.DrawWordmark(_renderer.G, new RectangleF(paneX + 16, cy, 132, 54));
+                        cy += 62.0f;
+                        _renderer.DrawTextStr("meniq for Windows 10 & 11", new RectangleF(paneX + 16, cy, paneW - 32, 24), 13.0f, true, contentTheme.TextPrimary);
                         cy += 26.0f;
-                        _renderer.DrawTextStr("Zero accounts, zero telemetry, zero ads. Inter typeface by Rasmus Andersson (OFL).\nPrivate Desktop Suite Edition (OTA auto-updates disabled).", new RectangleF(paneX + 16, cy, paneW - 32, 44), 10.5f, false, contentTheme.TextMuted, noWrap: false);
+                        _renderer.DrawTextStr("Zero accounts, zero telemetry, zero ads. Inter typeface by Rasmus Andersson (OFL).\nPrivate Personal Suite Edition (OTA auto-updates disabled).", new RectangleF(paneX + 16, cy, paneW - 32, 44), 10.5f, false, contentTheme.TextMuted, noWrap: false);
                         cy += 56.0f;
                         AccentButton("Save diagnostic report", paneX + 16, cy, 200, contentTheme, () =>
                         {
@@ -2569,7 +2664,7 @@ namespace OpenPixel.UI
                         Card(py, supportH, paneX, paneW, cardBg2, hairline);
                         float supportY = py + 16.0f;
                         _renderer.DrawTextStr(
-                            "AuraDesk runs 100% locally with zero telemetry and zero background auto-updaters.",
+                            "meniq runs 100% locally with zero telemetry and zero background auto-updaters.",
                             new RectangleF(paneX + 16, supportY, paneW - 32, 34), 10.2f, false, contentTheme.TextMuted, noWrap: false);
                         AccentButton("Star on GitHub", paneX + 16, supportY + 44.0f, 180, contentTheme, IslandMainForm.OpenGitHubPage);
                         py += supportH + 16.0f;
@@ -4530,7 +4625,7 @@ namespace OpenPixel.UI
 
                 ToolPill("tpl-save", "Save current setup", true, () =>
                 {
-                    string name = TextPromptForm.Ask("Save Desktop Template", "Template name:", "My AuraDesk Setup");
+                    string name = TextPromptForm.Ask("Save Desktop Template", "Template name:", "My meniq Setup");
                     if (!string.IsNullOrWhiteSpace(name))
                     {
                         var spec = DesktopTemplateService.CaptureCurrentAsTemplate(_state, name.Trim(), "Custom saved desktop template");
@@ -4544,8 +4639,8 @@ namespace OpenPixel.UI
                 {
                     using var dlg = new OpenFileDialog
                     {
-                        Title = "Import AuraDesk Desktop Template",
-                        Filter = "AuraDesk Template (*.auratemplate;*.json)|*.auratemplate;*.json|All files (*.*)|*.*",
+                        Title = "Import meniq Desktop Template",
+                        Filter = "meniq Template (*.meniqtemplate;*.auratemplate;*.json)|*.meniqtemplate;*.auratemplate;*.json|All files (*.*)|*.*",
                         CheckFileExists = true
                     };
                     if (dlg.ShowDialog() == DialogResult.OK)
@@ -4600,8 +4695,8 @@ namespace OpenPixel.UI
                             using var dlg = new SaveFileDialog
                             {
                                 Title = "Export Desktop Template",
-                                Filter = "AuraDesk Template (*.auratemplate)|*.auratemplate|JSON (*.json)|*.json",
-                                FileName = $"{capExp.Id}.auratemplate"
+                                Filter = "meniq Template (*.meniqtemplate;*.auratemplate)|*.meniqtemplate;*.auratemplate|JSON (*.json)|*.json",
+                                FileName = $"{capExp.Id}.meniqtemplate"
                             };
                             if (dlg.ShowDialog() == DialogResult.OK)
                                 DesktopTemplateService.ExportTemplateFile(capExp, dlg.FileName);

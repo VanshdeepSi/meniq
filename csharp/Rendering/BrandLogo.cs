@@ -6,12 +6,14 @@ using System.Reflection;
 
 namespace OpenPixel.Rendering
 {
-    // The brand mark, embedded in the assembly (assets/island/logo.png).
+    // The brand mark & wordmark, embedded in the assembly (assets/meniq-icon.png, assets/meniq-wordmark.png).
     // Loaded once and shared by the settings window, the onboarding wizard and the tray icon.
     internal static class BrandLogo
     {
         private static Bitmap _mark;
+        private static Bitmap _wordmark;
         private static bool _tried;
+        private static bool _triedWordmark;
         private static readonly object Gate = new object();
 
         public static Bitmap Mark()
@@ -23,8 +25,9 @@ namespace OpenPixel.Rendering
                 _tried = true;
                 try
                 {
-                    using Stream stream = Assembly.GetExecutingAssembly()
-                        .GetManifestResourceStream("OpenPixel.Island.logo.png");
+                    Assembly asm = Assembly.GetExecutingAssembly();
+                    using Stream stream = asm.GetManifestResourceStream("OpenPixel.Brand.meniq-icon.png")
+                                          ?? asm.GetManifestResourceStream("OpenPixel.Island.logo.png");
                     if (stream != null)
                     {
                         using var loaded = new Bitmap(stream);
@@ -36,10 +39,35 @@ namespace OpenPixel.Rendering
             }
         }
 
-        // Draws the mark centred inside dest, keeping its aspect ratio and transparency.
-        public static bool Draw(Graphics g, RectangleF dest)
+        public static Bitmap Wordmark()
         {
-            Bitmap mark = Mark();
+            if (_triedWordmark) return _wordmark;
+            lock (Gate)
+            {
+                if (_triedWordmark) return _wordmark;
+                _triedWordmark = true;
+                try
+                {
+                    using Stream stream = Assembly.GetExecutingAssembly()
+                        .GetManifestResourceStream("OpenPixel.Brand.meniq-wordmark.png");
+                    if (stream != null)
+                    {
+                        using var loaded = new Bitmap(stream);
+                        _wordmark = new Bitmap(loaded);
+                    }
+                }
+                catch { _wordmark = null; }
+                return _wordmark;
+            }
+        }
+
+        // Draws the mark centred inside dest, keeping its aspect ratio and transparency.
+        public static bool Draw(Graphics g, RectangleF dest) => DrawBitmapFit(g, Mark(), dest);
+
+        public static bool DrawWordmark(Graphics g, RectangleF dest) => DrawBitmapFit(g, Wordmark(), dest);
+
+        private static bool DrawBitmapFit(Graphics g, Bitmap mark, RectangleF dest)
+        {
             if (mark == null || g == null || dest.Width <= 0.0f || dest.Height <= 0.0f) return false;
             InterpolationMode prevInterpolation = g.InterpolationMode;
             PixelOffsetMode prevOffset = g.PixelOffsetMode;
@@ -76,8 +104,9 @@ namespace OpenPixel.Rendering
         {
             try
             {
-                using Stream stream = Assembly.GetExecutingAssembly()
-                    .GetManifestResourceStream("OpenPixel.Brand.OpenPixel.ico");
+                Assembly asm = Assembly.GetExecutingAssembly();
+                using Stream stream = asm.GetManifestResourceStream("OpenPixel.Brand.meniq.ico")
+                                      ?? asm.GetManifestResourceStream("OpenPixel.Brand.OpenPixel.ico");
                 if (stream == null) return null;
                 using var loaded = new Icon(stream, new Size(width, height));
                 return (Icon)loaded.Clone();

@@ -908,6 +908,61 @@ half4 main(float2 fragCoord) {
         }
 
         // Pure frosted blur backdrop (for Settings window: NO LiquidGlass refraction or edge glow)
+        private bool RenderBatterySmokedGlass(
+            Graphics targetGraphics, float dipX, float dipY, float dipW, float dipH, SurfaceTheme surfaceTheme, Color? customTint = null)
+        {
+            try
+            {
+                var rect = new RectangleF(dipX, dipY, dipW, dipH);
+                Color topCol;
+                Color botCol;
+                if (customTint.HasValue)
+                {
+                    Color t = customTint.Value;
+                    topCol = Color.FromArgb(Math.Clamp((int)t.A, 160, 238), t.R, t.G, t.B);
+                    botCol = Color.FromArgb(Math.Clamp((int)t.A + 16, 175, 245),
+                        Math.Max(0, t.R - 6), Math.Max(0, t.G - 6), Math.Max(0, t.B - 4));
+                    LastAverageLuminance = (0.2126f * t.R + 0.7152f * t.G + 0.0722f * t.B) / 255.0f;
+                }
+                else if (surfaceTheme == SurfaceTheme.CandyGlass)
+                {
+                    topCol = Color.FromArgb(228, 48, 20, 50);
+                    botCol = Color.FromArgb(240, 24, 10, 30);
+                    LastAverageLuminance = 0.14f;
+                }
+                else if (surfaceTheme == SurfaceTheme.PureWhite)
+                {
+                    topCol = Color.FromArgb(230, 244, 246, 250);
+                    botCol = Color.FromArgb(240, 226, 230, 238);
+                    LastAverageLuminance = 0.85f;
+                }
+                else
+                {
+                    topCol = Color.FromArgb(226, 24, 26, 34);
+                    botCol = Color.FromArgb(240, 12, 13, 18);
+                    LastAverageLuminance = 0.12f;
+                }
+
+                using (var br = new LinearGradientBrush(rect, topCol, botCol, LinearGradientMode.Vertical))
+                    targetGraphics.FillRectangle(br, rect);
+
+                float sheenH = MathF.Max(2.0f, dipH * 0.42f);
+                var sheenRect = new RectangleF(dipX, dipY, dipW, sheenH);
+                using (var sb = new LinearGradientBrush(
+                    sheenRect,
+                    Color.FromArgb(surfaceTheme == SurfaceTheme.PureWhite ? 42 : 22, 255, 255, 255),
+                    Color.FromArgb(0, 255, 255, 255),
+                    LinearGradientMode.Vertical))
+                {
+                    targetGraphics.FillRectangle(sb, sheenRect);
+                }
+                LastVariance = 0.15;
+                LastOutputHash = 0xBA77E41UL;
+                return true;
+            }
+            catch { return false; }
+        }
+
         public bool RenderBlurOnly(
             Graphics targetGraphics,
             Rectangle screenRect,
@@ -917,6 +972,9 @@ half4 main(float2 fragCoord) {
             if (targetGraphics == null || dipW <= 4.0f || dipH <= 4.0f) return false;
             if (screenRect.Width <= 8 || screenRect.Height <= 8 || screenRect.Width > 4096 || screenRect.Height > 4096)
                 return false;
+
+            if (PowerAndDisplayProfile.IsBatteryLowPowerActive(GlobalAppState.Instance))
+                return RenderBatterySmokedGlass(targetGraphics, dipX, dipY, dipW, dipH, SurfaceTheme.LiquidGlass, tintOverlay);
 
             try
             {
@@ -1101,6 +1159,9 @@ half4 main(float2 fragCoord) {
             if (targetGraphics == null || dipW <= 4.0f || dipH <= 0.5f) return false;
             if (screenRect.Width <= 8 || screenRect.Height <= 2 || screenRect.Width > 4096 || screenRect.Height > 4096)
                 return false;
+
+            if (PowerAndDisplayProfile.IsBatteryLowPowerActive(GlobalAppState.Instance))
+                return RenderBatterySmokedGlass(targetGraphics, dipX, dipY, dipW, dipH, surfaceTheme);
 
             try
             {
@@ -1370,6 +1431,9 @@ half4 main(float2 fragCoord) {
             if (targetGraphics == null || dipW <= 4.0f || dipH <= 4.0f) return false;
             if (screenRect.Width <= 8 || screenRect.Height <= 8 || screenRect.Width > 4096 || screenRect.Height > 4096)
                 return false;
+
+            if (PowerAndDisplayProfile.IsBatteryLowPowerActive(GlobalAppState.Instance))
+                return RenderBatterySmokedGlass(targetGraphics, dipX, dipY, dipW, dipH, SurfaceTheme.LiquidGlass);
 
             try
             {

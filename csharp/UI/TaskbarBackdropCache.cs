@@ -50,6 +50,7 @@ namespace OpenPixel.UI
             float blurRadiusPx,
             bool isFullscreenActive,
             bool isAnimatingOrInteracting,
+            bool isOnBattery,
             out bool usedLiveGlass)
         {
             usedLiveGlass = false;
@@ -68,8 +69,8 @@ namespace OpenPixel.UI
                 return smoked;
             }
 
-            // Over fullscreen apps: strictly 0 Hz readback — return pre-baked smoked acrylic immediately.
-            if (isFullscreenActive)
+            // Over fullscreen apps or on battery power: strictly 0 Hz readback — return pre-baked smoked Liquid Glass immediately.
+            if (isFullscreenActive || isOnBattery)
             {
                 LastLuminance = 0.12f;
                 return smoked;

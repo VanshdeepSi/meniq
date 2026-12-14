@@ -15,21 +15,22 @@ namespace OpenPixel.Services
     /// </summary>
     public static class WindowsAppInstaller
     {
-        private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AuraDesk";
+        private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\meniq";
+        private const string LegacyAuraUninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AuraDesk";
         private const string LegacyUltimateUninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenPixelUltimate";
         private const string LegacyUninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenPixel";
         private const string RunRegPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private const string AppName = "AuraDesk";
-        public const string ExeFileName = "AuraDesk.exe";
+        private const string AppName = "meniq";
+        public const string ExeFileName = "meniq.exe";
 
         public static string DefaultInstallDir =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "AuraDesk");
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "meniq");
 
         public static string StartMenuDir =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "AuraDesk");
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "meniq");
 
         public static string StartMenuShortcutPath =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "AuraDesk.lnk");
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "meniq.lnk");
 
         public static void CleanupLegacyStockOpenPixel()
         {
@@ -38,19 +39,21 @@ namespace OpenPixel.Services
                 using var runKey = Registry.CurrentUser.OpenSubKey(RunRegPath, writable: true);
                 runKey?.DeleteValue("OpenPixel", throwOnMissingValue: false);
                 runKey?.DeleteValue("OpenPixelUltimate", throwOnMissingValue: false);
+                runKey?.DeleteValue("AuraDesk", throwOnMissingValue: false);
             }
             catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallRegPath, throwOnMissingSubKey: false); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(LegacyUltimateUninstallRegPath, throwOnMissingSubKey: false); } catch { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(LegacyAuraUninstallRegPath, throwOnMissingSubKey: false); } catch { }
             try
             {
                 string smRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs");
-                foreach (string legacyLnkName in new[] { "OpenPixel.lnk", "OpenPixel Ultimate.lnk" })
+                foreach (string legacyLnkName in new[] { "OpenPixel.lnk", "OpenPixel Ultimate.lnk", "AuraDesk.lnk" })
                 {
                     string legacyLnk = Path.Combine(smRoot, legacyLnkName);
                     if (File.Exists(legacyLnk)) File.Delete(legacyLnk);
                 }
-                foreach (string legacyDirName in new[] { "OpenPixel", "OpenPixel Ultimate" })
+                foreach (string legacyDirName in new[] { "OpenPixel", "OpenPixel Ultimate", "AuraDesk" })
                 {
                     string legacyDir = Path.Combine(smRoot, legacyDirName);
                     if (Directory.Exists(legacyDir)) Directory.Delete(legacyDir, recursive: true);
@@ -119,13 +122,13 @@ namespace OpenPixel.Services
                 if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return;
                 string appDir = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory;
 
-                // Create top-level Start Menu shortcut pointing to this isolated AuraDesk executable
-                CreateShortcut(StartMenuShortcutPath, exePath, "", appDir, "AuraDesk Dynamic Island, Taskbar, Widgets & Lyrics Studio");
+                // Create top-level Start Menu shortcut pointing to this isolated meniq executable
+                CreateShortcut(StartMenuShortcutPath, exePath, "", appDir, "meniq Dynamic Island, Taskbar, Widgets & Lyrics Studio");
 
-                // Create Start Menu folder with AuraDesk + Uninstall shortcuts
+                // Create Start Menu folder with meniq + Uninstall shortcuts
                 Directory.CreateDirectory(StartMenuDir);
-                CreateShortcut(Path.Combine(StartMenuDir, "AuraDesk.lnk"), exePath, "", appDir, "Launch AuraDesk");
-                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall AuraDesk.lnk"), exePath, "--uninstall", appDir, "Uninstall AuraDesk");
+                CreateShortcut(Path.Combine(StartMenuDir, "meniq.lnk"), exePath, "", appDir, "Launch meniq");
+                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall meniq.lnk"), exePath, "--uninstall", appDir, "Uninstall meniq");
 
                 // Register in Windows Settings -> Apps -> Installed apps (HKCU, no admin required)
                 using var key = Registry.CurrentUser.CreateSubKey(UninstallRegPath);
@@ -133,7 +136,7 @@ namespace OpenPixel.Services
                 {
                     key.SetValue("DisplayName", AppName);
                     key.SetValue("DisplayVersion", AutoUpdater.CurrentVersion);
-                    key.SetValue("Publisher", "AuraDesk");
+                    key.SetValue("Publisher", "meniq");
                     key.SetValue("InstallLocation", appDir);
                     key.SetValue("DisplayIcon", exePath);
                     key.SetValue("UninstallString", $"\"{exePath}\" --uninstall");
@@ -170,11 +173,12 @@ namespace OpenPixel.Services
                 string srcDir = Path.GetFullPath(Path.GetDirectoryName(srcExe) ?? "").TrimEnd('\\');
                 string dstDir = Path.GetFullPath(DefaultInstallDir).TrimEnd('\\');
 
-                // Already running from the isolated AuraDesk location — clean legacy keys & loose DLLs once
+                // Already running from the isolated meniq location — clean legacy keys & loose DLLs once
                 if (string.Equals(srcDir, dstDir, StringComparison.OrdinalIgnoreCase))
                 {
                     CleanupLegacyStockOpenPixel();
-                    if (!File.Exists(Path.Combine(dstDir, "AuraDesk.dll")) &&
+                    if (!File.Exists(Path.Combine(dstDir, "meniq.dll")) &&
+                        !File.Exists(Path.Combine(dstDir, "AuraDesk.dll")) &&
                         !File.Exists(Path.Combine(dstDir, "OpenPixelUltimate.dll")) &&
                         !File.Exists(Path.Combine(dstDir, "OpenPixel.dll")))
                         CleanupLegacyLooseDlls(dstDir);
@@ -189,8 +193,9 @@ namespace OpenPixel.Services
                     Directory.Exists(Path.Combine(srcDir, ".git")))
                     return false;
 
-                // Only self-install when running as a self-contained single-file EXE (no loose AuraDesk.dll)
-                if (File.Exists(Path.Combine(srcDir, "AuraDesk.dll")) ||
+                // Only self-install when running as a self-contained single-file EXE (no loose meniq.dll)
+                if (File.Exists(Path.Combine(srcDir, "meniq.dll")) ||
+                    File.Exists(Path.Combine(srcDir, "AuraDesk.dll")) ||
                     File.Exists(Path.Combine(srcDir, "OpenPixelUltimate.dll")) ||
                     File.Exists(Path.Combine(srcDir, "OpenPixel.dll"))) return false;
 
@@ -198,8 +203,8 @@ namespace OpenPixel.Services
                 string dstExe = Path.Combine(dstDir, ExeFileName);
                 Directory.CreateDirectory(dstDir);
 
-                // Close any older installed instance in %LOCALAPPDATA%\Programs\AuraDesk or legacy OpenPixel
-                foreach (var procName in new[] { "AuraDesk", "OpenPixelUltimate", "OpenPixel" })
+                // Close any older installed instance in %LOCALAPPDATA%\Programs\meniq or legacy folders
+                foreach (var procName in new[] { "meniq", "AuraDesk", "OpenPixelUltimate", "OpenPixel" })
                 {
                     foreach (var p in Process.GetProcessesByName(procName))
                     {
@@ -208,7 +213,7 @@ namespace OpenPixel.Services
                             if (p.Id == Environment.ProcessId) continue;
                             string pPath = p.MainModule?.FileName ?? "";
                             if (pPath.StartsWith(dstDir, StringComparison.OrdinalIgnoreCase) ||
-                                procName != "AuraDesk")
+                                procName != "meniq")
                                 p.Kill();
                         }
                         catch { }
@@ -233,17 +238,17 @@ namespace OpenPixel.Services
 
                 CleanupLegacyLooseDlls(dstDir);
 
-                // Register Start Menu, Settings -> Apps -> Installed Apps, and Auto-Startup pointing to AuraDesk.exe
-                CreateShortcut(StartMenuShortcutPath, dstExe, "", dstDir, "AuraDesk Dynamic Island, Taskbar, Widgets & Lyrics Studio");
+                // Register Start Menu, Settings -> Apps -> Installed Apps, and Auto-Startup pointing to meniq.exe
+                CreateShortcut(StartMenuShortcutPath, dstExe, "", dstDir, "meniq Dynamic Island, Taskbar, Widgets & Lyrics Studio");
                 Directory.CreateDirectory(StartMenuDir);
-                CreateShortcut(Path.Combine(StartMenuDir, "AuraDesk.lnk"), dstExe, "", dstDir, "Launch AuraDesk");
-                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall AuraDesk.lnk"), dstExe, "--uninstall", dstDir, "Uninstall AuraDesk");
+                CreateShortcut(Path.Combine(StartMenuDir, "meniq.lnk"), dstExe, "", dstDir, "Launch meniq");
+                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall meniq.lnk"), dstExe, "--uninstall", dstDir, "Uninstall meniq");
 
                 using (var key = Registry.CurrentUser.CreateSubKey(UninstallRegPath))
                 {
                     key?.SetValue("DisplayName", AppName);
                     key?.SetValue("DisplayVersion", AutoUpdater.CurrentVersion);
-                    key?.SetValue("Publisher", "AuraDesk");
+                    key?.SetValue("Publisher", "meniq");
                     key?.SetValue("InstallLocation", dstDir);
                     key?.SetValue("DisplayIcon", dstExe);
                     key?.SetValue("UninstallString", $"\"{dstExe}\" --uninstall");
@@ -257,7 +262,8 @@ namespace OpenPixel.Services
                 {
                     runKey?.DeleteValue("OpenPixel", throwOnMissingValue: false);
                     runKey?.DeleteValue("OpenPixelUltimate", throwOnMissingValue: false);
-                    runKey?.SetValue("AuraDesk", "\"" + dstExe + "\"");
+                    runKey?.DeleteValue("AuraDesk", throwOnMissingValue: false);
+                    runKey?.SetValue("meniq", "\"" + dstExe + "\"");
                 }
 
                 Process.Start(new ProcessStartInfo
@@ -325,7 +331,7 @@ namespace OpenPixel.Services
                 if (!string.Equals(Path.GetFullPath(srcDir).TrimEnd('\\'), Path.GetFullPath(dstDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                 {
                     // Stop any running instance in destination before copying
-                    foreach (var procName in new[] { "AuraDesk", "OpenPixelUltimate", "OpenPixel" })
+                    foreach (var procName in new[] { "meniq", "AuraDesk", "OpenPixelUltimate", "OpenPixel" })
                     {
                         foreach (var p in Process.GetProcessesByName(procName))
                         {
@@ -336,7 +342,8 @@ namespace OpenPixel.Services
                     System.Threading.Thread.Sleep(300);
 
                     Directory.CreateDirectory(dstDir);
-                    if (File.Exists(Path.Combine(srcDir, "AuraDesk.dll")) ||
+                    if (File.Exists(Path.Combine(srcDir, "meniq.dll")) ||
+                        File.Exists(Path.Combine(srcDir, "AuraDesk.dll")) ||
                         File.Exists(Path.Combine(srcDir, "OpenPixelUltimate.dll")) ||
                         File.Exists(Path.Combine(srcDir, "OpenPixel.dll")))
                     {
@@ -350,16 +357,16 @@ namespace OpenPixel.Services
                 }
 
                 // Register shortcuts pointing to the installed copy
-                CreateShortcut(StartMenuShortcutPath, dstExe, "", dstDir, "AuraDesk Dynamic Island, Taskbar, Widgets & Lyrics Studio");
+                CreateShortcut(StartMenuShortcutPath, dstExe, "", dstDir, "meniq Dynamic Island, Taskbar, Widgets & Lyrics Studio");
                 Directory.CreateDirectory(StartMenuDir);
-                CreateShortcut(Path.Combine(StartMenuDir, "AuraDesk.lnk"), dstExe, "", dstDir, "Launch AuraDesk");
-                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall AuraDesk.lnk"), dstExe, "--uninstall", dstDir, "Uninstall AuraDesk");
+                CreateShortcut(Path.Combine(StartMenuDir, "meniq.lnk"), dstExe, "", dstDir, "Launch meniq");
+                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall meniq.lnk"), dstExe, "--uninstall", dstDir, "Uninstall meniq");
 
                 using (var key = Registry.CurrentUser.CreateSubKey(UninstallRegPath))
                 {
                     key?.SetValue("DisplayName", AppName);
                     key?.SetValue("DisplayVersion", AutoUpdater.CurrentVersion);
-                    key?.SetValue("Publisher", "AuraDesk");
+                    key?.SetValue("Publisher", "meniq");
                     key?.SetValue("InstallLocation", dstDir);
                     key?.SetValue("DisplayIcon", dstExe);
                     key?.SetValue("UninstallString", $"\"{dstExe}\" --uninstall");
@@ -372,10 +379,10 @@ namespace OpenPixel.Services
                 if (!quiet)
                 {
                     MessageBox.Show(
-                        $"AuraDesk {AutoUpdater.CurrentVersion} is now installed!\n\n" +
-                        "You can open it anytime from your Windows Start Menu by searching \"AuraDesk\", " +
+                        $"meniq {AutoUpdater.CurrentVersion} is now installed!\n\n" +
+                        "You can open it anytime from your Windows Start Menu by searching \"meniq\", " +
                         "or remove it anytime from Windows Settings → Apps → Installed apps.",
-                        "AuraDesk Installed",
+                        "meniq Installed",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                 }
@@ -413,8 +420,8 @@ namespace OpenPixel.Services
             string currentExe = Process.GetCurrentProcess().MainModule?.FileName ?? "";
             string currentDir = Path.GetDirectoryName(currentExe) ?? AppContext.BaseDirectory;
 
-            // 1. Close all other running AuraDesk / OpenPixel instances
-            foreach (var procName in new[] { "AuraDesk", "OpenPixelUltimate", "OpenPixel" })
+            // 1. Close all other running meniq / AuraDesk / OpenPixel instances
+            foreach (var procName in new[] { "meniq", "AuraDesk", "OpenPixelUltimate", "OpenPixel" })
             {
                 foreach (var p in Process.GetProcessesByName(procName))
                 {
@@ -427,6 +434,7 @@ namespace OpenPixel.Services
             try
             {
                 using var runKey = Registry.CurrentUser.OpenSubKey(RunRegPath, writable: true);
+                runKey?.DeleteValue("meniq", throwOnMissingValue: false);
                 runKey?.DeleteValue("AuraDesk", throwOnMissingValue: false);
                 runKey?.DeleteValue("OpenPixelUltimate", throwOnMissingValue: false);
                 runKey?.DeleteValue("OpenPixel", throwOnMissingValue: false);
@@ -435,6 +443,7 @@ namespace OpenPixel.Services
 
             // 3. Remove Windows Installed Apps / Uninstall registry entry
             try { Registry.CurrentUser.DeleteSubKeyTree(UninstallRegPath, throwOnMissingSubKey: false); } catch { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(LegacyAuraUninstallRegPath, throwOnMissingSubKey: false); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(LegacyUltimateUninstallRegPath, throwOnMissingSubKey: false); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallRegPath, throwOnMissingSubKey: false); } catch { }
             ShellIntegration.RemoveConverterVerb();
@@ -449,8 +458,10 @@ namespace OpenPixel.Services
             {
                 string[] dataDirs =
                 {
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "meniq"),
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AuraDesk"),
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenPixel"),
+                    Path.Combine(currentDir, "meniqData"),
                     Path.Combine(currentDir, "AuraDeskData"),
                     Path.Combine(currentDir, "OpenPixelData")
                 };
@@ -535,7 +546,7 @@ namespace OpenPixel.Services
 
             public CustomUninstallerForm()
             {
-                Text = "OpenPixel Uninstaller";
+                Text = "meniq Uninstaller";
                 Width = 460;
                 Height = 290;
                 FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -547,14 +558,14 @@ namespace OpenPixel.Services
 
                 var lblTitle = new Label
                 {
-                    Text = $"Uninstall OpenPixel ({AutoUpdater.CurrentVersion})",
+                    Text = $"Uninstall meniq ({AutoUpdater.CurrentVersion})",
                     Left = 26, Top = 24, Width = 400, Height = 30,
                     Font = new Font("Segoe UI", 14.5f, FontStyle.Bold),
                     ForeColor = Color.White
                 };
                 var lblDesc = new Label
                 {
-                    Text = "This will stop OpenPixel, remove Start Menu shortcuts, clear Windows Startup & Apps entries, and clean up installed binaries.",
+                    Text = "This will stop meniq, remove Start Menu shortcuts, clear Windows Startup & Apps entries, and clean up installed binaries.",
                     Left = 26, Top = 62, Width = 396, Height = 46,
                     Font = new Font("Segoe UI", 9.5f),
                     ForeColor = Color.FromArgb(175, 180, 192)
@@ -577,7 +588,7 @@ namespace OpenPixel.Services
 
                 _btnUninstall = new Button
                 {
-                    Text = "Uninstall OpenPixel",
+                    Text = "Uninstall meniq",
                     Left = 26, Top = 192, Width = 190, Height = 40,
                     FlatStyle = FlatStyle.Flat,
                     BackColor = Color.FromArgb(212, 56, 56),
@@ -589,10 +600,10 @@ namespace OpenPixel.Services
                 _btnUninstall.Click += (_, _) =>
                 {
                     _btnUninstall.Enabled = false;
-                    _lblStatus.Text = "Removing OpenPixel...";
+                    _lblStatus.Text = "Removing meniq...";
                     PerformUninstall(_chkData.Checked);
-                    _lblStatus.Text = "OpenPixel has been uninstalled cleanly.";
-                    MessageBox.Show("OpenPixel has been removed from your PC.", "Uninstall Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    _lblStatus.Text = "meniq has been uninstalled cleanly.";
+                    MessageBox.Show("meniq has been removed from your PC.", "Uninstall Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     Close();
                 };
 

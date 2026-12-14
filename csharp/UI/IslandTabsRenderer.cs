@@ -3979,152 +3979,172 @@ namespace OpenPixel.UI
 
                 case PanelId.PhoneDeck:
                 {
-                    // Dedicated Phone Deck tab directly inside the notch (Off vs. Turned-On active state)
-                    if (!s.PcDeckEnabled)
+                    // Unified meniq Link dashboard directly inside the notch (iPhone PWA + Android Deck)
+                    LocalNetworkServers.DetectPrivateNetworkAndLocalIp(state);
+                    int linkPort = state.ActiveLinkPort > 0 ? state.ActiveLinkPort : (s.PcDeckPort > 0 ? s.PcDeckPort : 47821);
+                    MeniqTunnelAndFirewall.CheckFirewallAsync(state, linkPort);
+
+                    long nowTickMs = ConfigManager.GetTickMs();
+                    int deckLive = 0;
+                    if (state.PairedDeckDevices != null)
                     {
-                        // OFF STATE: Clean hero prompt with "Turn on" and "Get the app"
-                        r.DrawLucideIcon("smartphone", bodyLeft + 22.0f, bodyTop + 26.0f, 28.0f, theme.TextPrimary, 1.7f);
-                        r.DrawTextStr("Your phone, as a deck for this PC",
-                            new RectangleF(bodyLeft + 52.0f, bodyTop + 6.0f, bodyW - 52.0f, 24.0f), 15.0f, true, theme.TextPrimary);
-                        r.DrawTextStr("A trackpad, music, apps, and modes for games and slides.",
-                            new RectangleF(bodyLeft + 52.0f, bodyTop + 32.0f, bodyW - 52.0f, 20.0f), 12.0f, false, theme.TextMuted);
-                        r.DrawTextStr("Off until you turn it on. Allow each phone directly here.",
-                            new RectangleF(bodyLeft + 52.0f, bodyTop + 54.0f, bodyW - 52.0f, 20.0f), 11.6f, false, theme.TextFaint);
-
-                        float btnY = bodyTop + 98.0f;
-                        string turnOnLabel = "\u23FB  Turn on";
-                        float turnOnW = MeasureButtonWidth(r, state, turnOnLabel, 12.0f, true, 26.0f, 118.0f, bodyW * 0.42f);
-                        var turnOnBtn = new RectangleF(bodyLeft + 52.0f, btnY, turnOnW, 34.0f);
-                        float onHov = EaseHover(state, "deck-on", r.IsHovered(turnOnBtn, state.PointerDipX, state.PointerDipY));
-                        r.FillRoundedRect(turnOnBtn, 17.0f, Color.FromArgb(255, (int)(240 + 15 * onHov), (int)(240 + 15 * onHov), (int)(244 + 11 * onHov)));
-                        r.DrawTextStr(turnOnLabel, turnOnBtn, 12.0f, true, Color.FromArgb(255, 14, 14, 16), hAlign: StringAlignment.Center);
-                        r.AddHitRegion("deck-toggle", turnOnBtn, () =>
-                        {
-                            if (LocalNetworkServers.DetectPrivateNetworkAndLocalIp(state))
-                            {
-                                s.PcDeckEnabled = true;
-                                LocalNetworkServers.GenerateTwoMinutePairingCode(state);
-                                LocalNetworkServers.ApplyDeckEnabled(state);
-                                ConfigManager.SaveAtomic(state);
-                            }
-                        });
-
-                        float getAppTextW = r.MeasureTextWidth("Get the app", 12.0f, true);
-                        float getAppW = Math.Clamp(34.0f + getAppTextW + 14.0f, 134.0f, Math.Max(140.0f, bodyLeft + bodyW - turnOnBtn.Right - 12.0f));
-                        var getAppBtn = new RectangleF(turnOnBtn.Right + 10.0f, btnY, getAppW, 34.0f);
-                        float appHov = EaseHover(state, "deck-app", r.IsHovered(getAppBtn, state.PointerDipX, state.PointerDipY));
-                        r.FillRoundedRect(getAppBtn, 17.0f, Color.FromArgb((int)(28 + 20 * appHov), 255, 255, 255));
-                        r.DrawLucideIcon("smartphone", getAppBtn.X + 18.0f, getAppBtn.Y + 17.0f, 14.0f, theme.TextPrimary);
-                        r.DrawTextStr("Get the app", new RectangleF(getAppBtn.X + 32.0f, getAppBtn.Y, getAppBtn.Width - 38.0f, getAppBtn.Height), 12.0f, true, theme.TextPrimary);
-                        r.AddHitRegion("deck-getapp", getAppBtn, () =>
-                        {
-                            PhoneTransferQrWindow.ShowFor(state, mode: PhoneQrMode.PairPc, startOnAppDownload: true);
-                        });
+                        foreach (var dev in state.PairedDeckDevices)
+                            if (dev != null && dev.LastSeenMs > 0 && (nowTickMs - dev.LastSeenMs) < 18_000) deckLive++;
                     }
-                    else
+                    int totalLive = state.ConnectedWsClients + deckLive;
+                    bool hasLive = totalLive > 0;
+                    bool fwBlocked = state.FirewallBlockedPort > 0 && !s.HostelTunnelEnabled;
+                    bool tunActive = s.HostelTunnelEnabled && !string.IsNullOrEmpty(state.TunnelPublicUrl);
+                    bool tunConn = s.HostelTunnelEnabled && state.TunnelConnecting;
+
+                    string statusText = hasLive ? $"meniq Link \u00B7 Connected ({totalLive})"
+                                      : fwBlocked ? "Firewall Blocking Phone"
+                                      : tunActive ? "Hostel HTTPS Active"
+                                      : tunConn ? "Tunnel Connecting..."
+                                      : "meniq Link \u00B7 Ready to Scan";
+                    Color dotColor = hasLive ? Color.FromArgb(255, 48, 209, 88)
+                                   : fwBlocked ? Color.FromArgb(255, 255, 190, 40)
+                                   : tunActive ? Color.FromArgb(255, 43, 228, 234)
+                                   : Color.FromArgb(255, 130, 195, 255);
+
+                    // Top bar: Status dot + Title + Right-aligned action pills (Firewall Allow if blocked + Android Deck toggle)
+                    float rightCursor = bodyLeft + bodyW;
+                    string deckLbl = s.PcDeckEnabled ? "Deck: ON" : "Deck: OFF";
+                    float deckBtnW = MeasureButtonWidth(r, state, deckLbl, 10.6f, true, 18.0f, 76.0f, 104.0f);
+                    rightCursor -= deckBtnW;
+                    var deckBtn = new RectangleF(rightCursor, bodyTop, deckBtnW, 24.0f);
+                    float dHov = EaseHover(state, "deck-toggle", r.IsHovered(deckBtn, state.PointerDipX, state.PointerDipY));
+                    r.FillRoundedRect(deckBtn, 12.0f, s.PcDeckEnabled
+                        ? Color.FromArgb((int)(44 + 18 * dHov), 48, 209, 88)
+                        : Color.FromArgb((int)(22 + 16 * dHov), 255, 255, 255));
+                    r.DrawTextStr(deckLbl, deckBtn, 10.6f, true, s.PcDeckEnabled ? Color.FromArgb(255, 100, 238, 136) : theme.TextMuted, hAlign: StringAlignment.Center);
+                    r.AddHitRegion("deck-toggle", deckBtn, () =>
                     {
-                        // TURNED-ON STATE: Active Phone Deck dashboard right inside the notch
-                        long nowTickMs = ConfigManager.GetTickMs();
-                        var liveDevices = new List<PairedDeckDevice>();
-                        if (state.PairedDeckDevices != null)
-                        {
-                            foreach (var dev in state.PairedDeckDevices)
-                            {
-                                if (dev != null && dev.LastSeenMs > 0 && (nowTickMs - dev.LastSeenMs) < 18_000)
-                                    liveDevices.Add(dev);
-                            }
-                        }
-                        int liveCount = liveDevices.Count;
-                        bool hasLive = liveCount > 0;
+                        s.PcDeckEnabled = !s.PcDeckEnabled;
+                        if (s.PcDeckEnabled) LocalNetworkServers.GenerateTwoMinutePairingCode(state);
+                        LocalNetworkServers.ApplyDeckEnabled(state);
+                        ConfigManager.SaveAtomic(state);
+                    });
 
-                        // Header bar: green "Live" ONLY when a phone is actively connected; otherwise muted "Waiting"
-                        float offW = MeasureButtonWidth(r, state, "Turn off", 11.2f, true, 24.0f, 84.0f, 128.0f);
-                        var turnOffBtn = new RectangleF(bodyLeft + bodyW - offW, bodyTop - 1.0f, offW, 26.0f);
-                        string headerTitle = hasLive ? "Phone Deck \u00B7 Live" : "Phone Deck \u00B7 Waiting";
-                        float titleNeedW = Math.Clamp(r.MeasureTextWidth(headerTitle, 14.0f, true) + 8.0f, 132.0f, Math.Max(140.0f, turnOffBtn.X - bodyLeft - 96.0f));
-                        r.FillCircle(bodyLeft + 8.0f, bodyTop + 12.0f, 4.5f,
-                            hasLive ? Color.FromArgb(255, 48, 209, 88) : Color.FromArgb(255, 255, 190, 40));
-                        r.DrawTextStr(headerTitle,
-                            new RectangleF(bodyLeft + 18.0f, bodyTop, titleNeedW, 24.0f), 14.0f, true, theme.TextPrimary);
-                        float ipX = bodyLeft + 18.0f + titleNeedW + 6.0f;
-                        float ipW = Math.Max(40.0f, turnOffBtn.X - ipX - 8.0f);
-                        r.DrawTextStr($"{state.LocalPrivateIp}:{s.PcDeckTlsPort}",
-                            new RectangleF(ipX, bodyTop + 2.0f, ipW, 20.0f), 10.6f, false, theme.TextMuted, mono: true);
-
-                        float offHov = EaseHover(state, "deck-off", r.IsHovered(turnOffBtn, state.PointerDipX, state.PointerDipY));
-                        r.FillRoundedRect(turnOffBtn, 13.0f, Color.FromArgb((int)(28 + 20 * offHov), 255, 69, 58));
-                        r.DrawTextStr("Turn off", turnOffBtn, 11.2f, true, Color.FromArgb(255, 255, 110, 100), hAlign: StringAlignment.Center);
-                        r.AddHitRegion("deck-toggle", turnOffBtn, () =>
-                        {
-                            s.PcDeckEnabled = false;
-                            LocalNetworkServers.ApplyDeckEnabled(state);
-                            ConfigManager.SaveAtomic(state);
-                        });
-
-                        // Left card: Pairing Code + Link Phone QR quick launch
-                        float cardY = bodyTop + 34.0f;
-                        float cardH = 88.0f;
-                        float pairW = Math.Max(200.0f, bodyW * 0.45f);
-                        var pairCard = new RectangleF(bodyLeft, cardY, pairW, cardH);
-                        r.FillRoundedRect(pairCard, 14.0f, Color.FromArgb(22, 255, 255, 255));
-                        r.DrawTextStr("PAIRING CODE", new RectangleF(pairCard.X + 12.0f, pairCard.Y + 8.0f, pairCard.Width - 24.0f, 15.0f), 9.8f, true, theme.TextFaint, mono: true);
-                        string code = string.IsNullOrWhiteSpace(state.ActivePairingCode) ? "------" : state.ActivePairingCode;
-                        r.DrawTextStr(code, new RectangleF(pairCard.X + 12.0f, pairCard.Y + 25.0f, pairCard.Width - 24.0f, 28.0f), 18.0f, true, theme.Accent, mono: true);
-
-                        float qrBtnW = (pairCard.Width - 32.0f) * 0.5f;
-                        var qrBtn = new RectangleF(pairCard.X + 12.0f, pairCard.Bottom - 28.0f, qrBtnW, 22.0f);
-                        r.FillRoundedRect(qrBtn, 11.0f, Color.FromArgb(46, theme.Accent.R, theme.Accent.G, theme.Accent.B));
-                        r.DrawTextStr("Link", qrBtn, 10.6f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
-                        r.AddHitRegion("deck-qr", qrBtn, () =>
-                        {
-                            if (string.IsNullOrWhiteSpace(state.ActivePairingCode) || ConfigManager.GetTickMs() > state.PairingCodeExpireMs)
-                                LocalNetworkServers.GenerateTwoMinutePairingCode(state);
-                            PhoneTransferQrWindow.ShowFor(state, mode: PhoneQrMode.PairPc);
-                        });
-
-                        var newCodeBtn = new RectangleF(qrBtn.Right + 8.0f, pairCard.Bottom - 28.0f, qrBtnW, 22.0f);
-                        r.FillRoundedRect(newCodeBtn, 11.0f, Color.FromArgb(22, 255, 255, 255));
-                        r.DrawTextStr("Refresh", newCodeBtn, 10.6f, false, theme.TextMuted, hAlign: StringAlignment.Center);
-                        r.AddHitRegion("deck-newcode", newCodeBtn, () => LocalNetworkServers.GenerateTwoMinutePairingCode(state));
-
-                        // Right card: Strictly CONNECTED phones right now (never stale offline phones)
-                        var phonesCard = new RectangleF(pairCard.Right + 10.0f, cardY, bodyW - pairCard.Width - 10.0f, cardH);
-                        r.FillRoundedRect(phonesCard, 14.0f, Color.FromArgb(22, 255, 255, 255));
-                        r.DrawTextStr(hasLive ? $"CONNECTED ({liveCount})" : "CONNECTED PHONES",
-                            new RectangleF(phonesCard.X + 12.0f, phonesCard.Y + 8.0f, phonesCard.Width - 24.0f, 15.0f), 9.8f, true, theme.TextFaint, mono: true);
-                        if (!hasLive)
-                        {
-                            r.DrawTextStr("No phone connected", new RectangleF(phonesCard.X + 12.0f, phonesCard.Y + 30.0f, phonesCard.Width - 24.0f, 20.0f), 12.2f, true, theme.TextPrimary);
-                            r.DrawTextStr("Open OpenPixel Deck on your phone or click Show QR to link.", new RectangleF(phonesCard.X + 12.0f, phonesCard.Y + 50.0f, phonesCard.Width - 24.0f, 30.0f), 10.4f, false, theme.TextMuted, noWrap: false);
-                        }
-                        else
-                        {
-                            int showP = Math.Min(2, liveCount);
-                            for (int pi = 0; pi < showP; ++pi)
-                            {
-                                var dev = liveDevices[pi];
-                                float py = phonesCard.Y + 28.0f + pi * 28.0f;
-                                r.FillCircle(phonesCard.X + 18.0f, py + 11.0f, 3.5f, Color.FromArgb(255, 48, 209, 88));
-                                string devLabel = string.IsNullOrWhiteSpace(dev.DeviceName) ? dev.Model : dev.DeviceName;
-                                r.DrawTextStr(string.IsNullOrWhiteSpace(devLabel) ? "Android Phone" : devLabel,
-                                    new RectangleF(phonesCard.X + 28.0f, py, phonesCard.Width - 88.0f, 22.0f), 11.8f, true, theme.TextPrimary);
-                                r.DrawTextStr(dev.IpAddress ?? "LAN", new RectangleF(phonesCard.Right - 64.0f, py, 52.0f, 22.0f), 10.2f, false, theme.TextMuted, mono: true, hAlign: StringAlignment.Far);
-                            }
-                        }
-
-                        // Bottom Deck Modes strip (Music, Trackpad, Apps, Volume, PC)
-                        string[] deckModes = { "Music", "Trackpad", "Apps", "Volume", "PC" };
-                        float modeY = cardY + cardH + 10.0f;
-                        float modeGap = 6.0f;
-                        float modeW = (bodyW - modeGap * (deckModes.Length - 1)) / deckModes.Length;
-                        for (int m = 0; m < deckModes.Length; ++m)
-                        {
-                            var mRect = new RectangleF(bodyLeft + m * (modeW + modeGap), modeY, modeW, 28.0f);
-                            bool mAct = m == 0;
-                            r.FillRoundedRect(mRect, 14.0f, mAct ? Color.FromArgb(42, theme.Accent.R, theme.Accent.G, theme.Accent.B) : Color.FromArgb(18, 255, 255, 255));
-                            r.DrawTextStr(deckModes[m], mRect, 11.2f, mAct, mAct ? theme.TextPrimary : theme.TextMuted, hAlign: StringAlignment.Center);
-                        }
+                    if (fwBlocked)
+                    {
+                        float fwW = MeasureButtonWidth(r, state, "Allow Firewall", 10.4f, true, 18.0f, 102.0f, 136.0f);
+                        rightCursor -= (fwW + 6.0f);
+                        var fwBtn = new RectangleF(rightCursor, bodyTop, fwW, 24.0f);
+                        float fwHov = EaseHover(state, "link-fw-fix", r.IsHovered(fwBtn, state.PointerDipX, state.PointerDipY));
+                        r.FillRoundedRect(fwBtn, 12.0f, Color.FromArgb((int)(56 + 24 * fwHov), 255, 179, 32));
+                        r.DrawTextStr("Allow Firewall", fwBtn, 10.4f, true, Color.FromArgb(255, 255, 214, 96), hAlign: StringAlignment.Center);
+                        r.AddHitRegion("link-fw-fix", fwBtn, () => MeniqTunnelAndFirewall.RequestAllowFirewallPort(state, linkPort));
                     }
+
+                    r.FillCircle(bodyLeft + 6.0f, bodyTop + 12.0f, 4.5f, dotColor);
+                    r.DrawTextStr(statusText, new RectangleF(bodyLeft + 16.0f, bodyTop + 1.0f, Math.Max(80.0f, rightCursor - bodyLeft - 22.0f), 22.0f),
+                        13.0f, true, fwBlocked ? Color.FromArgb(255, 255, 210, 88) : theme.TextPrimary);
+
+                    // Left QR Box (114x114 DIP crisp quiet-zone QR)
+                    float qrBoxY = bodyTop + 32.0f;
+                    float qrBoxSize = 114.0f;
+                    string linkUrl = LocalNetworkServers.BuildPhoneLinkUrl(state);
+                    var qrBg = new RectangleF(bodyLeft, qrBoxY, qrBoxSize, qrBoxSize);
+                    r.FillRoundedRect(qrBg, 14.0f, Color.White);
+                    r.DrawQrCode(linkUrl, qrBg.X + 6.0f, qrBg.Y + 6.0f, qrBoxSize - 12.0f, Color.FromArgb(255, 12, 12, 14), Color.White);
+                    r.AddHitRegion("link-qr-pop", qrBg, () => PhoneTransferQrWindow.ShowFor(state, mode: PhoneQrMode.PairPc, startOnAppDownload: true));
+
+                    // Right column: Click-to-copy URL + Adapter Switcher + Hostel HTTPS Tunnel + Action strip
+                    float rx = bodyLeft + qrBoxSize + 14.0f;
+                    float rw = Math.Max(160.0f, bodyW - qrBoxSize - 14.0f);
+
+                    string displayUrl = linkUrl.Length > 42 ? linkUrl.Substring(0, 42) + "\u2026" : linkUrl;
+                    var urlHit = new RectangleF(rx, qrBoxY, rw, 24.0f);
+                    float urlHov = EaseHover(state, "link-copy-url", r.IsHovered(urlHit, state.PointerDipX, state.PointerDipY));
+                    r.FillRoundedRect(urlHit, 8.0f, Color.FromArgb((int)(14 + 14 * urlHov), 255, 255, 255));
+                    r.DrawTextStr(displayUrl, new RectangleF(rx + 8.0f, qrBoxY + 2.0f, rw - 16.0f, 20.0f), 10.2f, true, theme.Accent, mono: true);
+                    r.AddHitRegion("link-copy-url", urlHit, () =>
+                    {
+                        try
+                        {
+                            System.Windows.Forms.Clipboard.SetText(linkUrl);
+                            lock (state.SyncRoot)
+                            {
+                                state.ToastPopupType = TopPopupType.Notice;
+                                state.ToastTitle = "Copied meniq Link URL";
+                                state.ToastSubtitle = "Paste in iPhone Safari or Shortcuts";
+                                state.ToastAccent = theme.Accent;
+                                state.ToastIsReminder = false;
+                                state.ToastStartMs = ConfigManager.GetTickMs();
+                                state.ToastExpireMs = state.ToastStartMs + 2200;
+                                state.ToastActive = true;
+                            }
+                        }
+                        catch { }
+                    });
+
+                    // Row 2 right: Adapter Switcher (Wi-Fi / iPhone USB Tether / Ethernet) + Hostel HTTPS Tunnel toggle
+                    float row2Y = qrBoxY + 30.0f;
+                    float gapR = 8.0f;
+                    float halfRw = (rw - gapR) * 0.5f;
+
+                    int adCount = Math.Max(1, state.NetworkAdapters.Count);
+                    string adText = $"{state.SelectedAdapterLabel} \u00B7 {state.LocalPrivateIp}";
+                    var adRect = new RectangleF(rx, row2Y, halfRw, 32.0f);
+                    float adHov = EaseHover(state, "link-adapter", r.IsHovered(adRect, state.PointerDipX, state.PointerDipY));
+                    r.FillRoundedRect(adRect, 10.0f, Color.FromArgb((int)(20 + 16 * adHov), 255, 255, 255));
+                    r.DrawTextStr(adText, new RectangleF(adRect.X + 8.0f, adRect.Y + 2.0f, adRect.Width - 16.0f, 28.0f), 9.8f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
+                    r.AddHitRegion("link-adapter", adRect, () =>
+                    {
+                        LocalNetworkServers.CycleSelectedNetworkAdapter(state);
+                        ConfigManager.SaveAtomic(state);
+                    });
+
+                    var tunRect = new RectangleF(adRect.Right + gapR, row2Y, halfRw, 32.0f);
+                    float tunHov = EaseHover(state, "link-tunnel", r.IsHovered(tunRect, state.PointerDipX, state.PointerDipY));
+                    string tunLbl = tunConn ? "Connecting..." : (tunActive ? "Hostel HTTPS: ON" : "Hostel HTTPS: OFF");
+                    r.FillRoundedRect(tunRect, 10.0f, s.HostelTunnelEnabled
+                        ? Color.FromArgb((int)(46 + 18 * tunHov), theme.Accent.R, theme.Accent.G, theme.Accent.B)
+                        : Color.FromArgb((int)(20 + 16 * tunHov), 255, 255, 255));
+                    r.DrawTextStr(tunLbl, new RectangleF(tunRect.X + 6.0f, tunRect.Y + 2.0f, tunRect.Width - 12.0f, 28.0f), 9.8f, true,
+                        s.HostelTunnelEnabled ? theme.Accent : theme.TextPrimary, hAlign: StringAlignment.Center);
+                    r.AddHitRegion("link-tunnel", tunRect, () =>
+                    {
+                        s.HostelTunnelEnabled = !s.HostelTunnelEnabled;
+                        MeniqTunnelAndFirewall.ApplyTunnelState(state);
+                        ConfigManager.SaveAtomic(state);
+                    });
+
+                    // Row 3 right: Quick actions (Preview Browser | QR Window | Reset Token) + tunnel hint
+                    float row3Y = row2Y + 38.0f;
+                    float actW = (rw - gapR * 2.0f) / 3.0f;
+
+                    var prevBtn = new RectangleF(rx, row3Y, actW, 28.0f);
+                    float pHov = EaseHover(state, "link-open-web", r.IsHovered(prevBtn, state.PointerDipX, state.PointerDipY));
+                    r.FillRoundedRect(prevBtn, 9.0f, Color.FromArgb((int)(22 + 16 * pHov), 255, 255, 255));
+                    r.DrawTextStr("Open Web", prevBtn, 9.8f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
+                    r.AddHitRegion("link-open-web", prevBtn, () =>
+                    {
+                        try
+                        {
+                            string tok = LocalNetworkServers.EnsurePhoneLinkToken(state);
+                            Process.Start(new ProcessStartInfo($"http://127.0.0.1:{linkPort}/ios?token={Uri.EscapeDataString(tok)}") { UseShellExecute = true });
+                        }
+                        catch { }
+                    });
+
+                    var qrWinBtn = new RectangleF(prevBtn.Right + gapR, row3Y, actW, 28.0f);
+                    float qHov = EaseHover(state, "link-qr-win", r.IsHovered(qrWinBtn, state.PointerDipX, state.PointerDipY));
+                    r.FillRoundedRect(qrWinBtn, 9.0f, Color.FromArgb((int)(22 + 16 * qHov), 255, 255, 255));
+                    r.DrawTextStr("Big QR", qrWinBtn, 9.8f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
+                    r.AddHitRegion("link-qr-win", qrWinBtn, () => PhoneTransferQrWindow.ShowFor(state, mode: PhoneQrMode.PairPc, startOnAppDownload: true));
+
+                    var rotBtn = new RectangleF(qrWinBtn.Right + gapR, row3Y, actW, 28.0f);
+                    float rHov = EaseHover(state, "link-rot-tok", r.IsHovered(rotBtn, state.PointerDipX, state.PointerDipY));
+                    r.FillRoundedRect(rotBtn, 9.0f, Color.FromArgb((int)(22 + 16 * rHov), 255, 255, 255));
+                    r.DrawTextStr("New Token", rotBtn, 9.8f, false, theme.TextMuted, hAlign: StringAlignment.Center);
+                    r.AddHitRegion("link-rot-tok", rotBtn, () => LocalNetworkServers.RegeneratePhoneLinkToken(state));
+
+                    string hint = !string.IsNullOrEmpty(state.TunnelStatusText)
+                        ? state.TunnelStatusText
+                        : $"Scan QR from iPhone Camera \u00B7 {adCount} adapter{(adCount == 1 ? "" : "s")} \u00B7 Copy/Files sync live";
+                    r.DrawTextStr(hint, new RectangleF(rx, row3Y + 32.0f, rw, 16.0f), 9.6f, false, theme.TextFaint);
                     break;
                 }
 

@@ -126,6 +126,21 @@ namespace OpenPixel.Services
             }
         }
 
+        private static bool HasValidIpv4Gateway(IPInterfaceProperties props)
+        {
+            foreach (var gw in props.GatewayAddresses)
+            {
+                if (gw?.Address != null &&
+                    gw.Address.AddressFamily == AddressFamily.InterNetwork &&
+                    !IPAddress.Any.Equals(gw.Address) &&
+                    !IPAddress.Loopback.Equals(gw.Address))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static bool IsRfc1918Ipv4(IPAddress addr, out string ipStr)
         {
             ipStr = "";
@@ -143,132 +158,213 @@ namespace OpenPixel.Services
         {
             string desc = ((ni.Description ?? "") + " " + (ni.Name ?? "")).ToLowerInvariant();
             return desc.Contains("hyper-v") || desc.Contains("wsl") || desc.Contains("vethernet") ||
-                   desc.Contains("virtualbox") || desc.Contains("vmware") || desc.Contains("tap-") ||
-                   desc.Contains("wintun") || desc.Contains("wireguard") || desc.Contains("zerotier") ||
-                   desc.Contains("tailscale") || desc.Contains("tunnel") || desc.Contains("loopback") ||
-                   desc.Contains("npcap") || desc.Contains("pseudo");
+                   desc.Contains("virtualbox") || desc.Contains("vmware") || desc.Contains("docker") ||
+                   desc.Contains("tap-") || desc.Contains("wintun") || desc.Contains("wireguard") ||
+                   desc.Contains("zerotier") || desc.Contains("tailscale") || desc.Contains("tunnel") ||
+                   desc.Contains("loopback") || desc.Contains("npcap") || desc.Contains("pseudo");
         }
 
-        private static bool HasValidIpv4Gateway(IPInterfaceProperties props)
+        private static bool IsApipaIpv4(IPAddress addr)
         {
-            foreach (var gw in props.GatewayAddresses)
-            {
-                if (gw?.Address != null &&
-                    gw.Address.AddressFamily == AddressFamily.InterNetwork &&
-                    !IPAddress.Any.Equals(gw.Address) &&
-                    !IPAddress.Loopback.Equals(gw.Address))
-                {
-                    return true;
-                }
-            }
-            return false;
+            if (addr == null || addr.AddressFamily != AddressFamily.InterNetwork) return false;
+            byte[] b = addr.GetAddressBytes();
+            return b[0] == 169 && b[1] == 254;
         }
 
         public static bool DetectPrivateNetworkAndLocalIp(GlobalAppState state)
         {
             string bestIp = "127.0.0.1";
             string bestMac = "00:00:00:00:00:00";
+            string bestLabel = "Localhost";
             bool isRfc1918Private = false;
+            var candidates = new List<NetworkAdapterOption>();
 
             try
             {
                 var nics = NetworkInterface.GetAllNetworkInterfaces();
-                int bestPriority = -1;
                 foreach (var ni in nics)
                 {
                     if (ni.OperationalStatus != OperationalStatus.Up ||
                         ni.NetworkInterfaceType == NetworkInterfaceType.Loopback)
                         continue;
 
+                    if (IsVirtualOrTunnelAdapter(ni)) continue;
+
                     IPInterfaceProperties props;
                     try { props = ni.GetIPProperties(); }
                     catch { continue; }
 
-                    bool isPhysicalType = ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ||
-                                          ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet;
-                    bool isVirtual = IsVirtualOrTunnelAdapter(ni);
+                    bool isWifi = ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211;
+                    bool isEthernet = ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet;
+                    string descLow = ((ni.Description ?? "") + " " + (ni.Name ?? "")).ToLowerInvariant();
+                    bool isAppleUsb = descLow.Contains("apple mobile device") || descLow.Contains("iphone");
                     bool hasGw = HasValidIpv4Gateway(props);
+
+                    string macStr = "00:00:00:00:00:00";
+                    try
+                    {
+                        byte[] macBytes = ni.GetPhysicalAddress().GetAddressBytes();
+                        if (macBytes.Length == 6)
+                            macStr = string.Join(":", Array.ConvertAll(macBytes, x => x.ToString("X2")));
+                    }
+                    catch { }
 
                     foreach (var ua in props.UnicastAddresses)
                     {
+                        if (ua.Address == null || ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                        if (IPAddress.IsLoopback(ua.Address) || IsApipaIpv4(ua.Address)) continue;
                         if (!IsRfc1918Ipv4(ua.Address, out string candidateIp)) continue;
 
-                        int priority = 0;
-                        if (isPhysicalType && !isVirtual && hasGw)
+                        bool isHotspot = candidateIp.StartsWith("192.168.137.", StringComparison.Ordinal);
+                        bool isAppleSubnet = candidateIp.StartsWith("172.20.10.", StringComparison.Ordinal);
+
+                        int rank;
+                        string kind;
+                        if (isAppleUsb || (isAppleSubnet && !isWifi))
                         {
-                            priority = ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? 4 : 3;
+                            rank = 4;
+                            kind = "iPhone USB Tether";
                         }
-                        else if (!isVirtual && hasGw)
+                        else if (isWifi && (hasGw || isHotspot))
                         {
-                            priority = 2;
+                            rank = 5;
+                            kind = isHotspot ? "Hotspot" : "Wi-Fi";
                         }
-                        else if (isPhysicalType && !isVirtual)
+                        else if (isHotspot)
                         {
-                            priority = 1;
+                            rank = 5;
+                            kind = "Hotspot";
+                        }
+                        else if (isEthernet && hasGw)
+                        {
+                            rank = 3;
+                            kind = "Ethernet";
+                        }
+                        else if (isWifi || isEthernet)
+                        {
+                            rank = 2;
+                            kind = isWifi ? "Wi-Fi" : "Ethernet";
+                        }
+                        else
+                        {
+                            rank = 1;
+                            kind = "LAN";
                         }
 
-                        if (priority > bestPriority)
+                        candidates.Add(new NetworkAdapterOption
                         {
-                            bestPriority = priority;
-                            bestIp = candidateIp;
-                            byte[] macBytes = ni.GetPhysicalAddress().GetAddressBytes();
-                            if (macBytes.Length == 6)
-                            {
-                                bestMac = string.Join(":", Array.ConvertAll(macBytes, x => x.ToString("X2")));
-                            }
-                            isRfc1918Private = true;
-                        }
+                            Id = ni.Id ?? candidateIp,
+                            Name = string.IsNullOrWhiteSpace(ni.Name) ? kind : ni.Name,
+                            Kind = kind,
+                            Ip = candidateIp,
+                            Mac = macStr,
+                            Rank = rank
+                        });
                         break;
                     }
+                }
+
+                candidates.Sort((a, b) =>
+                {
+                    int cmp = b.Rank.CompareTo(a.Rank);
+                    return cmp != 0 ? cmp : string.CompareOrdinal(a.Ip, b.Ip);
+                });
+
+                NetworkAdapterOption chosen = null;
+                string preferredId = state.Settings.SelectedNetworkAdapterId ?? "";
+                if (!string.IsNullOrEmpty(preferredId))
+                    chosen = candidates.Find(c => string.Equals(c.Id, preferredId, StringComparison.OrdinalIgnoreCase) ||
+                                                  string.Equals(c.Ip, preferredId, StringComparison.OrdinalIgnoreCase));
+                if (chosen == null && candidates.Count > 0)
+                    chosen = candidates[0];
+
+                if (chosen != null)
+                {
+                    bestIp = chosen.Ip;
+                    bestMac = chosen.Mac;
+                    bestLabel = chosen.Kind;
+                    isRfc1918Private = true;
                 }
             }
             catch { }
 
-            // Check ONLY currently connected networks via COM CLSID_NetworkListManager.
-            // Require at least one connected Private (1) or DomainAuthenticated (2) network
-            // AND zero connected Public (0) networks. Fail closed on COM error.
-            bool nlmPrivateOk = false;
-            try
-            {
-                Type nlmType = Type.GetTypeFromCLSID(new Guid("DCB00C01-570F-4A9B-8D69-199FDBA5723B"));
-                if (nlmType != null)
-                {
-                    object nlmObj = Activator.CreateInstance(nlmType);
-                    if (nlmObj != null)
-                    {
-                        bool hasPrivateOrDomain = false;
-                        bool hasPublic = false;
-                        dynamic nlm = nlmObj;
-                        dynamic networks = nlm.GetNetworks(1); // NLM_ENUM_NETWORK_CONNECTED
-                        foreach (dynamic net in networks)
-                        {
-                            int cat = Convert.ToInt32(net.GetCategory());
-                            if (cat == 0) hasPublic = true;
-                            else if (cat == 1 || cat == 2) hasPrivateOrDomain = true;
-                        }
-                        nlmPrivateOk = hasPrivateOrDomain && !hasPublic;
-                    }
-                }
-            }
-            catch
-            {
-                nlmPrivateOk = false;
-            }
-
             Volatile.Write(ref _lastNetRefreshTickMs, Environment.TickCount64);
-            // Allow any RFC1918 home/private LAN IP even if Windows defaulted the Wi-Fi profile to "Public"
-            // or a virtual adapter (WSL/VPN/Docker) exists — TLS cert pinning + 6-digit pairing + PC Allow prompt still protect every connection.
-            bool isPrivate = isRfc1918Private;
             lock (state.SyncRoot)
             {
+                state.NetworkAdapters.Clear();
+                state.NetworkAdapters.AddRange(candidates);
                 state.LocalPrivateIp = bestIp;
                 state.LocalMacAddress = bestMac;
-                state.IsNetworkPrivate = isPrivate;
+                state.SelectedAdapterLabel = bestLabel;
+                state.IsNetworkPrivate = isRfc1918Private;
             }
+            return isRfc1918Private;
+        }
 
-            // A public profile does not rewrite the user's toggle; every deck
-            // request is already gated on IsNetworkPrivate and answers 403.
-            return isPrivate;
+        public static NetworkAdapterOption CycleSelectedNetworkAdapter(GlobalAppState state)
+        {
+            if (state == null) return null;
+            DetectPrivateNetworkAndLocalIp(state);
+            lock (state.SyncRoot)
+            {
+                if (state.NetworkAdapters.Count == 0) return null;
+                int curIdx = state.NetworkAdapters.FindIndex(a => string.Equals(a.Ip, state.LocalPrivateIp, StringComparison.Ordinal));
+                int nextIdx = (curIdx + 1) % state.NetworkAdapters.Count;
+                var next = state.NetworkAdapters[nextIdx];
+                state.Settings.SelectedNetworkAdapterId = next.Id;
+                state.LocalPrivateIp = next.Ip;
+                state.LocalMacAddress = next.Mac;
+                state.SelectedAdapterLabel = next.Kind;
+                return next;
+            }
+        }
+
+        public static string EnsurePhoneLinkToken(GlobalAppState state)
+        {
+            if (state == null) return "";
+            lock (state.SyncRoot)
+            {
+                if (!string.IsNullOrWhiteSpace(state.Settings.PhoneLinkToken) && state.Settings.PhoneLinkToken.Length >= 16)
+                    return state.Settings.PhoneLinkToken;
+                byte[] bytes = RandomNumberGenerator.GetBytes(18);
+                string tok = Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+                state.Settings.PhoneLinkToken = tok;
+                ConfigManager.SaveAtomic(state);
+                return tok;
+            }
+        }
+
+        public static string RegeneratePhoneLinkToken(GlobalAppState state)
+        {
+            if (state == null) return "";
+            byte[] bytes = RandomNumberGenerator.GetBytes(18);
+            string tok = Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+            lock (state.SyncRoot)
+            {
+                state.Settings.PhoneLinkToken = tok;
+                if (state.Settings.HostelTunnelEnabled && !string.IsNullOrEmpty(state.TunnelPublicUrl) &&
+                    Uri.TryCreate(state.TunnelPublicUrl, UriKind.Absolute, out Uri u))
+                {
+                    state.TunnelPublicUrl = $"{u.Scheme}://{u.Host}/ios?token={Uri.EscapeDataString(tok)}";
+                }
+            }
+            ConfigManager.SaveAtomic(state);
+            return tok;
+        }
+
+        public static string BuildPhoneLinkUrl(GlobalAppState state)
+        {
+            if (state == null) return "http://127.0.0.1:47821/ios";
+            RefreshNetworkStateIfStale(state);
+            string token = EnsurePhoneLinkToken(state);
+            lock (state.SyncRoot)
+            {
+                if (state.Settings.HostelTunnelEnabled && !string.IsNullOrWhiteSpace(state.TunnelPublicUrl))
+                    return state.TunnelPublicUrl;
+                string ip = string.IsNullOrWhiteSpace(state.LocalPrivateIp) ? "127.0.0.1" : state.LocalPrivateIp;
+                int port = state.ActiveLinkPort > 0 ? state.ActiveLinkPort : (state.Settings.PcDeckPort > 0 ? state.Settings.PcDeckPort : 47821);
+                return $"http://{ip}:{port}/ios?token={Uri.EscapeDataString(token)}";
+            }
         }
 
         private static void RefreshNetworkStateIfStale(GlobalAppState state)
@@ -302,12 +398,17 @@ namespace OpenPixel.Services
 
         public static string BuildShelfShareUrl(GlobalAppState state)
         {
-            if (state == null) return "http://127.0.0.1:47824/shelf";
+            if (state == null) return "http://127.0.0.1:47821/shelf";
             RefreshNetworkStateIfStale(state);
             lock (state.SyncRoot)
             {
+                if (state.Settings.HostelTunnelEnabled && !string.IsNullOrWhiteSpace(state.TunnelPublicUrl) &&
+                    Uri.TryCreate(state.TunnelPublicUrl, UriKind.Absolute, out Uri u))
+                {
+                    return $"{u.Scheme}://{u.Host}/shelf";
+                }
                 string ip = string.IsNullOrWhiteSpace(state.LocalPrivateIp) ? "127.0.0.1" : state.LocalPrivateIp;
-                int port = state.Settings.PcDeckPort > 0 ? state.Settings.PcDeckPort : 47824;
+                int port = state.ActiveLinkPort > 0 ? state.ActiveLinkPort : (state.Settings.PcDeckPort > 0 ? state.Settings.PcDeckPort : 47821);
                 return $"http://{ip}:{port}/shelf";
             }
         }
@@ -1768,6 +1869,7 @@ namespace OpenPixel.Services
                 _deckGeneration++;
                 StopDeckSockets(null);
             }
+            MeniqTunnelAndFirewall.Shutdown();
         }
 
         private static string ReadHttpRequestFromStream(Stream s, int maxBytes = 65536)
@@ -1847,11 +1949,35 @@ namespace OpenPixel.Services
             TcpListener listener = null;
             try
             {
-                listener = new TcpListener(IPAddress.Any, state.Settings.PcDeckPort);
+                EnsurePhoneLinkToken(state);
+                int basePort = state.Settings.PcDeckPort > 0 ? state.Settings.PcDeckPort : 47821;
+                int boundPort = basePort;
+                for (int attempt = 0; attempt <= 10; ++attempt)
+                {
+                    int candidate = basePort + attempt;
+                    try
+                    {
+                        var l = new TcpListener(IPAddress.Any, candidate);
+                        l.Start();
+                        listener = l;
+                        boundPort = candidate;
+                        break;
+                    }
+                    catch
+                    {
+                        listener = null;
+                    }
+                }
+                if (listener == null) return;
+
                 _deckHttpListener = listener;
-                listener.Start();
-                // HTTP + shelf live as long as the app does; the deck flag only
-                // gates the deck endpoints inside ProcessDeckOrShelfRequest.
+                state.ActiveLinkPort = boundPort;
+                MeniqTunnelAndFirewall.CheckFirewallAsync(state, boundPort, force: true);
+                if (state.Settings.HostelTunnelEnabled)
+                    MeniqTunnelAndFirewall.StartTunnelAsync(state);
+
+                ConfigManager.LogDiagnostic($"meniq Link HTTP+WS started 0.0.0.0:{boundPort}");
+
                 while (_running)
                 {
                     TcpClient client = listener.AcceptTcpClient();
@@ -1862,15 +1988,10 @@ namespace OpenPixel.Services
                         {
                             using (client)
                             {
-                                client.ReceiveTimeout = 5000;
-                                client.SendTimeout = 5000;
+                                client.ReceiveTimeout = 15000;
+                                client.SendTimeout = 15000;
                                 RefreshNetworkStateIfStale(state);
-                                using NetworkStream ns = client.GetStream();
-                                string raw = ReadHttpRequestFromStream(ns, 65536);
-                                if (string.IsNullOrEmpty(raw)) return;
-                                string ip = ((IPEndPoint)client.Client.RemoteEndPoint)?.Address.ToString() ?? "";
-                                var (st, ct, body, extra) = ProcessDeckOrShelfRequest(state, raw, ip);
-                                WriteHttpResponse(ns, st, ct, body, extra);
+                                MeniqLinkProtocol.ServeConnection(state, client);
                             }
                         }
                         catch { }

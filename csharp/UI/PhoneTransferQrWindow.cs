@@ -219,9 +219,9 @@ namespace OpenPixel.UI
                 Color activeInk = light ? Color.White : Color.FromArgb(255, 16, 16, 18);
                 RectangleF activeTabRect = _qrTab == 1 ? androidTab : (_qrTab == 2 ? iosTab : primaryTab);
                 _renderer.FillRoundedRect(activeTabRect, 12.0f, activePill);
-                _renderer.DrawTextStr(isPairMode ? "Link PC" : "Send Files", primaryTab, 8.7f, _qrTab == 0, _qrTab == 0 ? activeInk : textMuted, hAlign: StringAlignment.Center);
-                _renderer.DrawTextStr("Android App", androidTab, 8.7f, _qrTab == 1, _qrTab == 1 ? activeInk : textMuted, hAlign: StringAlignment.Center);
-                _renderer.DrawTextStr("iOS App", iosTab, 8.7f, _qrTab == 2, _qrTab == 2 ? activeInk : textMuted, hAlign: StringAlignment.Center);
+                    _renderer.DrawTextStr(isPairMode ? "meniq Link" : "Send Files", primaryTab, 8.7f, _qrTab == 0, _qrTab == 0 ? activeInk : textMuted, hAlign: StringAlignment.Center);
+                    _renderer.DrawTextStr("Android App", androidTab, 8.7f, _qrTab == 1, _qrTab == 1 ? activeInk : textMuted, hAlign: StringAlignment.Center);
+                    _renderer.DrawTextStr("iPhone / Web", iosTab, 8.7f, _qrTab == 2, _qrTab == 2 ? activeInk : textMuted, hAlign: StringAlignment.Center);
                 _renderer.AddHitRegion("qr-mode-files", primaryTab, () => { _qrTab = 0; RenderNow(); });
                 _renderer.AddHitRegion("qr-mode-android", androidTab, () => { _qrTab = 1; RenderNow(); });
                 _renderer.AddHitRegion("qr-mode-ios", iosTab, () => { _qrTab = 2; RenderNow(); });
@@ -261,27 +261,54 @@ namespace OpenPixel.UI
                 float ty = qrCard.Bottom + 16.0f;
                 if (_qrTab == 2)
                 {
-                    _renderer.DrawTextStr("Scan with your iPhone Camera to launch OpenPixel over Wi-Fi.",
-                        new RectangleF(20, ty, lw - 40, 36), 11.0f, true, textPrimary, noWrap: false);
-                    ty += 38.0f;
-                    int iosPort = _state.Settings.PcDeckPort > 0 ? _state.Settings.PcDeckPort : 47824;
-                    string ipShow = string.IsNullOrWhiteSpace(_state.LocalPrivateIp) ? "127.0.0.1" : _state.LocalPrivateIp;
-                    _renderer.DrawTextStr($"http://{ipShow}:{iosPort}/ios", new RectangleF(20, ty, lw - 40, 18), 9.0f, true, theme.Accent, mono: true);
+                    string linkUrl = LocalNetworkServers.BuildPhoneLinkUrl(_state);
+                    _renderer.DrawTextStr("Scan with your iPhone Camera to open meniq Link.",
+                        new RectangleF(20, ty, lw - 40, 24), 11.0f, true, textPrimary, noWrap: false);
+                    ty += 26.0f;
+                    string shortShow = linkUrl.Length > 48 ? linkUrl.Substring(0, 48) + "…" : linkUrl;
+                    var urlRect = new RectangleF(20, ty, lw - 40, 18);
+                    _renderer.DrawTextStr(shortShow, urlRect, 8.8f, true, theme.Accent, mono: true);
+                    _renderer.AddHitRegion("qr-copy-url", urlRect, () =>
+                    {
+                        try { System.Windows.Forms.Clipboard.SetText(linkUrl); } catch { }
+                    });
                     ty += 22.0f;
-                    _renderer.DrawTextStr("In Safari, tap Share -> Add to Home Screen to install it as an app. Same Wi-Fi required.",
-                        new RectangleF(20, ty, lw - 40, 38), 9.0f, false, textMuted, noWrap: false);
+
+                    string adLabel = $"Net: {_state.SelectedAdapterLabel} ({_state.LocalPrivateIp})";
+                    var adRect = new RectangleF(20, ty, (lw - 46) * 0.52f, 26);
+                    _renderer.FillRoundedRect(adRect, 9.0f, Color.FromArgb(24, 255, 255, 255));
+                    _renderer.DrawTextStr(adLabel, adRect, 8.4f, true, textPrimary, hAlign: StringAlignment.Center);
+                    _renderer.AddHitRegion("qr-cycle-adapter", adRect, () =>
+                    {
+                        LocalNetworkServers.CycleSelectedNetworkAdapter(_state);
+                        RenderNow();
+                    });
+
+                    var tunRect = new RectangleF(adRect.Right + 6, ty, lw - 20 - adRect.Right - 6, 26);
+                    bool tunOn = _state.Settings.HostelTunnelEnabled;
+                    _renderer.FillRoundedRect(tunRect, 9.0f, tunOn ? theme.Accent : Color.FromArgb(24, 255, 255, 255));
+                    _renderer.DrawTextStr(tunOn ? (_state.TunnelConnecting ? "Tunneling..." : "Tunnel: ON") : "Hostel HTTPS",
+                        tunRect, 8.4f, true, tunOn ? ThemeSpec.AdaptiveInkForBackground(theme.Accent) : textPrimary, hAlign: StringAlignment.Center);
+                    _renderer.AddHitRegion("qr-toggle-tunnel", tunRect, () =>
+                    {
+                        _state.Settings.HostelTunnelEnabled = !_state.Settings.HostelTunnelEnabled;
+                        Services.MeniqTunnelAndFirewall.ApplyTunnelState(_state);
+                        ConfigManager.SaveAtomic(_state);
+                        RenderNow();
+                    });
 
                     var previewRect = new RectangleF(20, lh - 92, lw - 40, 32);
                     bool prevHov = _renderer.IsHovered(previewRect, _mouseX, _mouseY);
                     _renderer.FillRoundedRect(previewRect, 16.0f,
                         light ? Color.FromArgb(prevHov ? 36 : 22, 12, 12, 14) : Color.FromArgb(prevHov ? 46 : 28, 255, 255, 255));
-                    _renderer.DrawTextStr("Preview iOS App in PC Browser", previewRect, 9.8f, true, textPrimary, hAlign: StringAlignment.Center);
+                    _renderer.DrawTextStr("Open meniq Link in Browser", previewRect, 9.8f, true, textPrimary, hAlign: StringAlignment.Center);
                     _renderer.AddHitRegion("qr-preview-ios", previewRect, () =>
                     {
                         try
                         {
-                            int p = _state.Settings.PcDeckPort > 0 ? _state.Settings.PcDeckPort : 47824;
-                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo($"http://127.0.0.1:{p}/ios")
+                            int p = _state.ActiveLinkPort > 0 ? _state.ActiveLinkPort : (_state.Settings.PcDeckPort > 0 ? _state.Settings.PcDeckPort : 47821);
+                            string t = LocalNetworkServers.EnsurePhoneLinkToken(_state);
+                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo($"http://127.0.0.1:{p}/ios?token={Uri.EscapeDataString(t)}")
                             {
                                 UseShellExecute = true
                             });
@@ -291,7 +318,7 @@ namespace OpenPixel.UI
                 }
                 else if (isPairMode && _qrTab == 0)
                 {
-                    _renderer.DrawTextStr("Scan in OpenPixel Deck to link your phone to this Windows PC.",
+                    _renderer.DrawTextStr("Scan in meniq / OpenPixel Deck to link your phone to this PC.",
                         new RectangleF(20, ty, lw - 40, 36), 11.2f, true, textPrimary, noWrap: false);
                     ty += 40.0f;
                     string pCode = string.IsNullOrWhiteSpace(_state.ActivePairingCode) ? "------" : _state.ActivePairingCode;

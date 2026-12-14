@@ -91,7 +91,7 @@ namespace OpenPixel
         public IslandMainForm(bool forceOnboarding = false)
         {
             _forceOnboarding = forceOnboarding;
-            Text = $"AuraDesk {AutoUpdater.CurrentVersion}";
+            Text = $"meniq {AutoUpdater.CurrentVersion}";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
@@ -426,7 +426,7 @@ namespace OpenPixel
             _easySnap = new EasySnapService(_state);
 
             var trayMenu = new ContextMenuStrip();
-            trayMenu.Items.Add($"AuraDesk {AutoUpdater.CurrentVersion} Settings", null, (_, _) => EnsureSettingsWindow().ToggleVisibility());
+            trayMenu.Items.Add($"meniq {AutoUpdater.CurrentVersion} Settings", null, (_, _) => EnsureSettingsWindow().ToggleVisibility());
             trayMenu.Items.Add("Quick Start (Alt+Space)", null, (_, _) => EnsureQuickStartWindow().TogglePalette());
             trayMenu.Items.Add("Desktop Wallpaper Picker (Ctrl+Alt+W)", null, (_, _) => _wallpaperPicker.TogglePicker());
             trayMenu.Items.Add("Welcome setup", null, (_, _) => EnsureOnboardingWindow().ShowFromStart());
@@ -437,12 +437,12 @@ namespace OpenPixel
                 AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
             });
             trayMenu.Items.Add(new ToolStripSeparator());
-            trayMenu.Items.Add("Quit AuraDesk", null, (_, _) => Close());
+            trayMenu.Items.Add("Quit meniq", null, (_, _) => Close());
 
             _trayIcon = new NotifyIcon
             {
                 Icon = BrandLogo.TrayIcon() ?? SystemIcons.Application,
-                Text = $"AuraDesk {AutoUpdater.CurrentVersion}",
+                Text = $"meniq {AutoUpdater.CurrentVersion}",
                 ContextMenuStrip = trayMenu,
                 Visible = true
             };
@@ -1219,8 +1219,26 @@ namespace OpenPixel
             const int WM_DROPFILES = 0x0233;
             const int WM_HOTKEY = 0x0312;
             const int WM_CLIPBOARDUPDATE = 0x031D;
+            const int WM_POWERBROADCAST = 0x0218;
+            const int PBT_APMPOWERSTATUSCHANGE = 0x000A;
+            const int WM_DISPLAYCHANGE = 0x007E;
             const int HTTRANSPARENT = -1;
             const int HTCLIENT = 1;
+
+            if (m.Msg == WM_POWERBROADCAST && m.WParam.ToInt32() == PBT_APMPOWERSTATUSCHANGE)
+            {
+                PowerAndDisplayProfile.EnsureZeroEcoQoSThrottling();
+                WindowsSystemHooks.RefreshBatteryState(_state, allowToast: true);
+                PowerAndDisplayProfile.RefreshDisplayRefreshRate(_state);
+                RenderIslandNow();
+                AuxiliaryWindows.ForceRepaintAllWidgets(_state);
+            }
+            else if (m.Msg == WM_DISPLAYCHANGE)
+            {
+                PowerAndDisplayProfile.RefreshDisplayRefreshRate(_state);
+                PositionOnTargetMonitor();
+                RenderIslandNow();
+            }
 
             if (m.Msg == WM_MOUSEHWHEEL && _state.IslandOpen)
             {
@@ -2975,8 +2993,11 @@ namespace OpenPixel
                 return 0;
 
             var state = GlobalAppState.Instance;
+            PowerAndDisplayProfile.EnsureZeroEcoQoSThrottling();
+            PowerAndDisplayProfile.EnsureIntegratedGpuPreference();
             ConfigManager.Load(state);
             WindowsSystemHooks.Initialize(state);
+            PowerAndDisplayProfile.RefreshDisplayRefreshRate(state);
 
             // Explorer's Shift-only "Convert with OpenPixel" verb hands us a file.
             // Try the already-running island before opening our own loopback port,
@@ -3005,6 +3026,7 @@ namespace OpenPixel
             Application.Run(mainForm);
 
             LocalNetworkServers.Stop();
+            MeniqTunnelAndFirewall.Shutdown(state);
             ConfigManager.SaveAtomic(state);
             MultiScriptTextRenderer.ShutdownCaches();
             return 0;
@@ -3399,8 +3421,8 @@ namespace OpenPixel
                 // Window identity: Task Manager, file properties and the tray all read
             // these strings, so they must say OpenPixel rather than a fallback.
             var versionInfo = FileVersionInfo.GetVersionInfo(Application.ExecutablePath);
-            Check("Executable identifies itself as AuraDesk in Task Manager (FileDescription + ProductName)",
-                  versionInfo.FileDescription == "AuraDesk" && versionInfo.ProductName == "AuraDesk");
+            Check("Executable identifies itself as meniq in Task Manager (FileDescription + ProductName)",
+                  versionInfo.FileDescription == "meniq" && versionInfo.ProductName == "meniq");
 
             // Embedded web view (WebView2) actually ships with the app.
             bool webViewShipped = typeof(Microsoft.Web.WebView2.WinForms.WebView2).Assembly.GetName().Name
@@ -3429,18 +3451,106 @@ namespace OpenPixel
             Check($"Battery & Power Telemetry: {state.Telemetry.BatteryPercent}% ({battSt})",
                   state.Telemetry.BatteryPercent >= 0 && state.Telemetry.BatteryPercent <= 100 && !string.IsNullOrEmpty(battSt));
 
+            bool ecoSetOk = PowerAndDisplayProfile.EnsureZeroEcoQoSThrottling();
+            bool ecoQueryOk = PowerAndDisplayProfile.TryQueryPowerThrottlingState(out uint pCtrl, out uint pState);
+            Check($"Windows 11 EcoQoS Opt-Out: SetProcessInformation OK, ControlMask=0x{pCtrl:X}, StateMask=0x{pState:X} (Efficiency throttling disabled)",
+                  ecoSetOk && ecoQueryOk && pState == 0);
+
             using (var taskbarProbe = new BottomTaskbarForm(state))
             {
                 bool taskbarOk = true;
+                double acMs = 0.0, battMs = 0.0;
                 try
                 {
                     taskbarProbe.Show();
                     taskbarProbe.RenderNow();
+                    var swPerf = Stopwatch.StartNew();
+                    PowerAndDisplayProfile.SimulateBatteryOverrideForTest = false;
+                    for (int fi = 0; fi < 16; ++fi) taskbarProbe.RenderNow();
+                    acMs = swPerf.Elapsed.TotalMilliseconds / 16.0;
+
+                    swPerf.Restart();
+                    PowerAndDisplayProfile.SimulateBatteryOverrideForTest = true;
+                    for (int fi = 0; fi < 16; ++fi) taskbarProbe.RenderNow();
+                    battMs = swPerf.Elapsed.TotalMilliseconds / 16.0;
                 }
                 catch { taskbarOk = false; }
+                finally { PowerAndDisplayProfile.SimulateBatteryOverrideForTest = null; }
                 taskbarProbe.Hide();
-                Check("Custom bottom taskbar renders the synced pinned + running app list without crashing", taskbarOk);
+                Emit($"[METRIC] Taskbar frame avg: AC={acMs:F2} ms, Battery={battMs:F2} ms");
+                Check($"Custom bottom taskbar renders AC/Battery profiles smoothly (Battery={battMs:F2}ms < 8ms)",
+                      taskbarOk && battMs < 8.0);
             }
+
+            // Phase 3 meniq Link: smart adapter filter + HTTP/clipboard/file drop loopback check
+            bool linkServerOk = false;
+            bool adaptersClean = false;
+            int testedLinkPort = 0;
+            try
+            {
+                LocalNetworkServers.Start(state);
+                var waitStart = Stopwatch.StartNew();
+                while (state.ActiveLinkPort <= 0 && waitStart.ElapsedMilliseconds < 2500)
+                    System.Threading.Thread.Sleep(25);
+                testedLinkPort = state.ActiveLinkPort;
+                LocalNetworkServers.DetectPrivateNetworkAndLocalIp(state);
+                string[] badHints = { "wsl", "vethernet", "hyper-v", "docker", "vmware", "virtualbox", "loopback" };
+                adaptersClean = state.NetworkAdapters.All(a =>
+                    !a.Ip.StartsWith("169.254.", StringComparison.Ordinal) &&
+                    !badHints.Any(h => (a.Name ?? "").Contains(h, StringComparison.OrdinalIgnoreCase)));
+
+                if (testedLinkPort > 0)
+                {
+                    string linkTok = LocalNetworkServers.EnsurePhoneLinkToken(state);
+                    using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+                    string baseUrl = $"http://127.0.0.1:{testedLinkPort}";
+                    var iosResp = http.GetAsync($"{baseUrl}/ios?token={Uri.EscapeDataString(linkTok)}").GetAwaiter().GetResult();
+                    string iosBody = iosResp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                    var pingResp = http.GetAsync($"{baseUrl}/api/ping?token={Uri.EscapeDataString(linkTok)}").GetAwaiter().GetResult();
+
+                    string probeText = "meniq-link-probe-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                    var clipReq = new System.Net.Http.StringContent(
+                        System.Text.Json.JsonSerializer.Serialize(new { text = probeText }),
+                        Encoding.UTF8, "application/json");
+                    var clipPost = http.PostAsync($"{baseUrl}/api/clipboard?token={Uri.EscapeDataString(linkTok)}", clipReq).GetAwaiter().GetResult();
+                    string clipGet = http.GetStringAsync($"{baseUrl}/api/clipboard?token={Uri.EscapeDataString(linkTok)}").GetAwaiter().GetResult();
+
+                    var upContent = new System.Net.Http.ByteArrayContent(Encoding.UTF8.GetBytes("meniq shelf probe bytes"));
+                    var upResp = http.PostAsync($"{baseUrl}/api/shelf/upload?token={Uri.EscapeDataString(linkTok)}&name=meniq_selftest_probe.txt", upContent).GetAwaiter().GetResult();
+                    string dropDir = MeniqLinkProtocol.GetDropDirectory();
+                    bool droppedOnDisk = Directory.Exists(dropDir) &&
+                        Directory.GetFiles(dropDir, "*meniq_selftest_probe.txt").Length > 0;
+
+                    linkServerOk = iosResp.IsSuccessStatusCode &&
+                                   iosBody.Contains("meniq", StringComparison.OrdinalIgnoreCase) &&
+                                   pingResp.IsSuccessStatusCode &&
+                                   clipPost.IsSuccessStatusCode &&
+                                   clipGet.Contains(probeText, StringComparison.Ordinal) &&
+                                   upResp.IsSuccessStatusCode &&
+                                   droppedOnDisk;
+
+                    // Cleanup synthetic test artifacts from disk & in-memory state
+                    try
+                    {
+                        foreach (var f in Directory.GetFiles(dropDir, "*meniq_selftest_probe.txt"))
+                            File.Delete(f);
+                    }
+                    catch { }
+                    lock (state.SyncRoot)
+                    {
+                        state.ShelfFiles.RemoveAll(f => f.DisplayName.EndsWith("meniq_selftest_probe.txt", StringComparison.OrdinalIgnoreCase));
+                        state.ClipboardHistory.RemoveAll(c => string.Equals(c.Text, probeText, StringComparison.Ordinal));
+                    }
+                }
+            }
+            catch { linkServerOk = false; }
+            finally
+            {
+                LocalNetworkServers.Stop();
+                MeniqTunnelAndFirewall.Shutdown(state);
+            }
+            Check($"meniq Link HTTP/Clipboard/FileDrop server on port {testedLinkPort} & clean adapter filter ({state.NetworkAdapters.Count} adapters)",
+                  linkServerOk && adaptersClean);
             using (var hoverProbe = new TaskbarHoverPopupForm(state))
             {
                 bool hoverOk = true;
@@ -3483,7 +3593,7 @@ namespace OpenPixel
             Check("Creative Lyrics Studio: TTML/YRC/ELRC syllable parsing + SkiaSharp/SkSL render OK", parserOk && skiaStudioOk);
 
             // Universal all-language shaping & zero-tofu glyph resolution check
-            string[] scriptSamples = { "\u0A38\u0A24 \u0A38\u0A4D\u0A30\u0A40 \u0A05\u0A15\u0A3E\u0A32", "\u0928\u092E\u0938\u094D\u0924\u0947", "\u3053\u3093\u306B\u3061\u306F", "\uC548\uB155\uD558\uC138\uC694", "\u0645\u0631\u062D\u0628\u0627", "Hello AuraDesk" };
+            string[] scriptSamples = { "\u0A38\u0A24 \u0A38\u0A4D\u0A30\u0A40 \u0A05\u0A15\u0A3E\u0A32", "\u0928\u092E\u0938\u094D\u0924\u0947", "\u3053\u3093\u306B\u3061\u306F", "\uC548\uB155\uD558\uC138\uC694", "\u0645\u0631\u062D\u0628\u0627", "Hello meniq" };
             bool allScriptsShaped = scriptSamples.All(txt => MultiScriptTextRenderer.VerifyZeroTofu(txt));
             Check("Universal Multi-Script Lyrics Shaper: Gurmukhi/Devanagari/Japanese/Korean/Arabic/Latin render 0 tofu glyphs", allScriptsShaped);
 
@@ -3575,8 +3685,10 @@ namespace OpenPixel
             Check("Glass blur slider sweeps 0-40 px through the real Settings window without crashing", sliderSweepOk);
 
             // The glass must sample the live desktop, not paint a flat panel.
-            using (var glassProbe = new LiquidGlassRenderer())
+            PowerAndDisplayProfile.BypassBatteryProfileForGlassProbe = true;
+            try
             {
+                using var glassProbe = new LiquidGlassRenderer();
                 bool glassFrame = glassProbe.BeginLayeredFrame(360, 180, 1.0f);
                 bool glassSharp = glassFrame &&
                     glassProbe.RenderLiquidGlassBackdrop(new Rectangle(0, 0, 300, 150), 0, 0, 360, 180, 0.0f, false);
@@ -3589,11 +3701,15 @@ namespace OpenPixel
                       glassSharp && glassBlurred && glassVariance40 > 0.05 && glassProbe.BackdropOutputHash != glassHash0);
                 Emit($"[METRIC] Glass backdrop luma variance: r0={glassVariance0:F2}, r40={glassVariance40:F2}");
             }
+            finally
+            {
+                PowerAndDisplayProfile.BypassBatteryProfileForGlassProbe = false;
+            }
             Emit($"[METRIC] Blur slider sweep (41 settings frames): {sliderMs:F0} ms");
 
             bool saveOk = ConfigManager.SaveAtomic(state);
             bool loadOk = ConfigManager.Load(state);
-            Check("100% Local Atomic JSON Config Persistence (%LOCALAPPDATA%\\AuraDesk\\settings.json)", saveOk && loadOk);
+            Check("100% Local Atomic JSON Config Persistence (%LOCALAPPDATA%\\meniq\\settings.json)", saveOk && loadOk);
 
             WindowsSystemHooks.Shutdown(state);
 
@@ -3608,7 +3724,9 @@ namespace OpenPixel
             Emit($"\nSummary: {passed} passed, {failed} failed.");
             File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "selftest_report.txt"), sb.ToString());
             File.WriteAllText("selftest_report.txt", sb.ToString());
-            return failed == 0 ? 0 : 1;
+            int exitCode = failed == 0 ? 0 : 1;
+            Environment.Exit(exitCode);
+            return exitCode;
         }
     }
 }

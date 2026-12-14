@@ -8,7 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>AuraDesk</AssemblyName>
+    <AssemblyName>meniq</AssemblyName>
     <RootNamespace>OpenPixel</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
@@ -16,7 +16,7 @@
     <NoWarn>CA1416;WFO1000</NoWarn>
     <!-- The brand mark on the taskbar, window and Explorer icon. Without this the
          app inherits the generic .NET icon, which shows as a blank white square. -->
-    <ApplicationIcon>assets\brand\OpenPixel.ico</ApplicationIcon>
+    <ApplicationIcon>assets\brand\meniq.ico</ApplicationIcon>
     <!-- Keep JIT execution identical between dev builds and single-file self-contained releases -->
     <PublishReadyToRun>false</PublishReadyToRun>
     <!-- Return freed heap segments promptly to Windows so idle RAM stays low -->
@@ -40,8 +40,14 @@
     <EmbeddedResource Include="assets\island\*.png">
       <LogicalName>OpenPixel.Island.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
-    <EmbeddedResource Include="assets\brand\OpenPixel.ico">
-      <LogicalName>OpenPixel.Brand.OpenPixel.ico</LogicalName>
+    <EmbeddedResource Include="assets\brand\meniq.ico">
+      <LogicalName>OpenPixel.Brand.meniq.ico</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="assets\meniq-icon.png">
+      <LogicalName>OpenPixel.Brand.meniq-icon.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="assets\meniq-wordmark.png">
+      <LogicalName>OpenPixel.Brand.meniq-wordmark.png</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="assets\fonts\*.ttf">
       <LogicalName>OpenPixel.Fonts.%(Filename)%(Extension)</LogicalName>
@@ -90,10 +96,10 @@
       <RootAppDir>$(MSBuildProjectDirectory)\</RootAppDir>
     </PropertyGroup>
     <ItemGroup>
-      <RootAppFiles Include="$(TargetDir)AuraDesk.exe" />
-      <RootAppFiles Include="$(TargetDir)AuraDesk.dll" />
-      <RootAppFiles Include="$(TargetDir)AuraDesk.deps.json" />
-      <RootAppFiles Include="$(TargetDir)AuraDesk.runtimeconfig.json" />
+      <RootAppFiles Include="$(TargetDir)meniq.exe" />
+      <RootAppFiles Include="$(TargetDir)meniq.dll" />
+      <RootAppFiles Include="$(TargetDir)meniq.deps.json" />
+      <RootAppFiles Include="$(TargetDir)meniq.runtimeconfig.json" />
       <RootAppFilesAtRoot Include="@(RootAppFiles->'$(RootAppDir)%(Filename)%(Extension)')" />
     </ItemGroup>
 
@@ -102,11 +108,11 @@
 
     <PropertyGroup>
       <_RootAppFilesExist>false</_RootAppFilesExist>
-      <_RootAppFilesExist Condition="Exists('$(RootAppDir)AuraDesk.exe') and Exists('$(RootAppDir)AuraDesk.dll') and Exists('$(RootAppDir)AuraDesk.deps.json') and Exists('$(RootAppDir)AuraDesk.runtimeconfig.json')">true</_RootAppFilesExist>
+      <_RootAppFilesExist Condition="Exists('$(RootAppDir)meniq.exe') and Exists('$(RootAppDir)meniq.dll') and Exists('$(RootAppDir)meniq.deps.json') and Exists('$(RootAppDir)meniq.runtimeconfig.json')">true</_RootAppFilesExist>
     </PropertyGroup>
 
-    <!-- Compare every file, not just the apphost: AuraDesk.exe is generic and
-         can be byte-identical while AuraDesk.dll still holds old code. -->
+    <!-- Compare every file, not just the apphost: meniq.exe is generic and
+         can be byte-identical while meniq.dll still holds old code. -->
     <GetFileHash Files="@(RootAppFiles)" Algorithm="SHA256">
       <Output TaskParameter="Items" ItemName="_FreshAppHashes" />
     </GetFileHash>
@@ -118,24 +124,24 @@
       <_RootAppNeedsRefresh Condition="'$(_RootAppFilesExist)' != 'true' or '@(_FreshAppHashes->'%(Filename)%(Extension)=%(FileHash)')' != '@(_RootAppHashes->'%(Filename)%(Extension)=%(FileHash)')'">true</_RootAppNeedsRefresh>
     </PropertyGroup>
 
-    <Message Condition="'$(_RootAppNeedsRefresh)' == 'true'" Importance="high" Text="Replacing root AuraDesk.exe with the new build." />
+    <Message Condition="'$(_RootAppNeedsRefresh)' == 'true'" Importance="high" Text="Replacing root meniq.exe with the new build." />
 
     <!-- Stale copies mean the app is running: close it so the files can be written. -->
-    <Exec Condition="'$(_RootAppNeedsRefresh)' == 'true'" Command="taskkill /F /IM AuraDesk.exe &amp; taskkill /F /IM OpenPixelUltimate.exe &amp; taskkill /F /IM OpenPixel.exe" IgnoreExitCode="true" ContinueOnError="WarnAndContinue" StandardOutputImportance="low" StandardErrorImportance="low" />
+    <Exec Condition="'$(_RootAppNeedsRefresh)' == 'true'" Command="taskkill /F /IM meniq.exe &amp; taskkill /F /IM AuraDesk.exe &amp; taskkill /F /IM OpenPixelUltimate.exe &amp; taskkill /F /IM OpenPixel.exe" IgnoreExitCode="true" ContinueOnError="WarnAndContinue" StandardOutputImportance="low" StandardErrorImportance="low" />
 
     <!-- Retries cover the moment while a terminated app releases its handles. -->
     <Copy Condition="'$(_RootAppNeedsRefresh)' == 'true'" SourceFiles="@(RootAppFiles)" DestinationFolder="$(MSBuildProjectDirectory)" Retries="10" RetryDelayMilliseconds="300" />
 
-    <GetFileHash Files="@(RootAppFilesAtRoot)" Algorithm="SHA256" Condition="Exists('$(RootAppDir)AuraDesk.dll')">
+    <GetFileHash Files="@(RootAppFilesAtRoot)" Algorithm="SHA256" Condition="Exists('$(RootAppDir)meniq.dll')">
       <Output TaskParameter="Items" ItemName="_RootAppHashesAfter" />
     </GetFileHash>
-    <Error Condition="'@(_FreshAppHashes->'%(Filename)%(Extension)=%(FileHash)')' != '@(_RootAppHashesAfter->'%(Filename)%(Extension)=%(FileHash)')'" Text="The root AuraDesk.exe/dll could not be replaced with the new build (still locked by another process)." />
+    <Error Condition="'@(_FreshAppHashes->'%(Filename)%(Extension)=%(FileHash)')' != '@(_RootAppHashesAfter->'%(Filename)%(Extension)=%(FileHash)')'" Text="The root meniq.exe/dll could not be replaced with the new build (still locked by another process)." />
 
     <!-- The embedded web view, WinRT projections, and System.Management need
          their managed assemblies and native loaders (under runtimes/<rid>/native)
-         next to the root AuraDesk.exe so it stays runnable standalone. -->
+         next to the root meniq.exe so it stays runnable standalone. -->
     <ItemGroup>
-      <RootRuntimeDlls Include="$(TargetDir)*.dll" Exclude="$(TargetDir)AuraDesk.dll" />
+      <RootRuntimeDlls Include="$(TargetDir)*.dll" Exclude="$(TargetDir)meniq.dll" />
       <RootWebNative Include="$(TargetDir)runtimes\**\*.*" />
       <RootRuntimeDllTarget Include="@(RootRuntimeDlls->'$(RootAppDir)%(Filename)%(Extension)')" />
       <RootWebNativeTarget Include="@(RootWebNative->'$(RootAppDir)runtimes\%(RecursiveDir)%(Filename)%(Extension)')" />

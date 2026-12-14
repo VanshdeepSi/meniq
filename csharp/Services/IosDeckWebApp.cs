@@ -14,9 +14,10 @@ using OpenPixel.Rendering;
 namespace OpenPixel.Services
 {
     /// <summary>
-    /// Exact 1:1 iOS / iPadOS Liquid Glass Web App (PWA) replica of OpenPixel Deck (Android),
-    /// served directly by OpenPixel PC over local Wi-Fi at /ios.
-    /// Reuses LocalNetworkServers PC action, thumbnail, icon, audio, and telemetry helpers directly.
+    /// Exact 1:1 iOS / iPadOS Liquid Glass Web App (PWA) for meniq Link,
+    /// served directly by meniq PC over local Wi-Fi, USB Tether, or HTTPS Tunnel at /ios.
+    /// Reuses LocalNetworkServers + MeniqLinkProtocol for real-time WebSocket clipboard,
+    /// bidirectional file shelf transfers, media, trackpad, apps, modes, and power control.
     /// </summary>
     public static class IosDeckWebApp
     {
@@ -24,17 +25,12 @@ namespace OpenPixel.Services
         private static readonly HashSet<string> AuthorizedTokens = new(StringComparer.Ordinal);
 
         public static string BuildIosUrl(GlobalAppState state)
+            => LocalNetworkServers.BuildPhoneLinkUrl(state);
+
+        public static bool IsIssuedSessionToken(string tok)
         {
-            if (state == null) return "http://127.0.0.1:47824/ios";
-            LocalNetworkServers.DetectPrivateNetworkAndLocalIp(state);
-            if (string.IsNullOrWhiteSpace(state.ActivePairingCode) || ConfigManager.GetTickMs() > state.PairingCodeExpireMs)
-                LocalNetworkServers.GenerateTwoMinutePairingCode(state);
-            lock (state.SyncRoot)
-            {
-                string ip = string.IsNullOrWhiteSpace(state.LocalPrivateIp) ? "127.0.0.1" : state.LocalPrivateIp;
-                int port = state.Settings.PcDeckPort > 0 ? state.Settings.PcDeckPort : 47824;
-                return $"http://{ip}:{port}/ios?pin={state.ActivePairingCode}";
-            }
+            if (string.IsNullOrEmpty(tok)) return false;
+            lock (SessionLock) return AuthorizedTokens.Contains(tok);
         }
 
         private static bool IsAuthorized(GlobalAppState state, string remoteIp, Dictionary<string, string> queryParams, out string issuedToken)
@@ -43,8 +39,19 @@ namespace OpenPixel.Services
             if (remoteIp == "127.0.0.1" || remoteIp == "::1" || remoteIp == "::ffff:127.0.0.1")
                 return true;
 
+            string permTok = LocalNetworkServers.EnsurePhoneLinkToken(state);
+            if (queryParams.TryGetValue("token", out string urlTok) && !string.IsNullOrEmpty(urlTok))
+            {
+                if (string.Equals(urlTok, permTok, StringComparison.Ordinal))
+                {
+                    issuedToken = urlTok;
+                    return true;
+                }
+            }
+
             if (queryParams.TryGetValue("tok", out string tok) && !string.IsNullOrEmpty(tok))
             {
+                if (string.Equals(tok, permTok, StringComparison.Ordinal)) return true;
                 lock (SessionLock)
                 {
                     if (AuthorizedTokens.Contains(tok)) return true;
@@ -92,12 +99,14 @@ namespace OpenPixel.Services
 
             if (path.Equals("/ios/manifest.json", StringComparison.OrdinalIgnoreCase))
             {
-                string tokQ = queryParams.TryGetValue("tok", out string tq) ? tq.Trim() : "";
-                string startUrl = string.IsNullOrEmpty(tokQ) ? "/ios" : $"/ios?tok={Uri.EscapeDataString(tokQ)}";
+                string tokQ = queryParams.TryGetValue("token", out string tq1) && !string.IsNullOrEmpty(tq1)
+                    ? tq1.Trim()
+                    : (queryParams.TryGetValue("tok", out string tq) ? tq.Trim() : "");
+                string startUrl = string.IsNullOrEmpty(tokQ) ? "/ios" : $"/ios?token={Uri.EscapeDataString(tokQ)}";
                 string manifest = JsonSerializer.Serialize(new
                 {
-                    name = "OpenPixel Deck",
-                    short_name = "OpenPixel",
+                    name = "meniq Link",
+                    short_name = "meniq",
                     start_url = startUrl,
                     display = "standalone",
                     background_color = "#090A0D",
@@ -115,11 +124,10 @@ namespace OpenPixel.Services
             if (path.Equals("/ios/icon.svg", StringComparison.OrdinalIgnoreCase))
             {
                 const string svg = @"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'>
-  <defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='#151822'/><stop offset='100%' stop-color='#08090D'/></linearGradient></defs>
-  <rect width='512' height='512' rx='112' fill='url(#g)'/>
-  <rect x='96' y='188' width='320' height='136' rx='68' fill='#050608' stroke='rgba(255,255,255,0.22)' stroke-width='10'/>
-  <circle cx='182' cy='256' r='26' fill='#2BE4EA'/>
-  <rect x='236' y='238' width='120' height='36' rx='18' fill='#F5F7FA'/>
+  <defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='#12141C'/><stop offset='100%' stop-color='#08090D'/></linearGradient></defs>
+  <rect width='512' height='512' rx='116' fill='url(#g)'/>
+  <path d='M104 344 C104 188 188 156 238 242 C264 288 286 286 312 242 C360 158 408 192 408 344' fill='none' stroke='#F4F6FA' stroke-width='46' stroke-linecap='round' stroke-linejoin='round'/>
+  <path d='M196 196 C234 252 278 252 316 196' fill='none' stroke='#2BE4EA' stroke-width='18' stroke-linecap='round'/>
 </svg>";
                 response = ("200 OK", "image/svg+xml", Encoding.UTF8.GetBytes(svg), "");
                 return true;
@@ -128,6 +136,8 @@ namespace OpenPixel.Services
             if (path.Equals("/ios", StringComparison.OrdinalIgnoreCase))
             {
                 IsAuthorized(state, remoteIp, queryParams, out string initialToken);
+                if (string.IsNullOrEmpty(initialToken) && (remoteIp == "127.0.0.1" || remoteIp == "::1" || remoteIp == "::ffff:127.0.0.1"))
+                    initialToken = LocalNetworkServers.EnsurePhoneLinkToken(state);
                 bool isLocal = remoteIp == "127.0.0.1" || remoteIp == "::1" || remoteIp == "::ffff:127.0.0.1";
                 string html = BuildIosHtml(Environment.MachineName, initialToken, isLocal);
                 response = ("200 OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(html), "Cache-Control: no-store\r\n");
@@ -400,12 +410,12 @@ namespace OpenPixel.Services
             return (true, "");
         }
 
-        private static string BuildStateJson(GlobalAppState state)
+        internal static string BuildStateJson(GlobalAppState state)
         {
             var mem = MemoryOptimizerService.GetSnapshot(refreshTopApps: false);
             var apps = new List<object>();
-            var shelf = new List<object>();
-            var clipboard = new List<object>();
+            var shelf = MeniqLinkProtocol.BuildShelfListObjects(state);
+            var clipboard = MeniqLinkProtocol.BuildClipboardObjects(state);
             var todos = new List<object>();
 
             lock (state.SyncRoot)
@@ -420,36 +430,6 @@ namespace OpenPixel.Services
                         label = slot?.Label ?? "",
                         configured = cfg,
                         iconB64 = cfg ? LocalNetworkServers.EncodeSlotIconPngBase64(slot.IconPath) : ""
-                    });
-                }
-
-                for (int i = 0; i < Math.Min(12, state.ShelfFiles.Count); ++i)
-                {
-                    var sf = state.ShelfFiles[i];
-                    string extUp = (sf.Extension ?? "").TrimStart('.').ToUpperInvariant();
-                    bool isImg = sf.IsImage || extUp == "PNG" || extUp == "JPG" || extUp == "JPEG" || extUp == "BMP" || extUp == "GIF" || extUp == "WEBP";
-                    shelf.Add(new
-                    {
-                        index = i,
-                        name = sf.DisplayName ?? "",
-                        ext = extUp,
-                        sizeBytes = sf.FileSize,
-                        size = MemoryOptimizerService.FormatBytes(sf.FileSize),
-                        isImage = isImg,
-                        thumbB64 = isImg ? LocalNetworkServers.EncodeShelfThumbJpegBase64(sf.FullPath) : ""
-                    });
-                }
-
-                for (int i = 0; i < Math.Min(12, state.ClipboardHistory.Count); ++i)
-                {
-                    var ci = state.ClipboardHistory[i];
-                    string txt = ci?.Text ?? "";
-                    if (txt.Length > 240) txt = txt.Substring(0, 240);
-                    clipboard.Add(new
-                    {
-                        index = i,
-                        text = txt,
-                        pinned = ci?.IsPinned ?? false
                     });
                 }
 
@@ -489,7 +469,8 @@ namespace OpenPixel.Services
                 {
                     pcName = Environment.MachineName,
                     ip = state.LocalPrivateIp ?? "",
-                    port = state.Settings.PcDeckPort > 0 ? state.Settings.PcDeckPort : 47824,
+                    port = state.ActiveLinkPort > 0 ? state.ActiveLinkPort : (state.Settings.PcDeckPort > 0 ? state.Settings.PcDeckPort : 47821),
+                    adapter = state.SelectedAdapterLabel ?? "LAN",
                     mac = state.LocalMacAddress ?? "",
                     cpu = (int)MathF.Round(state.Telemetry.CpuPercent),
                     gpu = (int)MathF.Round(state.Telemetry.GpuPercent),
@@ -550,10 +531,10 @@ namespace OpenPixel.Services
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="OpenPixel">
+<meta name="apple-mobile-web-app-title" content="meniq">
 <link rel="manifest" id="manifestLink" href="/ios/manifest.json">
 <link rel="apple-touch-icon" href="/ios/icon.svg">
-<title>OpenPixel Deck</title>
+<title>meniq Link</title>
 <style>
   :root {
     --accent: #2BE4EA;
@@ -1191,6 +1172,33 @@ namespace OpenPixel.Services
           <div class="stat-card"><div class="stat-val tnum" id="nowRam">0%</div><div class="stat-sub">RAM</div></div>
         </div>
 
+        <div class="glass-card" style="width:100%;margin-bottom:10px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+            <span style="font-size:12.5px;font-weight:600">meniq Link &middot; Clip &amp; Drop</span>
+            <span id="wsBadge" style="font-size:10.5px;color:var(--accent);font-weight:600">Connecting...</span>
+          </div>
+          <div id="latestClipCard" style="display:flex;align-items:center;gap:8px;background:var(--row-fill);border-radius:12px;padding:8px 10px;margin-bottom:8px">
+            <span id="latestClipText" style="flex:1;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)">Waiting for PC clipboard...</span>
+            <button class="pill-mini pressable" style="height:28px;font-size:11px;background:var(--accent);color:#090b0e;border:none;font-weight:600" onclick="copyLatestPcClip()">Copy</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <button class="h-btn pressable" onclick="pasteFromIphoneToPc()" style="font-size:12px">Paste iPhone &rarr; PC</button>
+            <label class="h-btn pressable" style="font-size:12px;margin:0;cursor:pointer">
+              Send Files / Photos
+              <input type="file" multiple id="quickFileIn" style="display:none" onchange="uploadSelectedFiles(this.files);this.value=''">
+            </label>
+          </div>
+          <div id="uploadProgWrap" style="display:none;margin-top:8px">
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:4px">
+              <span id="uploadProgText">Uploading...</span>
+              <span id="uploadProgPct" class="tnum">0%</span>
+            </div>
+            <div style="height:4px;border-radius:99px;background:rgba(255,255,255,0.12);overflow:hidden">
+              <div id="uploadProgFill" style="height:100%;width:0%;background:var(--accent)"></div>
+            </div>
+          </div>
+        </div>
+
         <div class="glass-card" style="width:100%">
           <div class="w-tabs" id="nowWidgetTabs"></div>
           <div id="nowWidgetContent"></div>
@@ -1290,7 +1298,10 @@ namespace OpenPixel.Services
           <div class="h-btn pressable" onclick="act('clean_storage');toast('Cleaning PC Temp files...')">Clean Temp</div>
         </div>
 
-        <div class="card-hdr">PC Shelf</div>
+        <div class="card-hdr-row">
+          <span class="card-hdr" style="margin:0">PC Shelf &amp; File Drop</span>
+          <label class="pill-mini pressable" style="height:28px;cursor:pointer">+ Send to PC<input type="file" multiple style="display:none" onchange="uploadSelectedFiles(this.files);this.value=''"></label>
+        </div>
         <div id="pcShelfBox"></div>
 
         <div class="card-hdr">PC Clipboard &middot; tap to copy</div>
@@ -1298,6 +1309,15 @@ namespace OpenPixel.Services
         <div style="display:flex;gap:8px;margin-top:6px">
           <input class="otp-in" id="pcClipIn" style="margin:0;flex:1" placeholder="Send text to PC clipboard..." onkeydown="if(event.key==='Enter')sendPcClip()">
           <button class="h-btn pressable" style="padding:0 14px;width:auto" onclick="sendPcClip()">Send</button>
+        </div>
+
+        <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.1)">
+          <div style="font-size:12.5px;font-weight:600;margin-bottom:4px">Apple Shortcuts Clipboard Sync</div>
+          <div style="font-size:11px;color:var(--muted);line-height:1.35">Assign to Back-Tap or Action Button: Get Clipboard &rarr; Get Contents of URL (POST JSON/Text)</div>
+          <div class="code-snippet" id="clipShortcutUrl">Loading...</div>
+          <div style="margin-top:6px;display:flex;justify-content:flex-end">
+            <span class="pill-mini pressable" style="height:28px;font-size:11px" onclick="copyClipShortcutUrl()">Copy Clipboard Shortcut URL</span>
+          </div>
         </div>
 
         <div class="card-hdr-row">
@@ -1335,7 +1355,7 @@ namespace OpenPixel.Services
         </div>
       </div>
 
-      <div class="ver-footer">OpenPixel Deck &middot; iOS Beta</div>
+      <div class="ver-footer">meniq Link &middot; iOS &amp; Desktop Companion</div>
     </div>
   </div>
 
@@ -1351,7 +1371,7 @@ namespace OpenPixel.Services
 <div class="pin-overlay" id="pinOverlay">
   <div class="glass-card" style="width:100%;max-width:340px;text-align:center;padding:24px 18px">
     <div style="font-size:18px;font-weight:600;margin-bottom:6px">Pair with Windows PC</div>
-    <div style="font-size:12.5px;color:var(--muted);margin-bottom:14px">Enter the 6-digit code shown in OpenPixel's Phone tab</div>
+    <div style="font-size:12.5px;color:var(--muted);margin-bottom:14px">Enter the 6-digit code shown in meniq's Phone tab or rescan the QR code</div>
     <input id="pinInput" type="tel" maxlength="6" placeholder="000000" style="width:180px;text-align:center;font-size:26px;letter-spacing:6px;padding:10px;border-radius:14px;border:1px solid var(--card-rim);background:rgba(0,0,0,0.35);color:#fff;margin-bottom:12px">
     <button class="btn-primary-full pressable" style="margin-top:0" onclick="submitPin()">Connect</button>
     <div id="pinErr" style="color:var(--danger-ink);font-size:12px;margin-top:8px"></div>
@@ -1367,13 +1387,15 @@ namespace OpenPixel.Services
 
 <script>
 const IS_LOCAL = {{localFlag}};
-let tok = '{{safeTok}}' || new URLSearchParams(location.search).get('tok') || localStorage.getItem('op_ios_tok') || '';
+const _qp = new URLSearchParams(location.search);
+let tok = '{{safeTok}}' || _qp.get('token') || _qp.get('tok') || localStorage.getItem('meniq_tok') || localStorage.getItem('op_ios_tok') || '';
 if (tok) {
+  localStorage.setItem('meniq_tok', tok);
   localStorage.setItem('op_ios_tok', tok);
   const ml = document.getElementById('manifestLink');
-  if (ml) ml.href = '/ios/manifest.json?tok=' + encodeURIComponent(tok);
+  if (ml) ml.href = '/ios/manifest.json?token=' + encodeURIComponent(tok);
 }
-if (location.search.includes('pin=') || location.search.includes('tok=')) history.replaceState(null, '', '/ios');
+if (location.search.includes('pin=') || location.search.includes('tok=') || location.search.includes('token=')) history.replaceState(null, '', '/ios');
 
 const isIosSafari = /iPhone|iPad|iPod/i.test(navigator.userAgent) && !window.navigator.standalone;
 if (isIosSafari) document.getElementById('iosTip').style.display = 'block';
@@ -1688,10 +1710,11 @@ function renderNowWidgetBody() {
   const host = document.getElementById('nowWidgetContent');
   if (!lastState) { host.innerHTML = `<div class="w-empty">Connecting to PC...</div>`; return; }
   if (activeNowWidget === 0) {
-    const items = (lastState.clipboard || []).slice(0, 4);
-    host.innerHTML = items.length ? items.map((c, idx) =>
-      `<div class="w-row pressable" onclick="copyClipIdx(${idx})">${ico(c.pinned ? 'bookmark' : 'clipboard', 15)}<span>${esc(c.text.replace(/\n/g,' '))}</span></div>`
-    ).join('') : `<div class="w-empty">No PC clipboard items yet</div>`;
+    const items = (lastState.clipboard || []).slice(0, 5);
+    host.innerHTML = items.length ? items.map((c, idx) => {
+      const thumb = c.imageB64 ? `<img src="data:image/jpeg;base64,${c.imageB64}" style="width:28px;height:28px;border-radius:6px;object-fit:cover;flex-shrink:0">` : ico(c.pinned ? 'bookmark' : 'clipboard', 15);
+      return `<div class="w-row pressable" onclick="copyClipIdx(${idx})">${thumb}<span>${esc((c.imageB64 ? (c.preview || 'Image') : c.text).replace(/\n/g,' '))}</span></div>`;
+    }).join('') : `<div class="w-empty">No PC clipboard items yet</div>`;
   } else if (activeNowWidget === 1) {
     const items = (lastState.shelf || []).slice(0, 4);
     host.innerHTML = items.length ? items.map((s, idx) => renderShelfRowHtml(s, idx)).join('')
@@ -1722,7 +1745,7 @@ function openShelfModal(idx) {
     ${preview}
     <div style="font-size:13px;color:var(--muted);text-align:center;margin-bottom:16px;word-break:break-word">${esc(s.name)} (${kb} KB)</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
-      <a class="otp-btn primary pressable" style="text-decoration:none" href="/download/${s.index}" download="${esc(s.name)}">Download</a>
+      <a class="otp-btn primary pressable" style="text-decoration:none" href="/api/shelf/download?idx=${s.index}&token=${encodeURIComponent(tok)}" download="${esc(s.name)}">Download</a>
       <div class="otp-btn pressable" onclick="copyText('${esc(s.name).replace(/'/g,"\\'")}');closeModal()">Copy Name</div>
     </div>
     <div class="otp-btn pressable" onclick="closeModal()">Cancel</div>
@@ -1733,8 +1756,95 @@ function copyClipIdx(idx) {
   if (item) copyText(item.text);
 }
 function copyText(txt) {
-  if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(()=>{});
-  toast('Copied to phone clipboard');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => toast('Copied to iPhone clipboard')).catch(() => fallbackCopy(txt));
+  } else {
+    fallbackCopy(txt);
+  }
+}
+function fallbackCopy(txt) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.focus(); ta.select();
+    document.execCommand('copy'); document.body.removeChild(ta);
+    toast('Copied to iPhone clipboard');
+  } catch { toast('Tap & hold text to copy'); }
+}
+function copyLatestPcClip() {
+  const c = (lastState?.clipboard || [])[0];
+  if (!c) { toast('Nothing in PC clipboard yet'); return; }
+  copyText(c.text || '');
+}
+async function pasteFromIphoneToPc() {
+  if (navigator.clipboard && navigator.clipboard.readText) {
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (txt && txt.trim()) {
+        await sendClipboardToPc(txt);
+        return;
+      }
+    } catch {}
+  }
+  openModal(`
+    <div style="font-size:17px;font-weight:600;margin-bottom:8px">Paste iPhone &rarr; PC</div>
+    <div style="font-size:12.5px;color:var(--muted);margin-bottom:10px">Paste text below (enable Hostel HTTPS mode on PC for 1-tap instant Safari clipboard read).</div>
+    <textarea class="otp-in" id="iphonePasteTa" rows="3" placeholder="Tap here &rarr; Paste..."></textarea>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div class="otp-btn pressable" onclick="closeModal()">Cancel</div>
+      <div class="otp-btn primary pressable" onclick="const v=document.getElementById('iphonePasteTa').value;if(v){sendClipboardToPc(v);}closeModal()">Send to PC</div>
+    </div>
+  `);
+  setTimeout(() => document.getElementById('iphonePasteTa')?.focus(), 70);
+}
+async function sendClipboardToPc(txt) {
+  try {
+    await fetch('/api/clipboard?token=' + encodeURIComponent(tok), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: txt })
+    });
+    toast('Sent to PC clipboard');
+    pollState();
+  } catch { toast('Send failed — check connection'); }
+}
+function copyClipShortcutUrl() {
+  const url = `${location.origin}/api/clipboard?token=${encodeURIComponent(tok)}`;
+  copyText(url);
+}
+async function uploadSelectedFiles(fileList) {
+  if (!fileList || !fileList.length) return;
+  const wrap = document.getElementById('uploadProgWrap');
+  const txtEl = document.getElementById('uploadProgText');
+  const pctEl = document.getElementById('uploadProgPct');
+  const fillEl = document.getElementById('uploadProgFill');
+  wrap.style.display = 'block';
+  for (let i = 0; i < fileList.length; ++i) {
+    const file = fileList[i];
+    txtEl.textContent = `Sending ${file.name} (${i + 1}/${fileList.length})`;
+    pctEl.textContent = '0%';
+    fillEl.style.width = '0%';
+    await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/shelf/upload?token=${encodeURIComponent(tok)}&name=${encodeURIComponent(file.name)}`);
+      xhr.upload.onprogress = e => {
+        if (e.lengthComputable) {
+          const p = Math.min(100, Math.round(e.loaded * 100 / e.total));
+          pctEl.textContent = p + '%';
+          fillEl.style.width = p + '%';
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve();
+        else reject(new Error('HTTP ' + xhr.status));
+      };
+      xhr.onerror = () => reject(new Error('Network error'));
+      xhr.send(file);
+    }).catch(() => toast('Upload failed for ' + file.name));
+  }
+  toast(`Sent ${fileList.length} file${fileList.length > 1 ? 's' : ''} to PC Notch Shelf`);
+  setTimeout(() => { wrap.style.display = 'none'; }, 1200);
+  pollState();
 }
 rebuildNowWidgetTabs();
 
@@ -2213,13 +2323,12 @@ function submitNewTodo() {
   if (v) act('todo_add', v);
   closeModal();
 }
-function sendPcClip() {
+async function sendPcClip() {
   const el = document.getElementById('pcClipIn');
   const v = el.value.trim();
   if (!v) return;
   el.value = '';
-  act('clip_send', v);
-  toast('Sent to PC clipboard');
+  await sendClipboardToPc(v);
 }
 function confirmForgetPc() {
   openModal(`
@@ -2227,7 +2336,7 @@ function confirmForgetPc() {
     <div style="font-size:13px;color:var(--muted);line-height:1.45;margin-bottom:16px">Removes the saved pairing token from this browser session. Rescan the PC QR code anytime to reconnect.</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
       <div class="otp-btn pressable" onclick="closeModal()">Cancel</div>
-      <div class="otp-btn pressable" style="background:var(--danger-bg);color:var(--danger-ink)" onclick="localStorage.removeItem('op_ios_tok');tok='';closeModal();document.getElementById('pinOverlay').classList.add('open')">Forget PC</div>
+      <div class="otp-btn pressable" style="background:var(--danger-bg);color:var(--danger-ink)" onclick="localStorage.removeItem('meniq_tok');localStorage.removeItem('op_ios_tok');tok='';closeModal();document.getElementById('pinOverlay').classList.add('open')">Forget PC</div>
     </div>
   `);
 }
@@ -2238,7 +2347,7 @@ function wakePcInfo() {
   openModal(`
     <div style="font-size:17px;font-weight:600;margin-bottom:8px">Wake-on-LAN Ready</div>
     <div style="font-size:13px;color:var(--muted);line-height:1.5;margin-bottom:14px">
-      OpenPixel PC stays reachable over Wi-Fi when you use <strong>Sleep</strong> (lid-close standby). For cold boot, your PC's Magic Packet details are:<br><br>
+      meniq PC stays reachable over Wi-Fi when you use <strong>Sleep</strong> (lid-close standby). For cold boot, your PC's Magic Packet details are:<br><br>
       <strong>MAC:</strong> <code>${esc(mac)}</code><br>
       <strong>Local IP:</strong> <code>${esc(ip)}</code>
     </div>
@@ -2296,8 +2405,54 @@ async function submitPin() {
   }
 }
 
-/* Live State Sync Loop (1s matching Android) */
+/* Live State Sync (WebSocket real-time push + automatic reconnect + 1.5s HTTP fallback) */
 let lastMediaKey = '';
+let ws = null;
+let wsConnected = false;
+let wsReconnectDelay = 1000;
+
+function connectWs() {
+  if (!tok) return;
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  try {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const b = document.getElementById('wsBadge');
+    if (b) { b.textContent = 'Connecting...'; b.style.color = 'var(--muted)'; }
+    ws = new WebSocket(`${proto}//${location.host}/ws?token=${encodeURIComponent(tok)}`);
+    ws.onopen = () => {
+      wsConnected = true;
+      wsReconnectDelay = 1000;
+      const b2 = document.getElementById('wsBadge');
+      if (b2) { b2.textContent = 'Live WS'; b2.style.color = 'rgb(48,209,88)'; }
+    };
+    ws.onmessage = ev => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'sync' && msg.state) {
+          applyStatePayload(msg.state);
+        }
+      } catch {}
+    };
+    ws.onclose = () => {
+      wsConnected = false;
+      const b3 = document.getElementById('wsBadge');
+      if (b3) { b3.textContent = 'Polling'; b3.style.color = 'var(--muted)'; }
+      setTimeout(connectWs, wsReconnectDelay);
+      wsReconnectDelay = Math.min(8000, Math.round(wsReconnectDelay * 1.5));
+    };
+    ws.onerror = () => { try { ws.close(); } catch {} };
+  } catch {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    pollState();
+    connectWs();
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify({ type: 'request_sync' })); } catch {}
+    }
+  }
+});
+
 async function pollState() {
   try {
     const res = await fetch('/ios/api/state?tok=' + encodeURIComponent(tok), { cache: 'no-store' });
@@ -2308,9 +2463,28 @@ async function pollState() {
       return;
     }
     const st = await res.json();
+    applyStatePayload(st);
+    if (!wsConnected) connectWs();
+  } catch {
+    document.getElementById('topDot').className = 'status-dot off';
+    const b = document.getElementById('bannerNotice');
+    b.textContent = 'Reconnecting to meniq PC...';
+    b.style.display = 'block';
+  }
+}
+
+function applyStatePayload(st) {
+    if (!st) return;
     lastState = st;
     document.getElementById('bannerNotice').style.display = 'none';
     document.getElementById('pcHeading').textContent = st.pcName || 'Desk PC';
+
+    // Update top quick clipboard hero
+    const latestEl = document.getElementById('latestClipText');
+    if (latestEl) {
+      const topC = (st.clipboard || [])[0];
+      latestEl.textContent = topC ? (topC.imageB64 ? (topC.preview || 'Image copied on PC') : (topC.text || '').replace(/\n/g, ' ')) : 'Copy anything on PC to sync here';
+    }
 
     // Top pill
     const dot = document.getElementById('topDot');
@@ -2416,17 +2590,15 @@ async function pollState() {
         : `<div class="w-empty">No PC to-do items yet &mdash; tap Add</div>`;
     }
 
-    document.getElementById('pairedSummary').textContent = `Paired: ${st.pcName} (${st.ip}:${st.port}) · MAC ${st.mac}`;
+    document.getElementById('pairedSummary').textContent = `Connected: ${st.pcName} (${st.adapter || 'LAN'} · ${st.ip}:${st.port})`;
     document.getElementById('shortcutUrl').textContent = `${location.origin}/ios/api/otp?tok=${tok}&sender=iPhone&text=`;
-  } catch {
-    document.getElementById('topDot').className = 'status-dot off';
-    const b = document.getElementById('bannerNotice');
-    b.textContent = 'Waiting for Private Wi-Fi connection...';
-    b.style.display = 'block';
-  }
+    const clipSc = document.getElementById('clipShortcutUrl');
+    if (clipSc) clipSc.textContent = `${location.origin}/api/clipboard?token=${tok}`;
 }
 pollState();
-setInterval(pollState, 1000);
+connectWs();
+setInterval(() => { if (!wsConnected) pollState(); }, 1200);
+setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) { try { ws.send('{"type":"ping"}'); } catch {} } }, 20000);
 </script>
 </body>
 </html>
