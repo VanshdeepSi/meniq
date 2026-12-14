@@ -150,18 +150,48 @@ namespace OpenPixel.UI
             }
         }
 
+        private static SKImage CreateSkImageFromBitmap(Bitmap bmp)
+        {
+            if (bmp == null) return null;
+            try
+            {
+                int w = bmp.Width;
+                int h = bmp.Height;
+                if (w <= 0 || h <= 0) return null;
+                BitmapData bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+                try
+                {
+                    var info = new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
+                    return SKImage.FromPixelCopy(info, bd.Scan0, bd.Stride);
+                }
+                finally
+                {
+                    bmp.UnlockBits(bd);
+                }
+            }
+            catch { return null; }
+        }
+
+        private static bool TryGetCachedEntryLocked(string key, out LruIconEntry entry)
+        {
+            entry = null;
+            if (string.IsNullOrEmpty(key) || !LruCache.TryGetValue(key, out LruIconEntry found)) return false;
+            long now = Environment.TickCount64;
+            if (found.Icon == null && (now - found.CachedMs) >= MissRetryMs)
+                return false;
+            if (found.LruNode != null)
+            {
+                LruOrder.Remove(found.LruNode);
+                LruOrder.AddFirst(found.LruNode);
+            }
+            entry = found;
+            return true;
+        }
+
         private static bool TryGetCachedLocked(string key, out Bitmap bmp)
         {
             bmp = null;
-            if (string.IsNullOrEmpty(key) || !LruCache.TryGetValue(key, out var entry)) return false;
-            long now = Environment.TickCount64;
-            if (entry.Icon == null && (now - entry.CachedMs) >= MissRetryMs)
-                return false;
-            if (entry.LruNode != null)
-            {
-                LruOrder.Remove(entry.LruNode);
-                LruOrder.AddFirst(entry.LruNode);
-            }
+            if (!TryGetCachedEntryLocked(key, out LruIconEntry entry)) return false;
             bmp = entry.Icon;
             return true;
         }
@@ -171,13 +201,22 @@ namespace OpenPixel.UI
             if (string.IsNullOrEmpty(key)) return;
             long now = Environment.TickCount64;
             DrainRetiredLocked(now);
+            SKImage sk = bmp != null ? CreateSkImageFromBitmap(bmp) : null;
             if (LruCache.TryGetValue(key, out var existing))
             {
                 if (!ReferenceEquals(existing.Icon, bmp))
                 {
                     RetireEntryLocked(existing, now);
                     existing.Icon = bmp;
-                    existing.SkIcon = null;
+                    existing.SkIcon = sk;
+                }
+                else if (existing.SkIcon == null && sk != null)
+                {
+                    existing.SkIcon = sk;
+                }
+                else
+                {
+                    sk?.Dispose();
                 }
                 existing.CachedMs = now;
                 if (existing.LruNode != null)
@@ -204,6 +243,7 @@ namespace OpenPixel.UI
             {
                 Key = key,
                 Icon = bmp,
+                SkIcon = sk,
                 CachedMs = now,
                 LruNode = node
             };
@@ -249,6 +289,58 @@ namespace OpenPixel.UI
             if (app.Window != IntPtr.Zero)
                 return "win:" + app.Window.ToInt64();
             return "";
+        }
+
+        /// <summary>
+        /// Lock-fast UI-thread lookup: returns a cached SKImage in O(1) without ever running
+        /// COM, Shell, disk I/O, or cross-process SendMessageW on the UI render thread.
+        /// </summary>
+        public static SKImage ForTaskbarAppSkiaCached(TaskbarApp app, Action onLoaded = null)
+        {
+            if (app == null) return null;
+            string key = GetPrimaryTaskbarKey(app);
+            if (string.IsNullOrEmpty(key)) return null;
+
+            lock (Sync)
+            {
+                if (TryGetCachedEntryLocked(key, out LruIconEntry hit))
+                {
+                    if (hit.SkIcon == null && hit.Icon != null) hit.SkIcon = CreateSkImageFromBitmap(hit.Icon);
+                    if (hit.SkIcon != null) return hit.SkIcon;
+                }
+                if (!string.IsNullOrWhiteSpace(app.ExePath) && TryGetCachedEntryLocked("sc:" + app.ExePath.Trim().ToLowerInvariant(), out LruIconEntry exeHit))
+                {
+                    if (exeHit.SkIcon == null && exeHit.Icon != null) exeHit.SkIcon = CreateSkImageFromBitmap(exeHit.Icon);
+                    if (exeHit.SkIcon != null) return exeHit.SkIcon;
+                }
+                if (app.Window != IntPtr.Zero && TryGetCachedEntryLocked("win:" + app.Window.ToInt64(), out LruIconEntry winHit))
+                {
+                    if (winHit.SkIcon == null && winHit.Icon != null) winHit.SkIcon = CreateSkImageFromBitmap(winHit.Icon);
+                    if (winHit.SkIcon != null) return winHit.SkIcon;
+                }
+                if (!PendingPreloadKeys.Add(key))
+                    return null;
+            }
+
+            Task.Run(() =>
+            {
+                try
+                {
+                    Bitmap extracted = ForTaskbarApp(app);
+                    lock (Sync)
+                    {
+                        if (extracted != null)
+                            PutCacheLocked(key, extracted);
+                    }
+                    if (extracted != null) onLoaded?.Invoke();
+                }
+                catch { }
+                finally
+                {
+                    lock (Sync) { PendingPreloadKeys.Remove(key); }
+                }
+            });
+            return null;
         }
 
         /// <summary>

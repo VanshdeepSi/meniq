@@ -37,6 +37,16 @@ namespace OpenPixel.Core
         public List<WidgetPinRecord> PinnedWidgets { get; set; } = new();
     }
 
+    public sealed class PinnedTaskbarItemConfig
+    {
+        public string Key { get; set; } = "";
+        public string Label { get; set; } = "";
+        public string LaunchPath { get; set; } = "";
+        public string AppUserModelId { get; set; } = "";
+        public string ExePath { get; set; } = "";
+        public string Arguments { get; set; } = "";
+    }
+
     public sealed class AppSettings
     {
         // Bumped when defaults must be re-applied to an existing settings.json.
@@ -207,6 +217,8 @@ namespace OpenPixel.Core
         public bool TaskbarWinNumberHotkeys { get; set; } = true;
         public bool ShowBatteryPercentOnTaskbar { get; set; } = false;
         public string TaskbarDateFormat { get; set; } = "short"; // "short", "compact", "hidden"
+        public bool TaskbarPinsMigratedFromWindows { get; set; } = false;
+        public List<PinnedTaskbarItemConfig> TaskbarPinnedItems { get; set; } = new();
         public bool LiveVideoWallpaperEnabled { get; set; } = false;
         public string LiveVideoWallpaperPath { get; set; } = "";
         public Dictionary<int, string> MonitorVideoWallpapers { get; set; } = new();

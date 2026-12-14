@@ -1,0 +1,270 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using OpenPixel.Core;
+using OpenPixel.Rendering;
+using SkiaSharp;
+
+namespace OpenPixel.UI
+{
+    /// <summary>
+    /// Isolated Liquid Glass backdrop cache exclusively for BottomTaskbarForm.
+    /// - Over fullscreen apps: 0 Hz screen capture (serves pre-baked translucent smoked Liquid Glass).
+    /// - During slide / dock magnification / drag: freezes current cached texture (0 BitBlt / 0 blur).
+    /// - When settled & idle on desktop: refreshes <= 4 Hz (>= 280ms) with hash-gating.
+    /// </summary>
+    internal sealed class TaskbarBackdropCache : IDisposable
+    {
+        private readonly SkiaLiquidGlass _glassEngine = new();
+        private Bitmap _scratchBmp;
+        private Graphics _scratchG;
+        private SKImage _liveGlassImg;
+        private SKImage _smokedGlassImg;
+
+        private int _liveW, _liveH;
+        private SurfaceTheme _liveTheme = (SurfaceTheme)(-1);
+        private float _liveBlur = -1.0f;
+        private Rectangle _liveScreenRect = Rectangle.Empty;
+        private long _lastCaptureMs = 0;
+
+        private int _smokedW, _smokedH;
+        private SurfaceTheme _smokedTheme = (SurfaceTheme)(-1);
+
+        public float LastLuminance { get; private set; } = 0.14f;
+
+        /// <summary>
+        /// Returns an immutable SKImage to draw behind the taskbar contour.
+        /// Never performs screen capture or blur during fullscreen, sliding, hover, or drag.
+        /// </summary>
+        public SKImage GetBackdropImage(
+            Rectangle screenBounds,
+            int physW,
+            int physH,
+            float dipW,
+            float dipH,
+            float dpiScale,
+            float cornerRadiusDip,
+            float flarePadDip,
+            SurfaceTheme theme,
+            float blurRadiusPx,
+            bool isFullscreenActive,
+            bool isAnimatingOrInteracting,
+            out bool usedLiveGlass)
+        {
+            usedLiveGlass = false;
+            if (physW <= 4 || physH <= 4) return null;
+
+            bool wantsGlass = theme == SurfaceTheme.LiquidGlass ||
+                              theme == SurfaceTheme.CandyGlass ||
+                              theme == SurfaceTheme.Acrylic ||
+                              ThemeSpec.Get(theme).IsGlass;
+
+            // Always ensure fast pre-baked smoked Liquid Glass texture is ready (0 readback)
+            SKImage smoked = EnsureSmokedFallback(physW, physH, theme);
+            if (!wantsGlass)
+            {
+                LastLuminance = ThemeSpec.Get(theme).IsLight ? 0.85f : 0.12f;
+                return smoked;
+            }
+
+            // Over fullscreen apps: strictly 0 Hz readback — return pre-baked smoked acrylic immediately.
+            if (isFullscreenActive)
+            {
+                LastLuminance = 0.12f;
+                return smoked;
+            }
+
+            // During slide animations, dock magnification, or drag-reorder: freeze existing texture cleanly.
+            if (isAnimatingOrInteracting)
+            {
+                if (_liveGlassImg != null && _liveW == physW && _liveH == physH && _liveTheme == theme)
+                {
+                    usedLiveGlass = true;
+                    return _liveGlassImg;
+                }
+                return smoked;
+            }
+
+            // Settled & idle on desktop/window: cap desktop sampling at <= 4 Hz (>= 280ms).
+            long nowMs = Environment.TickCount64;
+            bool sizeOrThemeChanged = _liveGlassImg == null ||
+                                      _liveW != physW || _liveH != physH ||
+                                      _liveTheme != theme ||
+                                      MathF.Abs(_liveBlur - blurRadiusPx) >= 0.8f ||
+                                      _liveScreenRect != screenBounds;
+
+            if (sizeOrThemeChanged || (nowMs - _lastCaptureMs) >= 280)
+            {
+                _lastCaptureMs = nowMs;
+                if (RefreshLiveBackdrop(screenBounds, physW, physH, dipW, dipH, dpiScale, cornerRadiusDip, flarePadDip, theme, blurRadiusPx))
+                {
+                    usedLiveGlass = true;
+                    return _liveGlassImg;
+                }
+            }
+
+            if (_liveGlassImg != null && _liveW == physW && _liveH == physH && _liveTheme == theme)
+            {
+                usedLiveGlass = true;
+                return _liveGlassImg;
+            }
+
+            return smoked;
+        }
+
+        private bool RefreshLiveBackdrop(
+            Rectangle screenBounds,
+            int physW,
+            int physH,
+            float dipW,
+            float dipH,
+            float dpiScale,
+            float cornerRadiusDip,
+            float flarePadDip,
+            SurfaceTheme theme,
+            float blurRadiusPx)
+        {
+            try
+            {
+                if (_scratchBmp == null || _scratchBmp.Width != physW || _scratchBmp.Height != physH)
+                {
+                    _scratchG?.Dispose();
+                    _scratchBmp?.Dispose();
+                    _scratchBmp = new Bitmap(physW, physH, PixelFormat.Format32bppPArgb);
+                    _scratchG = Graphics.FromImage(_scratchBmp);
+                }
+
+                _scratchG.ResetTransform();
+                _scratchG.ScaleTransform(dpiScale, dpiScale);
+                _scratchG.Clear(Color.Transparent);
+
+                bool ok = _glassEngine.Render(
+                    _scratchG,
+                    screenBounds,
+                    0, 0, dipW, dipH,
+                    MathF.Max(8.0f, blurRadiusPx),
+                    theme,
+                    cornerRadiusDip,
+                    flarePadDip,
+                    cornerSheen: 1.0f,
+                    reuseWithoutCaptureMs: 260.0f,
+                    minRefreshIntervalMs: 260.0f);
+
+                if (!ok) return false;
+                _scratchG.Flush(FlushIntention.Flush);
+                LastLuminance = _glassEngine.LastAverageLuminance;
+
+                BitmapData bd = _scratchBmp.LockBits(new Rectangle(0, 0, physW, physH), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+                try
+                {
+                    var info = new SKImageInfo(physW, physH, SKColorType.Bgra8888, SKAlphaType.Premul);
+                    SKImage nextImg = SKImage.FromPixelCopy(info, bd.Scan0, bd.Stride);
+                    if (nextImg != null)
+                    {
+                        _liveGlassImg?.Dispose();
+                        _liveGlassImg = nextImg;
+                        _liveW = physW;
+                        _liveH = physH;
+                        _liveTheme = theme;
+                        _liveBlur = blurRadiusPx;
+                        _liveScreenRect = screenBounds;
+                        return true;
+                    }
+                }
+                finally
+                {
+                    _scratchBmp.UnlockBits(bd);
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private SKImage EnsureSmokedFallback(int w, int h, SurfaceTheme theme)
+        {
+            if (_smokedGlassImg != null && _smokedW == w && _smokedH == h && _smokedTheme == theme)
+                return _smokedGlassImg;
+
+            ThemeSpec spec = ThemeSpec.Get(theme);
+            using var surf = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+            if (surf == null) return _smokedGlassImg;
+
+            SKCanvas c = surf.Canvas;
+            c.Clear(SKColors.Transparent);
+
+            SKColor topCol;
+            SKColor botCol;
+            if (theme == SurfaceTheme.CandyGlass)
+            {
+                topCol = new SKColor(52, 22, 54, 224);
+                botCol = new SKColor(28, 13, 34, 238);
+            }
+            else if (spec.IsLight)
+            {
+                topCol = new SKColor(246, 248, 252, 226);
+                botCol = new SKColor(226, 231, 240, 236);
+            }
+            else if (spec.IsGlass || theme == SurfaceTheme.Acrylic)
+            {
+                topCol = new SKColor(26, 28, 36, 224);
+                botCol = new SKColor(14, 15, 21, 238);
+            }
+            else
+            {
+                Color f = spec.Fill;
+                topCol = new SKColor(f.R, f.G, f.B, 238);
+                botCol = new SKColor((byte)Math.Max(0, f.R - 6), (byte)Math.Max(0, f.G - 6), (byte)Math.Max(0, f.B - 4), 245);
+            }
+
+            using (var grad = SKShader.CreateLinearGradient(
+                new SKPoint(0, 0), new SKPoint(0, h),
+                new[] { topCol, botCol },
+                SKShaderTileMode.Clamp))
+            using (var p = new SKPaint { Shader = grad, IsAntialias = true })
+            {
+                c.DrawRect(0, 0, w, h, p);
+            }
+
+            // Subtle upper frosted sheen
+            using (var sheen = SKShader.CreateLinearGradient(
+                new SKPoint(0, 0), new SKPoint(0, h * 0.48f),
+                new[] { new SKColor(255, 255, 255, (byte)(spec.IsLight ? 45 : 20)), new SKColor(255, 255, 255, 0) },
+                SKShaderTileMode.Clamp))
+            using (var sp = new SKPaint { Shader = sheen, BlendMode = SKBlendMode.Plus })
+            {
+                c.DrawRect(0, 0, w, h * 0.48f, sp);
+            }
+
+            surf.Flush();
+            SKImage next = surf.Snapshot();
+            _smokedGlassImg?.Dispose();
+            _smokedGlassImg = next;
+            _smokedW = w;
+            _smokedH = h;
+            _smokedTheme = theme;
+            return _smokedGlassImg;
+        }
+
+        public void TrimMemory()
+        {
+            _glassEngine.TrimIdleMemory();
+            _liveGlassImg?.Dispose();
+            _liveGlassImg = null;
+            _liveScreenRect = Rectangle.Empty;
+        }
+
+        public void Dispose()
+        {
+            _glassEngine.Dispose();
+            _scratchG?.Dispose();
+            _scratchG = null;
+            _scratchBmp?.Dispose();
+            _scratchBmp = null;
+            _liveGlassImg?.Dispose();
+            _liveGlassImg = null;
+            _smokedGlassImg?.Dispose();
+            _smokedGlassImg = null;
+        }
+    }
+}

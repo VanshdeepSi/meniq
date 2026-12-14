@@ -160,25 +160,68 @@ namespace OpenPixel.UI
         private static int _asyncRunning;
         private static int _asyncQueued;
         private static Action _pendingCallback;
+        private static string _lastFingerprint = "";
+        private static long _lastForcedRefreshMs;
 
         public static void Invalidate()
         {
             _lastRefreshMs = 0;
+            _lastForcedRefreshMs = 0;
         }
 
         public static void InvalidatePinned()
         {
             _lastPinnedCheckMs = 0;
             _lastRefreshMs = 0;
+            _lastForcedRefreshMs = 0;
+        }
+
+        public static bool HasTrackedWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            lock (RefreshLock)
+            {
+                for (int i = 0; i < Cached.Count; ++i)
+                {
+                    TaskbarApp a = Cached[i];
+                    if (a.Window == hwnd) return true;
+                    if (a.Windows != null && a.Windows.Contains(hwnd)) return true;
+                }
+            }
+            return false;
+        }
+
+        private static string BuildFingerprint(List<TaskbarApp> items)
+        {
+            if (items == null || items.Count == 0) return "";
+            var sb = new StringBuilder(items.Count * 24);
+            for (int i = 0; i < items.Count; ++i)
+            {
+                TaskbarApp a = items[i];
+                sb.Append(a.PinnedIndex).Append(':')
+                  .Append(a.Window.ToInt64()).Append(':')
+                  .Append(a.Windows?.Count ?? 0).Append(':')
+                  .Append(a.IsActive ? '1' : '0')
+                  .Append(a.Running ? '1' : '0').Append(':')
+                  .Append(a.UnreadCount).Append(':')
+                  .Append(GetCanonicalPinKey(a)).Append('|');
+            }
+            return sb.ToString();
         }
 
         /// <summary>
         /// Coalesced off-thread refresh for the taskbar UI: never blocks the render loop
         /// on EnumWindows, registry parsing, OpenProcess, or COM shell property queries.
+        /// Invokes onUpdated ONLY when dock state or active/window counts actually change.
         /// </summary>
         public static void RequestRefreshAsync(Action onUpdated = null, bool force = false)
         {
-            if (force) _lastRefreshMs = 0;
+            long now = Environment.TickCount64;
+            if (force && (now - _lastForcedRefreshMs >= 90 || Cached.Count == 0))
+            {
+                _lastRefreshMs = 0;
+                _lastForcedRefreshMs = now;
+            }
             if (onUpdated != null)
             {
                 lock (RefreshLock)
@@ -199,18 +242,21 @@ namespace OpenPixel.UI
                 {
                     while (Interlocked.Exchange(ref _asyncQueued, 0) == 1)
                     {
-                        bool allow = force || (Environment.TickCount64 - _lastRefreshMs >= 400);
+                        bool hadCached;
+                        lock (RefreshLock) { hadCached = Cached.Count > 0; }
+                        bool allow = force || (Environment.TickCount64 - _lastRefreshMs >= 450);
                         force = false;
-                        if (allow || Cached.Count == 0)
+                        bool changed = false;
+                        if (allow || !hadCached)
                         {
-                            Refresh(force: true);
+                            changed = RefreshWithChangeCheck(force: true);
                         }
 
                         List<TaskbarApp> snap = DockItems(64);
                         Action cb;
                         lock (RefreshLock) { cb = _pendingCallback; }
                         AppIcons.QueuePreload(snap, cb);
-                        cb?.Invoke();
+                        if (changed || !hadCached) cb?.Invoke();
                     }
                 }
                 catch { }
@@ -232,68 +278,311 @@ namespace OpenPixel.UI
             long now = Environment.TickCount64;
             lock (RefreshLock)
             {
+                GlobalAppState state = GlobalAppState.Instance;
+                AppSettings s = state.Settings;
+                if (s.TaskbarPinsMigratedFromWindows)
+                {
+                    if (PinnedCache.Count != (s.TaskbarPinnedItems?.Count ?? 0) || _lastPinnedCheckMs == 0)
+                    {
+                        RebuildPinnedCacheFromSettingsLocked(s);
+                        _lastPinnedCheckMs = now;
+                    }
+                    return ClonePinned(PinnedCache);
+                }
+
                 if (PinnedCache.Count > 0 && now - _lastPinnedCheckMs < 3500)
                     return ClonePinned(PinnedCache);
 
                 _lastPinnedCheckMs = now;
-                var list = new List<TaskbarApp>();
-                var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-                try
+                var list = LoadWindowsTaskbandPins();
+                if (list.Count > 0)
                 {
-                    using RegistryKey rk = Registry.CurrentUser.OpenSubKey(
-                        @"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband");
-                    byte[] favBytes = rk?.GetValue("Favorites") as byte[];
-                    string dir = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                        @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
-
-                    string sig = ComputeFavoritesSignature(favBytes, dir);
-                    if (PinnedCache.Count > 0 && string.Equals(sig, _lastFavoritesSig, StringComparison.Ordinal))
-                        return ClonePinned(PinnedCache);
-                    _lastFavoritesSig = sig;
-
-                    if (favBytes != null && favBytes.Length > 8)
+                    s.TaskbarPinnedItems ??= new List<PinnedTaskbarItemConfig>();
+                    s.TaskbarPinnedItems.Clear();
+                    for (int i = 0; i < list.Count; ++i)
                     {
-                        ParseTaskbandFavorites(favBytes, list, seenKeys);
+                        s.TaskbarPinnedItems.Add(ToPinnedConfig(list[i]));
                     }
-
-                    // Supplement with any .lnk on disk that wasn't encoded in Favorites
-                    if (Directory.Exists(dir))
-                    {
-                        foreach (string file in Directory.GetFiles(dir, "*.lnk"))
-                        {
-                            string label = Path.GetFileNameWithoutExtension(file);
-                            if (string.IsNullOrWhiteSpace(label)) continue;
-                            if (seenKeys.Contains("path:" + file)) continue;
-
-                            TryReadShortcutDetails(file, out string exePath, out string args, out string lnkAumid);
-                            if (!string.IsNullOrEmpty(lnkAumid) && seenKeys.Contains("aumid:" + lnkAumid)) continue;
-                            if (!string.IsNullOrEmpty(exePath) && string.IsNullOrEmpty(args) && seenKeys.Contains("exe:" + exePath)) continue;
-
-                            seenKeys.Add("path:" + file);
-                            if (!string.IsNullOrEmpty(lnkAumid)) seenKeys.Add("aumid:" + lnkAumid);
-
-                            list.Add(new TaskbarApp
-                            {
-                                Label = label,
-                                LaunchPath = file,
-                                AppUserModelId = lnkAumid,
-                                ExePath = exePath,
-                                Arguments = args,
-                                ProcessName = !string.IsNullOrEmpty(exePath) ? Path.GetFileNameWithoutExtension(exePath) : "",
-                                PinnedIndex = list.Count,
-                                Accent = AccentFor(label)
-                            });
-                        }
-                    }
+                    s.TaskbarPinsMigratedFromWindows = true;
+                    _ = Task.Run(() => { try { ConfigManager.SaveAtomic(state); } catch { } });
                 }
-                catch { }
 
                 PinnedCache.Clear();
                 PinnedCache.AddRange(list);
                 return ClonePinned(PinnedCache);
             }
+        }
+
+        private static List<TaskbarApp> LoadWindowsTaskbandPins()
+        {
+            var list = new List<TaskbarApp>();
+            var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using RegistryKey rk = Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband");
+                byte[] favBytes = rk?.GetValue("Favorites") as byte[];
+                string dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+
+                _lastFavoritesSig = ComputeFavoritesSignature(favBytes, dir);
+                if (favBytes != null && favBytes.Length > 8)
+                {
+                    ParseTaskbandFavorites(favBytes, list, seenKeys);
+                }
+
+                if (Directory.Exists(dir))
+                {
+                    foreach (string file in Directory.GetFiles(dir, "*.lnk"))
+                    {
+                        string label = Path.GetFileNameWithoutExtension(file);
+                        if (string.IsNullOrWhiteSpace(label)) continue;
+                        if (seenKeys.Contains("path:" + file)) continue;
+
+                        TryReadShortcutDetails(file, out string exePath, out string args, out string lnkAumid);
+                        if (!string.IsNullOrEmpty(lnkAumid) && seenKeys.Contains("aumid:" + lnkAumid)) continue;
+                        if (!string.IsNullOrEmpty(exePath) && string.IsNullOrEmpty(args) && seenKeys.Contains("exe:" + exePath)) continue;
+
+                        seenKeys.Add("path:" + file);
+                        if (!string.IsNullOrEmpty(lnkAumid)) seenKeys.Add("aumid:" + lnkAumid);
+
+                        list.Add(new TaskbarApp
+                        {
+                            Label = label,
+                            LaunchPath = file,
+                            AppUserModelId = lnkAumid,
+                            ExePath = exePath,
+                            Arguments = args,
+                            ProcessName = !string.IsNullOrEmpty(exePath) ? Path.GetFileNameWithoutExtension(exePath) : "",
+                            PinnedIndex = list.Count,
+                            Accent = AccentFor(label)
+                        });
+                    }
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        private static void RebuildPinnedCacheFromSettingsLocked(AppSettings s)
+        {
+            PinnedCache.Clear();
+            if (s.TaskbarPinnedItems == null) return;
+            for (int i = 0; i < s.TaskbarPinnedItems.Count; ++i)
+            {
+                PinnedTaskbarItemConfig cfg = s.TaskbarPinnedItems[i];
+                if (cfg == null) continue;
+                string label = string.IsNullOrWhiteSpace(cfg.Label) ? "App" : cfg.Label;
+                PinnedCache.Add(new TaskbarApp
+                {
+                    Label = label,
+                    LaunchPath = cfg.LaunchPath ?? "",
+                    AppUserModelId = cfg.AppUserModelId ?? "",
+                    ExePath = cfg.ExePath ?? "",
+                    Arguments = cfg.Arguments ?? "",
+                    ProcessName = !string.IsNullOrEmpty(cfg.ExePath) ? Path.GetFileNameWithoutExtension(cfg.ExePath) : "",
+                    PinnedIndex = i,
+                    Accent = AccentFor(label)
+                });
+            }
+        }
+
+        public static string GetCanonicalPinKey(TaskbarApp app)
+        {
+            if (app == null) return "";
+            bool preferAumid = !string.IsNullOrWhiteSpace(app.AppUserModelId) &&
+                               (string.IsNullOrWhiteSpace(app.LaunchPath) ||
+                                app.AppUserModelId.Contains('!') ||
+                                app.AppUserModelId.Contains("._crx_", StringComparison.OrdinalIgnoreCase) ||
+                                (!string.IsNullOrWhiteSpace(app.Arguments) &&
+                                 (app.Arguments.Contains("--app-id=", StringComparison.OrdinalIgnoreCase) ||
+                                  app.Arguments.Contains("--app=", StringComparison.OrdinalIgnoreCase))));
+            if (preferAumid)
+                return "aumid:" + app.AppUserModelId.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(app.ExePath))
+                return "exe:" + app.ExePath.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(app.LaunchPath))
+                return "lnk:" + app.LaunchPath.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(app.AppUserModelId))
+                return "aumid:" + app.AppUserModelId.Trim().ToLowerInvariant();
+            return "";
+        }
+
+        private static PinnedTaskbarItemConfig ToPinnedConfig(TaskbarApp app)
+        {
+            string label = app.Label;
+            if (app.PinnedIndex < 0 && !string.IsNullOrEmpty(app.AppUserModelId))
+                label = ExtractFriendlyFromAumid(app.AppUserModelId);
+            else if (app.PinnedIndex < 0 && !string.IsNullOrEmpty(app.ExePath))
+                label = Path.GetFileNameWithoutExtension(app.ExePath);
+            if (string.IsNullOrWhiteSpace(label)) label = app.Label ?? "App";
+            if (label.Length > 28) label = label.Substring(0, 28);
+            return new PinnedTaskbarItemConfig
+            {
+                Key = GetCanonicalPinKey(app),
+                Label = label,
+                LaunchPath = app.LaunchPath ?? "",
+                AppUserModelId = app.AppUserModelId ?? "",
+                ExePath = app.ExePath ?? "",
+                Arguments = app.Arguments ?? ""
+            };
+        }
+
+        private static bool ConfigMatchesApp(PinnedTaskbarItemConfig cfg, TaskbarApp app, string appKey)
+        {
+            if (cfg == null || app == null) return false;
+            if (!string.IsNullOrEmpty(appKey) && string.Equals(cfg.Key, appKey, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (!string.IsNullOrEmpty(app.LaunchPath) && !string.IsNullOrEmpty(cfg.LaunchPath) &&
+                string.Equals(cfg.LaunchPath, app.LaunchPath, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (!string.IsNullOrEmpty(app.AppUserModelId) && !string.IsNullOrEmpty(cfg.AppUserModelId) &&
+                string.Equals(cfg.AppUserModelId, app.AppUserModelId, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (!string.IsNullOrEmpty(app.ExePath) && !string.IsNullOrEmpty(cfg.ExePath) &&
+                string.Equals(cfg.ExePath, app.ExePath, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return false;
+        }
+
+        public static bool CanPinOrUnpin(TaskbarApp app) => !string.IsNullOrEmpty(GetCanonicalPinKey(app));
+        public static bool IsPinnedApp(TaskbarApp app) => app != null && app.PinnedIndex >= 0;
+
+        public static bool PinApp(GlobalAppState state, TaskbarApp app)
+        {
+            if (state == null || app == null) return false;
+            string key = GetCanonicalPinKey(app);
+            if (string.IsNullOrEmpty(key)) return false;
+
+            lock (RefreshLock)
+            {
+                if (!state.Settings.TaskbarPinsMigratedFromWindows && (state.Settings.TaskbarPinnedItems?.Count ?? 0) == 0)
+                {
+                    var seeded = LoadWindowsTaskbandPins();
+                    state.Settings.TaskbarPinnedItems = new List<PinnedTaskbarItemConfig>(seeded.Count);
+                    for (int i = 0; i < seeded.Count; ++i)
+                        state.Settings.TaskbarPinnedItems.Add(ToPinnedConfig(seeded[i]));
+                }
+                state.Settings.TaskbarPinnedItems ??= new List<PinnedTaskbarItemConfig>();
+                state.Settings.TaskbarPinsMigratedFromWindows = true;
+
+                if (state.Settings.TaskbarPinnedItems.Exists(c => ConfigMatchesApp(c, app, key)))
+                    return false;
+
+                var cfg = ToPinnedConfig(app);
+                int newIdx = state.Settings.TaskbarPinnedItems.Count;
+                state.Settings.TaskbarPinnedItems.Add(cfg);
+                RebuildPinnedCacheFromSettingsLocked(state.Settings);
+
+                app.PinnedIndex = newIdx;
+                app.Label = cfg.Label;
+                if (!Cached.Contains(app))
+                    Cached.Add(app);
+                SortDockCachedLocked();
+            }
+
+            _ = Task.Run(() => { try { ConfigManager.SaveAtomic(state); } catch { } });
+            return true;
+        }
+
+        public static bool UnpinApp(GlobalAppState state, TaskbarApp app)
+        {
+            if (state == null || app == null) return false;
+            string key = GetCanonicalPinKey(app);
+            bool removed = false;
+
+            lock (RefreshLock)
+            {
+                if (!state.Settings.TaskbarPinsMigratedFromWindows && (state.Settings.TaskbarPinnedItems?.Count ?? 0) == 0)
+                {
+                    var seeded = LoadWindowsTaskbandPins();
+                    state.Settings.TaskbarPinnedItems = new List<PinnedTaskbarItemConfig>(seeded.Count);
+                    for (int i = 0; i < seeded.Count; ++i)
+                        state.Settings.TaskbarPinnedItems.Add(ToPinnedConfig(seeded[i]));
+                }
+                state.Settings.TaskbarPinnedItems ??= new List<PinnedTaskbarItemConfig>();
+                state.Settings.TaskbarPinsMigratedFromWindows = true;
+
+                for (int i = state.Settings.TaskbarPinnedItems.Count - 1; i >= 0; --i)
+                {
+                    if (ConfigMatchesApp(state.Settings.TaskbarPinnedItems[i], app, key) || i == app.PinnedIndex)
+                    {
+                        state.Settings.TaskbarPinnedItems.RemoveAt(i);
+                        removed = true;
+                        break;
+                    }
+                }
+                if (!removed) return false;
+
+                RebuildPinnedCacheFromSettingsLocked(state.Settings);
+                app.PinnedIndex = -1;
+                if (!app.Running) Cached.Remove(app);
+                for (int i = 0; i < Cached.Count; ++i)
+                {
+                    TaskbarApp c = Cached[i];
+                    if (c.PinnedIndex >= 0)
+                    {
+                        string ck = GetCanonicalPinKey(c);
+                        c.PinnedIndex = state.Settings.TaskbarPinnedItems.FindIndex(p => ConfigMatchesApp(p, c, ck));
+                    }
+                }
+                SortDockCachedLocked();
+            }
+
+            _ = Task.Run(() => { try { ConfigManager.SaveAtomic(state); } catch { } });
+            return true;
+        }
+
+        public static bool ReorderPinned(GlobalAppState state, int fromPinnedIndex, int toPinnedIndex)
+        {
+            if (state == null || fromPinnedIndex == toPinnedIndex || fromPinnedIndex < 0 || toPinnedIndex < 0)
+                return false;
+
+            lock (RefreshLock)
+            {
+                if (!state.Settings.TaskbarPinsMigratedFromWindows && (state.Settings.TaskbarPinnedItems?.Count ?? 0) == 0)
+                {
+                    var seeded = LoadWindowsTaskbandPins();
+                    state.Settings.TaskbarPinnedItems = new List<PinnedTaskbarItemConfig>(seeded.Count);
+                    for (int i = 0; i < seeded.Count; ++i)
+                        state.Settings.TaskbarPinnedItems.Add(ToPinnedConfig(seeded[i]));
+                    state.Settings.TaskbarPinsMigratedFromWindows = true;
+                }
+                var list = state.Settings.TaskbarPinnedItems;
+                if (list == null || fromPinnedIndex >= list.Count || toPinnedIndex >= list.Count)
+                    return false;
+
+                PinnedTaskbarItemConfig moved = list[fromPinnedIndex];
+                list.RemoveAt(fromPinnedIndex);
+                list.Insert(toPinnedIndex, moved);
+                RebuildPinnedCacheFromSettingsLocked(state.Settings);
+
+                for (int i = 0; i < Cached.Count; ++i)
+                {
+                    TaskbarApp c = Cached[i];
+                    if (c.PinnedIndex >= 0)
+                    {
+                        string ck = GetCanonicalPinKey(c);
+                        c.PinnedIndex = list.FindIndex(p => ConfigMatchesApp(p, c, ck));
+                    }
+                }
+                SortDockCachedLocked();
+            }
+
+            _ = Task.Run(() => { try { ConfigManager.SaveAtomic(state); } catch { } });
+            return true;
+        }
+
+        private static void SortDockCachedLocked()
+        {
+            Cached.Sort((a, b) =>
+            {
+                if (a.PinnedIndex >= 0 && b.PinnedIndex >= 0) return a.PinnedIndex.CompareTo(b.PinnedIndex);
+                if (a.PinnedIndex >= 0) return -1;
+                if (b.PinnedIndex >= 0) return 1;
+                return 0;
+            });
         }
 
         private static List<TaskbarApp> ClonePinned(List<TaskbarApp> src)
@@ -787,9 +1076,11 @@ namespace OpenPixel.UI
             return count;
         }
 
-        public static void Refresh(bool force = false)
+        public static void Refresh(bool force = false) => _ = RefreshWithChangeCheck(force);
+
+        public static bool RefreshWithChangeCheck(bool force = false)
         {
-            if (!force && Environment.TickCount64 - _lastRefreshMs < 900) return;
+            if (!force && Environment.TickCount64 - _lastRefreshMs < 900) return false;
             _lastRefreshMs = Environment.TickCount64;
 
             var pinnedList = new List<TaskbarApp>(Pinned());
@@ -908,11 +1199,16 @@ namespace OpenPixel.UI
                 return 0;
             });
 
+            string nextFp = BuildFingerprint(nextCached);
+            bool changed;
             lock (RefreshLock)
             {
+                changed = !string.Equals(_lastFingerprint, nextFp, StringComparison.Ordinal);
+                _lastFingerprint = nextFp;
                 Cached.Clear();
                 Cached.AddRange(nextCached);
             }
+            return changed;
         }
 
         public static List<TaskbarApp> DockItems(int max)
@@ -990,6 +1286,73 @@ namespace OpenPixel.UI
             }
             catch { }
             return false;
+        }
+
+        public static string ResolveExecutablePath(TaskbarApp app)
+        {
+            if (app == null) return "";
+            if (!string.IsNullOrWhiteSpace(app.ExePath) && File.Exists(app.ExePath))
+                return app.ExePath;
+            if (!string.IsNullOrWhiteSpace(app.LaunchPath) && File.Exists(app.LaunchPath))
+            {
+                if (app.LaunchPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    return app.LaunchPath;
+                if (app.LaunchPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                {
+                    TryReadShortcutDetails(app.LaunchPath, out string targetExe, out _, out _);
+                    if (!string.IsNullOrWhiteSpace(targetExe) && File.Exists(targetExe))
+                        return targetExe;
+                }
+            }
+            return "";
+        }
+
+        public static bool CanRunAsAdmin(TaskbarApp app)
+        {
+            string exe = ResolveExecutablePath(app);
+            if (string.IsNullOrEmpty(exe)) return false;
+            if (exe.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase)) return false;
+            return exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool RunAsAdministrator(TaskbarApp app)
+        {
+            string exe = ResolveExecutablePath(app);
+            if (string.IsNullOrEmpty(exe)) return false;
+            try
+            {
+                var psi = new ProcessStartInfo(exe)
+                {
+                    UseShellExecute = true,
+                    Verb = "runas"
+                };
+                if (!string.IsNullOrWhiteSpace(app.Arguments))
+                    psi.Arguments = app.Arguments;
+                Process.Start(psi);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static bool CanOpenFileLocation(TaskbarApp app)
+        {
+            string exe = ResolveExecutablePath(app);
+            if (!string.IsNullOrEmpty(exe)) return true;
+            return app != null && !string.IsNullOrWhiteSpace(app.LaunchPath) && File.Exists(app.LaunchPath);
+        }
+
+        public static bool OpenFileLocation(TaskbarApp app)
+        {
+            string target = ResolveExecutablePath(app);
+            if (string.IsNullOrEmpty(target) && app != null && !string.IsNullOrWhiteSpace(app.LaunchPath) && File.Exists(app.LaunchPath))
+                target = app.LaunchPath;
+            if (string.IsNullOrEmpty(target)) return false;
+            try
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{target}\"") { UseShellExecute = true });
+                return true;
+            }
+            catch { return false; }
         }
 
         public static void Activate(TaskbarApp app, bool forceNewInstance = false)
