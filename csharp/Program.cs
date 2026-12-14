@@ -110,7 +110,7 @@ namespace OpenPixel
                         {
                             if (IsDisposed) return;
                             StartAnimTimer();
-                            RenderIslandNow();
+                            StepSpringsAndRender();
                         }));
                     }
                 }
@@ -186,7 +186,7 @@ namespace OpenPixel
                 _minHook = SetWinEventHook(0x0016, 0x0017, IntPtr.Zero, _winEventDelegate, 0, 0, 0x0000); // EVENT_SYSTEM_MINIMIZESTART..END
             }
             catch { }
-            _settingsWindow = new SettingsWindow(_state, _onSettingsChanged, OpenIslandNow, () => EnsureOnboardingWindow().ShowFromStart());
+            // Keep SettingsWindow lazy-loaded via EnsureSettingsWindow() so idle RAM & startup timers stay minimal.
 
             // Defer non-critical shell registration, startup shortcut sync, and Discord auto-connect
             // to a background thread so cold launch and restarts feel instantaneous.
@@ -309,7 +309,8 @@ namespace OpenPixel
                 // Bulletproof top-edge hover wake: even if a browser/OS chrome momentarily ate
                 // a MouseMove message over the slim strip — or when Idle length is 0% (hidden) —
                 // moving the cursor to the very top-center notch zone always reveals & opens the notch.
-                if (!hiddenForFs && !_state.IslandHidden && !_state.IslandOpen && Visible &&
+                if (!WindowsSystemHooks.SuppressExternalSmtcForIdleTest &&
+                    !hiddenForFs && !_state.IslandHidden && !_state.IslandOpen && Visible &&
                     (!_state.IsFullscreenGameActive || _state.IsGameCursorShowing))
                 {
                     Point cur = Cursor.Position;
@@ -361,6 +362,21 @@ namespace OpenPixel
                             if (delayMs <= 15) OpenIslandNow();
                             else if (!_hoverOpenTimer.Enabled) { _hoverOpenTimer.Interval = delayMs; _hoverOpenTimer.Start(); }
                         }
+                    }
+                }
+                else if (_state.PointerInsideIsland && !_state.Settings.ScreenshotModeBypass && Visible)
+                {
+                    Point cur = Cursor.Position;
+                    IslandTabsRenderer.ComputeCurrentIslandGeometry(_state, Width, out float il, out float it, out float iw, out float ih, out _);
+                    int expL = Bounds.Left + (int)(il - 20.0f);
+                    int expR = Bounds.Left + (int)(il + iw + 20.0f);
+                    int expT = Bounds.Top;
+                    int expB = Bounds.Top + (int)Math.Max(it + ih + 24.0f, 24.0f);
+                    if (cur.X < expL || cur.X > expR || cur.Y < expT || cur.Y > expB)
+                    {
+                        _state.PointerInsideIsland = false;
+                        _hoverOpenTimer.Stop();
+                        if (_state.IslandOpen && !_hoverCloseTimer.Enabled) _hoverCloseTimer.Start();
                     }
                 }
                 // During fullscreen games, throttle telemetry to 750ms (~1.3Hz) so OpenPixel
@@ -771,6 +787,7 @@ namespace OpenPixel
 
         public void OpenIslandNow()
         {
+            if (WindowsSystemHooks.SuppressExternalSmtcForIdleTest) return;
             lock (_state.SyncRoot)
             {
                 if (!_state.Settings.ReopenOnLastTab)
@@ -1443,13 +1460,19 @@ namespace OpenPixel
 
             // /support Section 7: Moving mouse while aiming in a game NEVER opens the island or Web Drawer
             // unless the user brings up the game cursor (Esc/menu) or presses Ctrl+Alt+N!
-            if (_state.IsFullscreenGameActive && !_state.IsGameCursorShowing && !_state.IslandOpen)
+            if (WindowsSystemHooks.SuppressExternalSmtcForIdleTest ||
+                (_state.IsFullscreenGameActive && !_state.IsGameCursorShowing && !_state.IslandOpen))
             {
                 return;
             }
 
             if (!_state.PointerInsideIsland)
             {
+                IslandTabsRenderer.ComputeCurrentIslandGeometry(_state, Width, out float il, out float it, out float iw, out float ih, out _);
+                bool insideNow = iw > 1.0f &&
+                    e.X >= il - 8.0f && e.X <= il + iw + 8.0f &&
+                    e.Y >= it && e.Y <= it + Math.Max(ih + 12.0f, 18.0f);
+                if (!insideNow) return;
                 _state.PointerInsideIsland = true;
                 _hoverCloseTimer.Stop();
                 if (!_state.IslandOpen)
@@ -1689,6 +1712,7 @@ namespace OpenPixel
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (WindowsSystemHooks.SuppressExternalSmtcForIdleTest) return;
             _state.PointerDipX = e.X;
             _state.PointerDipY = e.Y;
             _mouseDownPt = e.Location;
@@ -2138,62 +2162,92 @@ namespace OpenPixel
         {
             var state = GlobalAppState.Instance;
             ConfigManager.Load(state);
-            WindowsSystemHooks.Initialize(state);
-            LocalNetworkServers.Start(state);
-
-            using var widget = new DesktopWidgetForm(state, WidgetType.DayClock, 80, 80);
-            widget.Show();
-            widget.AttachAndRender();
-
-            using var form = new IslandMainForm();
-            var proc = Process.GetCurrentProcess();
-            TimeSpan cpuStart = TimeSpan.Zero, cpuEnd = TimeSpan.Zero;
-            long wallStart = 0, wallMs = 1;
-            var timers = new List<System.Windows.Forms.Timer>();
-
-            form.Shown += (_, _) =>
+            bool prevLiveWp = state.Settings.LiveVideoWallpaperEnabled;
+            WindowsSystemHooks.SuppressExternalSmtcForIdleTest = true;
+            try
             {
-                var warm = new System.Windows.Forms.Timer { Interval = 1500 };
-                warm.Tick += (_, _) =>
+                state.Settings.LiveVideoWallpaperEnabled = false;
+                state.IslandOpen = false;
+                state.PointerInsideIsland = false;
+                state.OpenSpring.Snap(0.0f);
+                state.FadeSpring.Snap(0.0f);
+                state.ToastActive = false;
+                state.Media.HasSession = false;
+                state.Media.IsPlaying = false;
+                state.Sensors.MicActive = false;
+
+                WindowsSystemHooks.Initialize(state);
+                LocalNetworkServers.Start(state);
+
+                using var widget = new DesktopWidgetForm(state, WidgetType.DayClock, 80, 80);
+                widget.Show();
+                widget.AttachAndRender();
+
+                using var form = new IslandMainForm();
+                var proc = Process.GetCurrentProcess();
+                TimeSpan cpuStart = TimeSpan.Zero, cpuEnd = TimeSpan.Zero;
+                long wallStart = 0, wallMs = 1;
+                var timers = new List<System.Windows.Forms.Timer>();
+
+                form.Shown += (_, _) =>
                 {
-                    warm.Stop();
-                    proc.Refresh();
-                    cpuStart = proc.TotalProcessorTime;
-                    wallStart = Environment.TickCount64;
-                    var run = new System.Windows.Forms.Timer { Interval = seconds * 1000 };
-                    run.Tick += (_, _) =>
+                    var warm = new System.Windows.Forms.Timer { Interval = 3200 };
+                    warm.Tick += (_, _) =>
                     {
-                        run.Stop();
+                        warm.Stop();
+                        IslandMainForm.RenderCount = 0;
+                        IslandMainForm.RenderMs = 0;
+                        IslandMainForm.TelemetryTicks = 0;
+                        IslandMainForm.TelemetryMs = 0;
+                        IslandMainForm.OneHzTicks = 0;
+                        IslandMainForm.OneHzMs = 0;
                         proc.Refresh();
-                        cpuEnd = proc.TotalProcessorTime;
-                        wallMs = Math.Max(1, Environment.TickCount64 - wallStart);
-                        form.Close();
+                        cpuStart = proc.TotalProcessorTime;
+                        wallStart = Environment.TickCount64;
+                        var run = new System.Windows.Forms.Timer { Interval = seconds * 1000 };
+                        run.Tick += (_, _) =>
+                        {
+                            run.Stop();
+                            proc.Refresh();
+                            cpuEnd = proc.TotalProcessorTime;
+                            wallMs = Math.Max(1, Environment.TickCount64 - wallStart);
+                            form.Close();
+                        };
+                        run.Start();
+                        timers.Add(run);
                     };
-                    run.Start();
-                    timers.Add(run);
+                    warm.Start();
+                    timers.Add(warm);
                 };
-                warm.Start();
-                timers.Add(warm);
-            };
 
-            Application.Run(form);
-            LocalNetworkServers.Stop();
+                Application.Run(form);
+                LocalNetworkServers.Stop();
 
-            double cpuMs = Math.Max(0, (cpuEnd - cpuStart).TotalMilliseconds);
-            double oneCorePct = cpuMs / wallMs * 100.0;
-            double heapMb = GC.GetTotalMemory(true) / (1024.0 * 1024.0);
-            proc.Refresh();
-            double workingSetMb = proc.WorkingSet64 / (1024.0 * 1024.0);
-            Console.WriteLine($"IDLE_TEST seconds={wallMs / 1000.0:F1} cpuMs={cpuMs:F0} cpuPercentOneCore={oneCorePct:F2} " +
-                              $"heapMb={heapMb:F1} workingSetMb={workingSetMb:F1} " +
-                              $"telemetryTicks={IslandMainForm.TelemetryTicks} telemetryMs={IslandMainForm.TelemetryMs:F0} " +
-                              $"oneHzTicks={IslandMainForm.OneHzTicks} oneHzMs={IslandMainForm.OneHzMs:F0} " +
-                              $"[rem={IslandMainForm.RemindersMs:F0} media={IslandMainForm.MediaMs:F0} " +
-                              $"agents={IslandMainForm.AgentsMs:F0} widgets={IslandMainForm.WidgetsMs:F0}] " +
-                              $"renders={IslandMainForm.RenderCount} renderMs={IslandMainForm.RenderMs:F0} " +
-                              $"open={state.IslandOpen} hover={state.PointerInsideIsland} playing={state.Media.IsPlaying} mic={state.Sensors.MicActive} " +
-                              $"lensMs={SkiaLiquidGlass.LensComputeMs:F0} lensN={SkiaLiquidGlass.LensComputeCount}");
-            return oneCorePct < 5.0 ? 0 : 1;
+                double cpuMs = Math.Max(0, (cpuEnd - cpuStart).TotalMilliseconds);
+                double oneCorePct = cpuMs / wallMs * 100.0;
+                double totalCpuPct = oneCorePct / Math.Max(1, Environment.ProcessorCount);
+                double heapMb = GC.GetTotalMemory(true) / (1024.0 * 1024.0);
+                proc.Refresh();
+                double workingSetMb = proc.WorkingSet64 / (1024.0 * 1024.0);
+                double privateMb = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
+                bool residentWebView = AuxiliaryWindows.HasResidentWebView2;
+                Console.WriteLine($"IDLE_TEST seconds={wallMs / 1000.0:F1} cpuMs={cpuMs:F0} cpuPercentOneCore={oneCorePct:F2} cpuPercentTotal={totalCpuPct:F2} " +
+                                  $"heapMb={heapMb:F1} workingSetMb={workingSetMb:F1} privateMb={privateMb:F1} residentWebView2={residentWebView} " +
+                                  $"telemetryTicks={IslandMainForm.TelemetryTicks} telemetryMs={IslandMainForm.TelemetryMs:F0} " +
+                                  $"oneHzTicks={IslandMainForm.OneHzTicks} oneHzMs={IslandMainForm.OneHzMs:F0} " +
+                                  $"[rem={IslandMainForm.RemindersMs:F0} media={IslandMainForm.MediaMs:F0} " +
+                                  $"agents={IslandMainForm.AgentsMs:F0} widgets={IslandMainForm.WidgetsMs:F0}] " +
+                                  $"renders={IslandMainForm.RenderCount} renderMs={IslandMainForm.RenderMs:F0} " +
+                                  $"open={state.IslandOpen} hover={state.PointerInsideIsland} playing={state.Media.IsPlaying} mic={state.Sensors.MicActive} " +
+                                  $"toast={state.ToastActive}:{state.ToastPopupType} fsGame={state.IsFullscreenGameActive} blend={state.IsThemeBlending} " +
+                                  $"lensMs={SkiaLiquidGlass.LensComputeMs:F0} lensN={SkiaLiquidGlass.LensComputeCount}");
+                return (totalCpuPct < 0.5 && oneCorePct < 5.0 && privateMb < 110.0 && IslandMainForm.RenderCount <= 2 && !residentWebView) ? 0 : 1;
+            }
+            finally
+            {
+                state.Settings.LiveVideoWallpaperEnabled = prevLiveWp;
+                WindowsSystemHooks.SuppressExternalSmtcForIdleTest = false;
+            }
         }
 
         // Captures the real desktop behind a region, runs the production glass

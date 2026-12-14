@@ -738,7 +738,7 @@ namespace OpenPixel.Rendering
                         _ => rowSkRect.Left
                     };
                     using var trp = new SKPaint { Color = new SKColor(235, 238, 248, (byte)(210 * (isAct ? edgeFade : alpha01 * 0.9f))), IsAntialias = true };
-                    canvas.DrawText(line.Translation, trx, subY, trf, trp);
+                    canvas.DrawText(line.Translation, trx, subY, SKTextAlign.Left, trf, trp);
                 }
             }
 
@@ -824,14 +824,14 @@ namespace OpenPixel.Rendering
             if (string.IsNullOrEmpty(text)) return;
             if (letterSpacing <= 0.1f)
             {
-                canvas.DrawText(text, x, y, font, paint);
+                canvas.DrawText(text, x, y, SKTextAlign.Left, font, paint);
                 return;
             }
             float cx = x;
             foreach (char ch in text)
             {
                 string s = ch.ToString();
-                canvas.DrawText(s, cx, y, font, paint);
+                canvas.DrawText(s, cx, y, SKTextAlign.Left, font, paint);
                 cx += font.MeasureText(s) + letterSpacing;
             }
         }

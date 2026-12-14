@@ -1386,8 +1386,11 @@ namespace OpenPixel.Services
             });
         }
 
+        internal static volatile bool SuppressExternalSmtcForIdleTest = false;
+
         public static void PollRealMediaSession(GlobalAppState state)
         {
+            if (SuppressExternalSmtcForIdleTest) return;
             if (!_smtcInitialized) InitializeSmtcAsync(state);
             _ = RefreshSmtcAsync(state);
         }
@@ -1413,6 +1416,7 @@ namespace OpenPixel.Services
 
         private static async Task RefreshSmtcAsync(GlobalAppState state)
         {
+            if (SuppressExternalSmtcForIdleTest) return;
             GlobalSystemMediaTransportControlsSessionManager mgr;
             lock (MediaLock) mgr = _smtcManager;
             if (mgr == null)
@@ -3392,11 +3396,18 @@ namespace OpenPixel.Services
                 SyncSystemTogglesIfChanged(state);
             }
 
-            // Refresh brightness in the background if target MonitorIndex changed or periodically every 5s
-            // (dropped if a slider write is in flight so UI never stalls and slider never snaps back).
+            // Demand-driven heavy telemetry: when collapsed, paused, and no desktop widgets/game HUD need them,
+            // skip periodic DDC/CI brightness, PDH GPU engine, DriveInfo, and NIC counters so idle CPU stays near 0%.
+            bool needDetailedMetrics;
+            lock (state.SyncRoot)
+                needDetailedMetrics = state.IslandOpen || state.IsFullscreenGameActive || state.Settings.PinnedWidgets.Count > 0;
+
+            // Refresh brightness in the background if target MonitorIndex changed, on initial read,
+            // or every 5s when the notch is open (dropped if a slider write is in flight).
             int curMonIdx;
             lock (state.SyncRoot) curMonIdx = state.Settings.MonitorIndex;
-            if ((curMonIdx != _lastBrightnessMonitorIndex || (nowMs - _lastBrightnessRefreshMs) >= 5000) &&
+            if ((curMonIdx != _lastBrightnessMonitorIndex || _lastBrightnessRefreshMs == 0 ||
+                 (needDetailedMetrics && (nowMs - _lastBrightnessRefreshMs) >= 5000)) &&
                 !IsRecentSelfBrightnessWrite())
             {
                 _lastBrightnessMonitorIndex = curMonIdx;
@@ -3458,10 +3469,10 @@ namespace OpenPixel.Services
                 _prevUserTime = user;
             }
 
-            // 2b. Real GPU Engine Utilization (PDH) — throttled to 2 Hz, NEVER fabricated from CPU%
+            // 2b. Real GPU Engine Utilization (PDH) — only polled when notch/HUD/widgets consume it
             float gpuPct = state.Telemetry.GpuPercent;
             bool gpuAvail = state.Telemetry.GpuPercentAvailable;
-            if (nowMs - _lastGpuPollMs >= 1000)
+            if (needDetailedMetrics && nowMs - _lastGpuPollMs >= 1000)
             {
                 _lastGpuPollMs = nowMs;
                 if (TryReadRealGpuUtilization(out float realGpu))
@@ -3485,10 +3496,10 @@ namespace OpenPixel.Services
             var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
             GlobalMemoryStatusEx(ref mem);
 
-            // DriveInfo is a real disk query; sampling it 10x/sec showed up in the
-            // idle CPU measurement, so it refreshes every 2 s instead.
+            // DriveInfo is a real disk query; only sample when detailed telemetry is displayed (or every 15s).
             float diskPct = _lastDiskPct;
-            if (nowMs - _lastDiskSampleMs >= 2000)
+            if ((needDetailedMetrics || _lastDiskSampleMs == 0) && nowMs - _lastDiskSampleMs >= 2000 ||
+                nowMs - _lastDiskSampleMs >= 15000)
             {
                 _lastDiskSampleMs = nowMs;
                 try
@@ -3506,7 +3517,7 @@ namespace OpenPixel.Services
             // 4. Real Network Throughput
             float downKbps = state.Telemetry.NetDownKbps;
             float upKbps = state.Telemetry.NetUpKbps;
-            if (nowMs - _prevNetTickMs >= 1000)
+            if (needDetailedMetrics && nowMs - _prevNetTickMs >= 1000)
             {
                 try
                 {

@@ -467,7 +467,7 @@ half4 main(float2 fragCoord) {
             using SKImage srcImg = sourceSurf.Snapshot();
             if (!NeedsPostProcess(cfg, batterySaverActive))
             {
-                targetCanvas.DrawImage(srcImg, 0, 0);
+                targetCanvas.DrawImage(srcImg, 0, 0, SKSamplingOptions.Default);
                 return;
             }
 
@@ -500,7 +500,7 @@ half4 main(float2 fragCoord) {
                 catch { }
             }
 
-            targetCanvas.DrawImage(srcImg, 0, 0);
+            targetCanvas.DrawImage(srcImg, 0, 0, SKSamplingOptions.Default);
             if (cfg.CrtEnabled && cfg.CrtScanlines > 0.05f)
             {
                 byte alpha = (byte)Math.Clamp((int)(cfg.CrtScanlines * 58), 8, 90);

@@ -582,6 +582,9 @@ namespace OpenPixel.UI
             catch { }
         }
 
+        public static bool HasResidentWebView2 =>
+            (_webWindow != null && !_webWindow.IsDisposed) || (_wallpaperForm != null && !_wallpaperForm.IsDisposed);
+
         public static void UpdateDrawers(GlobalAppState state)
         {
             if (state.LyricsDrawerVisible)
@@ -1072,7 +1075,6 @@ namespace OpenPixel.UI
             Bounds = new Rectangle(mon.Left + (mon.Width - initW) / 2, mon.Bottom - BarHeight - BottomMargin, initW, BarHeight);
 
             _animTimer.Tick += (_, _) => StepTaskbarAnimations();
-            _animTimer.Start();
             _visibilityTimer.Tick += (_, _) => TickVisibility();
             _visibilityTimer.Start();
             _dragHoverTimer.Tick += (_, _) =>
@@ -1109,7 +1111,31 @@ namespace OpenPixel.UI
                 _animValues[key] = target;
                 return target;
             }
+            if (MathF.Abs(value - target) > 0.002f) WakeTaskbarAnimation();
             return value;
+        }
+
+        private int _visTickCounter = 0;
+
+        private void WakeTaskbarAnimation()
+        {
+            if (IsDisposed || _animTimer.Enabled) return;
+            _lastAnimTicks = Stopwatch.GetTimestamp();
+            _animTimer.Start();
+        }
+
+        private bool AreTaskbarAnimationsSettled()
+        {
+            if (_paintPending) return false;
+            if (MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f) return false;
+            if (MathF.Abs(_waveAmp - _waveTargetAmp) >= 0.02f) return false;
+            if (_mouseX > 0.0f && MathF.Abs(_mouseX - _waveX) > 0.25f) return false;
+            foreach (KeyValuePair<string, float> pair in _animTargets)
+            {
+                _animValues.TryGetValue(pair.Key, out float cur);
+                if (MathF.Abs(cur - pair.Value) >= 0.004f) return false;
+            }
+            return true;
         }
 
         private long _lastAnimTicks;
@@ -1181,6 +1207,9 @@ namespace OpenPixel.UI
 
             if ((moved || _paintPending) && Stopwatch.GetElapsedTime(_lastPaintMs, nowTicks).TotalMilliseconds >= 8.0)
                 RenderNow();
+
+            if (!moved && AreTaskbarAnimationsSettled())
+                _animTimer.Stop();
         }
 
         protected override void WndProc(ref Message m)
@@ -1189,6 +1218,7 @@ namespace OpenPixel.UI
             {
                 WindowsSystemHooks.RefreshBatteryState(_state, allowToast: true);
                 _paintPending = true;
+                WakeTaskbarAnimation();
                 if (IsHandleCreated && !IsDisposed)
                 {
                     BeginInvoke(new Action(() =>
@@ -1266,9 +1296,22 @@ namespace OpenPixel.UI
         {
             if (IsDisposed) { _visibilityTimer.Stop(); return; }
 
-            if (_state.Settings.BottomTaskbarEnabled)
+            ++_visTickCounter;
+            if (_state.Settings.BottomTaskbarEnabled && (_visTickCounter % 4 == 1))
             {
                 AuxiliaryWindows.HideWindowsNativeTaskbar();
+            }
+
+            int curMinute = DateTime.Now.Minute;
+            if (_clockMinute >= 0 && curMinute != _clockMinute)
+            {
+                _clockMinute = curMinute;
+                _paintPending = true;
+                WakeTaskbarAnimation();
+            }
+            else if (_clockMinute < 0)
+            {
+                _clockMinute = curMinute;
             }
 
             if (_state.IsFullscreenGameActive || _state.IsAnyFullscreenApp)
@@ -1329,6 +1372,8 @@ namespace OpenPixel.UI
             }
 
             _hideSlideTarget = _autoHideRevealed ? 0.0f : 1.0f;
+            if (MathF.Abs(_hideSlideTarget - _hideSlide01) >= 0.004f)
+                WakeTaskbarAnimation();
             if (!Visible && _hideSlide01 < 0.98f)
             {
                 Show();
@@ -2042,6 +2087,7 @@ namespace OpenPixel.UI
             _mouseX = e.X / sc;
             _mouseY = e.Y / sc;
             _paintPending = true;
+            WakeTaskbarAnimation();
             UpdateHoverPopup(_mouseX, _mouseY);
         }
 
@@ -2052,6 +2098,7 @@ namespace OpenPixel.UI
             _mouseY = -1000;
             _waveTargetAmp = 0.0f;
             _paintPending = true;
+            WakeTaskbarAnimation();
             ScheduleHideHoverPopup();
         }
 
@@ -2225,6 +2272,7 @@ namespace OpenPixel.UI
                 {
                     _dockScrollOffset = next;
                     _paintPending = true;
+                    WakeTaskbarAnimation();
                     RenderNow();
                 }
             }
