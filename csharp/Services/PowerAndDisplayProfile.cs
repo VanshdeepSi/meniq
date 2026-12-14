@@ -229,6 +229,29 @@ namespace OpenPixel.Services
             return hz;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SYSTEM_POWER_STATUS_EX
+        {
+            public byte ACLineStatus;
+            public byte BatteryFlag;
+            public byte BatteryLifePercent;
+            public byte SystemStatusFlag;
+            public int BatteryLifeTime;
+            public int BatteryFullLifeTime;
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS_EX lpSystemPowerStatus);
+
+        public static bool IsWindowsBatterySaverActive()
+        {
+            try
+            {
+                return GetSystemPowerStatus(out var s) && (s.SystemStatusFlag & 1) != 0;
+            }
+            catch { return false; }
+        }
+
         public static int GetAdaptiveTimerIntervalMs(GlobalAppState state)
         {
             float hz = state != null && state.CurrentRefreshHz >= 30.0f ? state.CurrentRefreshHz : 60.0f;

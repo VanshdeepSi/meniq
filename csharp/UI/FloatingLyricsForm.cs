@@ -274,7 +274,7 @@ namespace OpenPixel.UI
             var cfg = _state.Settings.LyricsStudio ?? new LyricsStudioSettings();
             bool playing = _state.Media.HasSession && _state.Media.IsPlaying;
             bool onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
-            bool batterySaver = cfg.BatterySaverMode && onBattery;
+            bool batterySaver = (cfg.BatterySaverMode && onBattery) || PowerAndDisplayProfile.IsWindowsBatterySaverActive();
 
             bool fullscreenGame = false;
             if (cfg.PauseInFullscreenGames)
@@ -318,8 +318,8 @@ namespace OpenPixel.UI
             bool wantAudio = playing && !batterySaver && !_desktopLayer && (cfg.ShowAudioSpectrum || cfg.AudioReactiveIntensity > 0.02f);
             if (!FullscreenLyricsForm.IsOpen) LoopbackAudioAnalyzer.SetDemanded(wantAudio);
 
-            int maxFps = onBattery ? Math.Clamp(cfg.MaxFpsBattery, 15, 60) : Math.Clamp(cfg.MaxFpsAC, 24, 144);
-            int targetMs = playing ? Math.Max(8, 1000 / maxFps) : 140;
+            int maxFps = onBattery ? Math.Clamp(cfg.MaxFpsBattery, 15, 30) : Math.Clamp(cfg.MaxFpsAC, 24, 240);
+            int targetMs = playing ? Math.Max(4, 1000 / maxFps) : 140;
             if (_timer.Interval != targetMs) _timer.Interval = targetMs;
 
             RenderNow();
@@ -408,7 +408,7 @@ namespace OpenPixel.UI
                 float dt = Math.Clamp((float)(_clock.Elapsed.TotalSeconds - _lastFrameSec), 0.008f, 0.033f);
                 _lastFrameSec = _clock.Elapsed.TotalSeconds;
                 bool onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
-                bool batterySaver = cfg.BatterySaverMode && onBattery;
+                bool batterySaver = (cfg.BatterySaverMode && onBattery) || PowerAndDisplayProfile.IsWindowsBatterySaverActive();
 
                 bool showChrome = !_desktopLayer && !cfg.FloatingClickThrough && (_pointerInside || _dragging || _resizing);
                 LyricsLayoutTemplate layout = _desktopLayer ? LyricsLayoutTemplate.LyricsOnly : cfg.FloatingLayout;

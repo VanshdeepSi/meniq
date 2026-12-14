@@ -139,7 +139,7 @@ namespace OpenPixel.UI
 
             var cfg = _state.Settings.LyricsStudio ?? new LyricsStudioSettings();
             bool onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
-            bool batterySaver = cfg.BatterySaverMode && onBattery;
+            bool batterySaver = (cfg.BatterySaverMode && onBattery) || PowerAndDisplayProfile.IsWindowsBatterySaverActive();
 
             bool fullscreenGame = false;
             if (cfg.PauseInFullscreenGames)
@@ -164,8 +164,8 @@ namespace OpenPixel.UI
             bool wantAudio = isPlaying && !batterySaver && (cfg.ShowAudioSpectrum || cfg.AudioReactiveIntensity > 0.02f);
             LoopbackAudioAnalyzer.SetDemanded(wantAudio);
 
-            int maxFps = onBattery ? Math.Clamp(cfg.MaxFpsBattery, 15, 60) : Math.Clamp(cfg.MaxFpsAC, 24, 144);
-            int targetMs = isPlaying ? Math.Max(7, 1000 / maxFps) : 120; // drop to ~8Hz when paused for 0% GPU burn
+            int maxFps = onBattery ? Math.Clamp(cfg.MaxFpsBattery, 15, 30) : Math.Clamp(cfg.MaxFpsAC, 24, 240);
+            int targetMs = isPlaying ? Math.Max(4, 1000 / maxFps) : 120; // drop to ~8Hz when paused for 0% GPU burn
             if (_timer.Interval != targetMs) _timer.Interval = targetMs;
 
             double nowSec = _clock.Elapsed.TotalSeconds;
@@ -341,7 +341,7 @@ namespace OpenPixel.UI
             var cfg = _state.Settings.LyricsStudio ?? new LyricsStudioSettings();
             float t = _state.Settings.ReduceMotion ? 0.0f : (float)_clock.Elapsed.TotalSeconds;
             bool onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
-            bool batterySaver = cfg.BatterySaverMode && onBattery;
+            bool batterySaver = (cfg.BatterySaverMode && onBattery) || PowerAndDisplayProfile.IsWindowsBatterySaverActive();
             float dt = Math.Clamp((float)(_clock.Elapsed.TotalSeconds - _lastFrameSec), 0.008f, 0.05f);
 
             _studio.RenderFrame(_mainSurf.Canvas, iw, ih, dt, t, _state,

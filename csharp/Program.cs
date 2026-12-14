@@ -995,7 +995,7 @@ namespace OpenPixel
                 else _vsyncWake.Reset();
 
                 int wantedInterval = needsHighHz
-                    ? 16
+                    ? PowerAndDisplayProfile.GetAdaptiveTimerIntervalMs(_state)
                     : (_state.IslandOpen
                         ? (needsLiveMotion ? 22 : 66)
                         : ((_state.ToastActive || _state.IsFullscreenGameActive) ? 22 : 50));
