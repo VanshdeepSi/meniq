@@ -512,7 +512,7 @@ namespace OpenPixel.Services
                 throw new InvalidOperationException("Discord session expired. Click Connect once to re-authorize.");
 
             _authorizing = true;
-            SetStatus(state, "Approve OpenPixel in the Discord window…");
+            SetStatus(state, "Approve meniq in the Discord window…");
             JsonElement auth = await RequestAsync("AUTHORIZE", new
             {
                 client_id = state.Settings.DiscordClientId,

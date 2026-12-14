@@ -637,7 +637,7 @@ namespace OpenPixel.UI
                 "m-prev" or "music-prev" => "Previous track",
                 "m-next" or "music-next" => "Next track",
                 "music-scrub" => "Seek — Drag to scrub through the song",
-                "tab-settings" or "top-settings" or "gear" => "OpenPixel Settings",
+                "tab-settings" or "top-settings" or "gear" => "meniq Settings",
                 "top-mic-dot" => "Microphone active — Click to mute/unmute mic",
                 "w-mode-tabs" => "Tabs view — Give each widget a full-size page",
                 "w-mode-grid" => "Grid view — Show 4 widgets in a 2×2 grid",
@@ -3279,7 +3279,7 @@ namespace OpenPixel.UI
                         {
                             var emptyBox = new RectangleF(bodyLeft, bodyTop + 34, bodyW, 92);
                             r.FillRoundedRect(emptyBox, 14, Color.FromArgb(18, 255, 255, 255));
-                            r.DrawTextStr("No reminders yet \u00B7 Synced with OpenPixel Deck", emptyBox, 11.0f, false, theme.TextMuted, hAlign: StringAlignment.Center);
+                            r.DrawTextStr("No reminders yet \u00B7 Synced with meniq Link", emptyBox, 11.0f, false, theme.TextMuted, hAlign: StringAlignment.Center);
                         }
                         else
                         {
@@ -5414,7 +5414,7 @@ namespace OpenPixel.UI
                 }
                 case OpenPixel.Core.ProgressBarStyle.SongShape:
                 {
-                    float[] bars = SongShapeBars(state.Media.HasSession ? state.Media.Title : "OpenPixel");
+                    float[] bars = SongShapeBars(state.Media.HasSession ? state.Media.Title : "meniq");
                     int cnt = bars.Length;
                     float st = barWidth / cnt, bw = Math.Max(1.6f, st - 1.4f);
                     float reach = r.IsHovered(barBox, state.PointerDipX, state.PointerDipY) ? state.PointerDipX : -1.0f;

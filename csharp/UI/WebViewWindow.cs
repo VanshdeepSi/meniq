@@ -40,7 +40,7 @@ namespace OpenPixel.UI
         public WebViewWindow(GlobalAppState state)
         {
             _state = state;
-            Text = "OpenPixel Web";
+            Text = "meniq Web";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
@@ -230,7 +230,7 @@ namespace OpenPixel.UI
         private async Task InitAsync()
         {
             string dataFolder = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenPixel", "WebView2");
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "meniq", "WebView2");
             try
             {
                 Directory.CreateDirectory(dataFolder);

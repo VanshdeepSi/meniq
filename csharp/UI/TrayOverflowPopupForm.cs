@@ -236,7 +236,8 @@ namespace OpenPixel.UI
                             string exePath = Environment.ExpandEnvironmentVariables(rawPath).Trim('"');
                             string fileNameNoExt = Path.GetFileNameWithoutExtension(exePath);
                             if (string.IsNullOrWhiteSpace(fileNameNoExt)) continue;
-                            if (fileNameNoExt.Equals("OpenPixel", StringComparison.OrdinalIgnoreCase) ||
+                            if (fileNameNoExt.Equals("meniq", StringComparison.OrdinalIgnoreCase) ||
+                                fileNameNoExt.Equals("OpenPixel", StringComparison.OrdinalIgnoreCase) ||
                                 fileNameNoExt.Equals("OpenPlayer", StringComparison.OrdinalIgnoreCase) ||
                                 fileNameNoExt.Equals("explorer", StringComparison.OrdinalIgnoreCase)) continue;
 

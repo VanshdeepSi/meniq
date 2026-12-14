@@ -98,7 +98,7 @@ namespace OpenPixel.UI
             _onOpenIsland = onOpenIsland;
             _onOpenSettings = onOpenSettings;
 
-            Text = "OpenPixel Quick Start";
+            Text = "meniq Quick Start";
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -285,35 +285,35 @@ namespace OpenPixel.UI
                 });
             }
 
-            // OpenPixel built-in commands
-            Add("op:notch", "Open Notch", "Expand OpenPixel island", "notch island openpixel", "OpenPixel", "sparkles", ItemKind.OpenPixel, 120, () => _onOpenIsland?.Invoke(), brand: true);
-            Add("op:settings", "OpenPixel Settings", "Themes, notch size, Easy Snap, shortcuts", "settings preferences config theme", "OpenPixel", "settings", ItemKind.OpenPixel, 115, () => _onOpenSettings?.Invoke(), brand: true);
-            Add("op:easysnap", "Toggle Easy Snap", "PowerToys-style per-monitor window snapping", "easy snap fancyzones window zones", "OpenPixel", "layout-grid", ItemKind.OpenPixel, 105, () =>
+            // meniq built-in commands
+            Add("op:notch", "Open Notch", "Expand meniq island", "notch island meniq openpixel", "meniq", "sparkles", ItemKind.OpenPixel, 120, () => _onOpenIsland?.Invoke(), brand: true);
+            Add("op:settings", "meniq Settings", "Themes, notch size, Easy Snap, shortcuts", "settings preferences config theme", "meniq", "settings", ItemKind.OpenPixel, 115, () => _onOpenSettings?.Invoke(), brand: true);
+            Add("op:easysnap", "Toggle Easy Snap", "PowerToys-style per-monitor window snapping", "easy snap fancyzones window zones", "meniq", "layout-grid", ItemKind.OpenPixel, 105, () =>
             {
                 _state.Settings.EasySnapEnabled = !_state.Settings.EasySnapEnabled;
                 ConfigManager.SaveAtomic(_state);
             }, brand: true);
-            Add("op:wallpaper", "Desktop Wallpaper Picker", "Browse and apply wallpapers", "wallpaper background picker", "OpenPixel", "image", ItemKind.OpenPixel, 95, IslandMainForm.ToggleWallpaperPicker, brand: true);
-            Add("op:converter", "Radial File Converter", "Convert images, audio, video, PDFs", "convert file radial png webp mp4", "OpenPixel", "refresh-cw", ItemKind.OpenPixel, 92, IslandMainForm.ShowRadialConverterDemo, brand: true);
-            Add("op:screenshot", "Capture Screenshot", "Capture & copy screenshot to clipboard", "screenshot snip capture screen", "OpenPixel", "scissors", ItemKind.OpenPixel, 90, () => WindowsSystemHooks.CaptureFullScreenshot(_state));
-            Add("op:colorpicker", "Color Picker", "Sample pixel color under cursor", "color picker eyedropper hex rgb", "OpenPixel", "pipette", ItemKind.OpenPixel, 88, () => WindowsSystemHooks.PickScreenColorUnderCursor(_state));
-            Add("op:micmute", "Toggle Microphone Mute", "Mute or unmute global microphone", "mic microphone mute unmute", "OpenPixel", "mic", ItemKind.OpenPixel, 86, () => WindowsSystemHooks.ToggleGlobalMicMute(_state));
-            Add("op:focus", "Toggle Focus Timer", "Start or pause Pomodoro focus session", "focus pomodoro timer", "OpenPixel", "timer", ItemKind.OpenPixel, 84, () =>
+            Add("op:wallpaper", "Desktop Wallpaper Picker", "Browse and apply wallpapers", "wallpaper background picker", "meniq", "image", ItemKind.OpenPixel, 95, IslandMainForm.ToggleWallpaperPicker, brand: true);
+            Add("op:converter", "Radial File Converter", "Convert images, audio, video, PDFs", "convert file radial png webp mp4", "meniq", "refresh-cw", ItemKind.OpenPixel, 92, IslandMainForm.ShowRadialConverterDemo, brand: true);
+            Add("op:screenshot", "Capture Screenshot", "Capture & copy screenshot to clipboard", "screenshot snip capture screen", "meniq", "scissors", ItemKind.OpenPixel, 90, () => WindowsSystemHooks.CaptureFullScreenshot(_state));
+            Add("op:colorpicker", "Color Picker", "Sample pixel color under cursor", "color picker eyedropper hex rgb", "meniq", "pipette", ItemKind.OpenPixel, 88, () => WindowsSystemHooks.PickScreenColorUnderCursor(_state));
+            Add("op:micmute", "Toggle Microphone Mute", "Mute or unmute global microphone", "mic microphone mute unmute", "meniq", "mic", ItemKind.OpenPixel, 86, () => WindowsSystemHooks.ToggleGlobalMicMute(_state));
+            Add("op:focus", "Toggle Focus Timer", "Start or pause Pomodoro focus session", "focus pomodoro timer", "meniq", "timer", ItemKind.OpenPixel, 84, () =>
             {
                 _state.FocusTimerRunning = !_state.FocusTimerRunning;
                 WindowsSystemHooks.RequestUiWake();
             });
-            Add("op:discord", "Open Discord Tab", "Voice channel controls in Notch", "discord voice call mute", "OpenPixel", "discord", ItemKind.OpenPixel, 82, () =>
+            Add("op:discord", "Open Discord Tab", "Voice channel controls in Notch", "discord voice call mute", "meniq", "discord", ItemKind.OpenPixel, 82, () =>
             {
                 _state.ActivePanel = PanelId.Discord;
                 _onOpenIsland?.Invoke();
             });
-            Add("op:aichat", "Open AI Chat", "Chat with local AI in Notch", "ai chat llm claude gemini freebuff", "OpenPixel", "sparkles", ItemKind.OpenPixel, 80, () =>
+            Add("op:aichat", "Open AI Chat", "Chat with local AI in Notch", "ai chat llm claude gemini freebuff", "meniq", "sparkles", ItemKind.OpenPixel, 80, () =>
             {
                 _state.ActivePanel = PanelId.AiChat;
                 _onOpenIsland?.Invoke();
             });
-            Add("op:terminal", "Open Notch Terminal", "Quick shell inside Notch", "terminal powershell cmd shell", "OpenPixel", "terminal", ItemKind.OpenPixel, 78, () =>
+            Add("op:terminal", "Open Notch Terminal", "Quick shell inside Notch", "terminal powershell cmd shell", "meniq", "terminal", ItemKind.OpenPixel, 78, () =>
             {
                 _state.ActivePanel = PanelId.Terminal;
                 _onOpenIsland?.Invoke();

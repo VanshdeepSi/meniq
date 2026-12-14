@@ -68,7 +68,7 @@ namespace OpenPixel.UI
         public QuickLookPreviewForm(GlobalAppState state)
         {
             _state = state;
-            Text = "OpenPixel Quick Look";
+            Text = "meniq Quick Look";
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;

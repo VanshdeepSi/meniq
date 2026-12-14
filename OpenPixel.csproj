@@ -9,6 +9,9 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>meniq</AssemblyName>
+    <Product>meniq</Product>
+    <AssemblyTitle>meniq</AssemblyTitle>
+    <Description>meniq - Dynamic Island, Taskbar, Widgets, Link &amp; Lyrics Suite for Windows</Description>
     <RootNamespace>OpenPixel</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
@@ -42,6 +45,18 @@
     </EmbeddedResource>
     <EmbeddedResource Include="assets\brand\meniq.ico">
       <LogicalName>OpenPixel.Brand.meniq.ico</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="assets\brand\apple-touch-icon.png">
+      <LogicalName>OpenPixel.Brand.apple-touch-icon.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="assets\brand\icon-192.png">
+      <LogicalName>OpenPixel.Brand.icon-192.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="assets\brand\icon-512.png">
+      <LogicalName>OpenPixel.Brand.icon-512.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="assets\brand\favicon.ico">
+      <LogicalName>OpenPixel.Brand.favicon.ico</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="assets\meniq-icon.png">
       <LogicalName>OpenPixel.Brand.meniq-icon.png</LogicalName>

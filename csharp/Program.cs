@@ -568,32 +568,7 @@ namespace OpenPixel
         // island is clear. It never blocks or changes a feature.
         private void MaybeShowDailyStarReminder()
         {
-            AppSettings s = _state.Settings;
-            if (s == null || !s.DailyStarReminder || !s.NotificationsInIsland) return;
-
-            string today = DateTime.Now.ToString("yyyy-MM-dd");
-            // A new field (rather than the old reminder-date field) lets people who
-            // saw the previous toast-only version get the new Notifications entry
-            // once after updating, without changing the daily cadence afterwards.
-            if (string.Equals(s.LastStarNotificationDate, today, StringComparison.Ordinal)) return;
-
-            s.LastStarNotificationDate = today;
-            // Always store it in the Notifications tab. Only pop the toast when the
-            // resting island is actually available, so it never covers an open card
-            // or replaces another notice.
-            bool showToast = !_state.IslandHidden && !_state.IslandOpen &&
-                             !_state.IsFullscreenGameActive && !_state.ToastActive;
-            WindowsSystemHooks.PushNotification(
-                _state,
-                "OpenPixel",
-                "Don't forget to star OpenPixel",
-                "Support OpenPixel on GitHub",
-                Color.FromArgb(255, 232, 192, 39),
-                Environment.ProcessId,
-                "https://github.com/JustNightt/OpenPixel",
-                showNotchToast: showToast);
-            try { ConfigManager.SaveAtomic(_state); } catch { }
-            RenderIslandNow();
+            // Disabled permanently for private meniq builds.
         }
 
         public static void ReRegisterGlobalHotkeys()

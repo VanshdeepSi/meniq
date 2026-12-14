@@ -226,7 +226,7 @@ namespace OpenPixel.Services
                         if (ProtectedProcesses.Contains(name)) continue;
                         long ws = p.WorkingSet64;
                         if (ws < 24L * 1024 * 1024) continue; // Skip tiny <24 MB helpers
-                        string display = p.Id == ownPid ? "OpenPixel" : FormatAppName(name);
+                        string display = p.Id == ownPid ? "meniq" : FormatAppName(name);
                         if (grouped.TryGetValue(display, out var cur))
                             grouped[display] = (cur.Bytes + ws, cur.Count + 1);
                         else
@@ -314,7 +314,7 @@ namespace OpenPixel.Services
                         try
                         {
                             if (p.Id <= 4) continue;
-                            string disp = p.Id == Environment.ProcessId ? "OpenPixel" : FormatAppName(p.ProcessName);
+                            string disp = p.Id == Environment.ProcessId ? "meniq" : FormatAppName(p.ProcessName);
                             if (string.Equals(disp, appDisplayName, StringComparison.OrdinalIgnoreCase))
                             {
                                 if (EmptyWorkingSet(p.Handle)) trimmed++;

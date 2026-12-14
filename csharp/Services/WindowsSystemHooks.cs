@@ -5389,17 +5389,17 @@ namespace OpenPixel.Services
             try
             {
                 string logPath = ConfigManager.GetDiagnosticLogPath();
-                string report = $"OpenPixel {AutoUpdater.CurrentVersion} Diagnostic Report\nGenerated: {DateTime.Now:O}\n" +
+                string report = $"meniq {AutoUpdater.CurrentVersion} Diagnostic Report\nGenerated: {DateTime.Now:O}\n" +
                                 $"OS: {Environment.OSVersion}\nTheme: {state.Settings.Theme}\n" +
                                 $"Blur: {state.Settings.GlassBlurRadius}px\nDrawWithProcessor: {state.Settings.DrawWithProcessor}\n" +
                                 $"GPU Available: {state.Telemetry.GpuPercentAvailable} ({state.Telemetry.GpuPercent:F1}%)\n" +
                                 $"FPS Available: {state.Telemetry.FpsAvailable} ({state.Telemetry.Fps:F1})\n" +
                                 $"Brightness Supported: {state.BrightnessSupported} ({state.MonitorBrightness:F0}%)\n";
                 File.WriteAllText(logPath, report);
-                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                if (!string.IsNullOrEmpty(desktop))
+                string capDir = ConfigManager.GetCapturesDirectory(state?.Settings);
+                if (!string.IsNullOrEmpty(capDir))
                 {
-                    File.WriteAllText(Path.Combine(desktop, "OpenPixel-Report.txt"), report);
+                    File.WriteAllText(Path.Combine(capDir, "meniq-Report.txt"), report);
                 }
             }
             catch { }

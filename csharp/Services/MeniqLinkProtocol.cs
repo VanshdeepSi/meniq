@@ -44,21 +44,24 @@ namespace OpenPixel.Services
         public static int ActiveWsCount => WsClients.Count;
 
         public static string GetDropDirectory()
+            => ConfigManager.GetPhoneShelfStagingDirectory();
+
+        public static string SaveShelfItemToPhoneDrops(string sourcePath, AppSettings settings = null)
         {
-            try
+            if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)) return "";
+            string dropsDir = ConfigManager.GetPhoneDropsDirectory(settings);
+            string fileName = Path.GetFileName(sourcePath);
+            string destPath = Path.Combine(dropsDir, fileName);
+            int counter = 1;
+            string stem = Path.GetFileNameWithoutExtension(fileName);
+            string ext = Path.GetExtension(fileName);
+            while (File.Exists(destPath))
             {
-                string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                if (!string.IsNullOrWhiteSpace(user))
-                {
-                    string dl = Path.Combine(user, "Downloads", "meniq-drop");
-                    Directory.CreateDirectory(dl);
-                    return dl;
-                }
+                destPath = Path.Combine(dropsDir, $"{stem}_{counter}{ext}");
+                counter++;
             }
-            catch { }
-            string fb = Path.Combine(ConfigManager.GetAppDataDirectory(), "meniq-drop");
-            try { Directory.CreateDirectory(fb); } catch { }
-            return fb;
+            File.Copy(sourcePath, destPath, overwrite: false);
+            return destPath;
         }
 
         public static bool IsTokenValid(GlobalAppState state, Dictionary<string, string> qParams, string bearer, string xToken, string remoteIp)

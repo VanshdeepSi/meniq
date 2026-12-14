@@ -266,7 +266,7 @@ namespace OpenPixel.Rendering
                 posSec = hasSession ? m.GetInterpolatedPositionSec(offsetMs) : 0.0;
                 durSec = m.DurationSec;
                 title = hasSession && !string.IsNullOrWhiteSpace(m.Title) ? m.Title : (useSampleIfIdle ? "Starlight Drift" : "Nothing playing");
-                artist = hasSession ? (m.Artist ?? "") : (useSampleIfIdle ? "OpenPixel Studio" : "Play a track to sync lyrics");
+                artist = hasSession ? (m.Artist ?? "") : (useSampleIfIdle ? "meniq Studio" : "Play a track to sync lyrics");
                 providerName = m.LyricsProviderName ?? "";
                 artBmp = m.AlbumArt;
                 domRaw = m.DominantColor;

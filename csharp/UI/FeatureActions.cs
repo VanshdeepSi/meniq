@@ -169,7 +169,7 @@ namespace OpenPixel.UI
             if (state == null) return;
             using var dlg = new Form
             {
-                Text = "Connect Discord to OpenPixel",
+                Text = "Connect Discord to meniq",
                 Width = 480,
                 Height = 400,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -196,7 +196,7 @@ namespace OpenPixel.UI
             var steps = new Label
             {
                 Text =
-                    "1. Click 'Open Discord Portal' → click 'New Application' → name it OpenPixel.\n" +
+                    "1. Click 'Open Discord Portal' → click 'New Application' → name it meniq.\n" +
                     "2. In the left menu click 'OAuth2' → under 'Redirects' click 'Add Redirect',\n" +
                     "    paste  http://localhost  (click Copy URL below) → click 'Save Changes'.\n" +
                     "3. Still on 'OAuth2', copy your Client ID and click 'Reset Secret' to copy Secret.\n" +

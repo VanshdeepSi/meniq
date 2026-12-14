@@ -244,6 +244,11 @@ namespace OpenPixel.Core
         public List<LauncherSlotConfig> LauncherSlots { get; set; } = new();
         public List<string> CustomCodingAgents { get; set; } = new();
 
+        public string CapturesDirectory { get; set; } = "";
+        public string PhoneDropsDirectory { get; set; } = "";
+        public string TemplatesDirectory { get; set; } = "";
+        public bool DeletePhoneShelfOnClear { get; set; } = true;
+
         // 10. Built-in tools (Terminal, GitHub, AI chat/usage, Discord, conversion, wallpapers)
         public string GitHubUsername { get; set; } = "";
         public List<string> PinnedGitHubRepos { get; set; } = new();
@@ -866,22 +871,91 @@ namespace OpenPixel.Core
             return dir;
         }
 
-        public static string GetCapturesDirectory()
+        public static string GetDefaultDownloadsRoot()
         {
             try
             {
-                string pics = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
-                if (!string.IsNullOrEmpty(pics))
+                string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (!string.IsNullOrWhiteSpace(user))
                 {
-                    string cap = Path.Combine(pics, "meniq Captures");
-                    Directory.CreateDirectory(cap);
-                    return cap;
+                    string dl = Path.Combine(user, "Downloads", "meniq");
+                    Directory.CreateDirectory(dl);
+                    return dl;
                 }
             }
             catch { }
-            string fallback = Path.Combine(GetAppDataDirectory(), "Captures");
-            try { Directory.CreateDirectory(fallback); } catch { }
-            return fallback;
+            string fb = GetAppDataDirectory();
+            try { Directory.CreateDirectory(fb); } catch { }
+            return fb;
+        }
+
+        public static bool TryValidateWritableDirectory(string dir, out bool blockedByDefender, out string errorMsg)
+        {
+            blockedByDefender = false;
+            errorMsg = "";
+            if (string.IsNullOrWhiteSpace(dir))
+            {
+                errorMsg = "Directory path cannot be empty.";
+                return false;
+            }
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string probe = Path.Combine(dir, ".meniq_write_probe_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                File.WriteAllText(probe, "ok");
+                File.Delete(probe);
+                return true;
+            }
+            catch (UnauthorizedAccessException uex)
+            {
+                blockedByDefender = true;
+                errorMsg = "Windows Controlled Folder Access or permissions blocked writes to this folder: " + uex.Message;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                errorMsg = ex.Message;
+                return false;
+            }
+        }
+
+        private static string ResolveSafeDirectory(string configured, string defaultSubdir, string appDataFallbackSubdir)
+        {
+            if (!string.IsNullOrWhiteSpace(configured))
+            {
+                try
+                {
+                    Directory.CreateDirectory(configured);
+                    return configured;
+                }
+                catch { }
+            }
+            try
+            {
+                string def = Path.Combine(GetDefaultDownloadsRoot(), defaultSubdir);
+                Directory.CreateDirectory(def);
+                return def;
+            }
+            catch { }
+            string fb = Path.Combine(GetAppDataDirectory(), appDataFallbackSubdir);
+            try { Directory.CreateDirectory(fb); } catch { }
+            return fb;
+        }
+
+        public static string GetCapturesDirectory(AppSettings settings = null)
+            => ResolveSafeDirectory(settings?.CapturesDirectory ?? GlobalAppState.Instance?.Settings?.CapturesDirectory, "Captures", "Captures");
+
+        public static string GetPhoneDropsDirectory(AppSettings settings = null)
+            => ResolveSafeDirectory(settings?.PhoneDropsDirectory ?? GlobalAppState.Instance?.Settings?.PhoneDropsDirectory, "PhoneDrops", "PhoneDrops");
+
+        public static string GetTemplatesDirectory(AppSettings settings = null)
+            => ResolveSafeDirectory(settings?.TemplatesDirectory ?? GlobalAppState.Instance?.Settings?.TemplatesDirectory, "Templates", "Templates");
+
+        public static string GetPhoneShelfStagingDirectory()
+        {
+            string dir = Path.Combine(GetAppDataDirectory(), "PhoneShelf");
+            try { Directory.CreateDirectory(dir); } catch { }
+            return dir;
         }
 
         // Launch-at-startup points exclusively to the meniq executable (Environment.ProcessPath)

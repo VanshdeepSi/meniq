@@ -74,7 +74,7 @@ namespace OpenPixel.Services
         {
             string folder = state?.Settings?.WallpaperFolder;
             if (string.IsNullOrWhiteSpace(folder))
-                folder = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+                folder = ConfigManager.GetTemplatesDirectory(state?.Settings);
             return folder ?? "";
         }
 
@@ -324,7 +324,7 @@ namespace OpenPixel.Services
                 return path;
 
             string cacheDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenPixel", "wallpaper-cache");
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "meniq", "wallpaper-cache");
             Directory.CreateDirectory(cacheDir);
             string stamp = File.GetLastWriteTimeUtc(path).Ticks.ToString();
             string output = Path.Combine(cacheDir, "wp-" + Math.Abs((long)(path + stamp).GetHashCode()) + ".png");

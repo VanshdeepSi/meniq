@@ -8,7 +8,8 @@ namespace OpenPixel.Services
     // no administrator rights and is removed by OpenPixel's own uninstaller.
     public static class ShellIntegration
     {
-        private const string VerbPath = @"Software\Classes\*\shell\OpenPixel.Convert";
+        private const string VerbPath = @"Software\Classes\*\shell\meniq.Convert";
+        private const string LegacyVerbPath = @"Software\Classes\*\shell\OpenPixel.Convert";
 
         public static string ExecutablePath
         {
@@ -36,9 +37,10 @@ namespace OpenPixel.Services
             {
                 string exe = ExecutablePath;
                 if (string.IsNullOrWhiteSpace(exe)) return false;
+                try { Registry.CurrentUser.DeleteSubKeyTree(LegacyVerbPath, throwOnMissingSubKey: false); } catch { }
                 using RegistryKey key = Registry.CurrentUser.CreateSubKey(VerbPath);
                 if (key == null) return false;
-                key.SetValue(null, "Convert with OpenPixel", RegistryValueKind.String);
+                key.SetValue(null, "Convert with meniq", RegistryValueKind.String);
                 key.SetValue("Icon", "\"" + exe + "\"", RegistryValueKind.String);
                 // Presence alone (even an empty value) makes this a Shift-only verb.
                 key.SetValue("Extended", "", RegistryValueKind.String);
@@ -58,6 +60,7 @@ namespace OpenPixel.Services
             try
             {
                 Registry.CurrentUser.DeleteSubKeyTree(VerbPath, throwOnMissingSubKey: false);
+                Registry.CurrentUser.DeleteSubKeyTree(LegacyVerbPath, throwOnMissingSubKey: false);
                 return true;
             }
             catch

@@ -524,7 +524,7 @@ namespace OpenPixel.Services
         private static readonly HttpClient Http = CreateHttpClient();
         private static readonly string CacheDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "OpenPixel", "LyricsCache");
+            "meniq", "LyricsCache");
 
         private static readonly object AmllIndexLock = new();
         private static readonly List<AmllIndexEntry> AmllIndex = new();

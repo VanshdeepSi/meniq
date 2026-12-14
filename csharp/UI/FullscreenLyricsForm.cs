@@ -92,7 +92,7 @@ namespace OpenPixel.UI
             DoubleBuffered = false;
             BackColor = Color.FromArgb(255, 9, 10, 16);
             KeyPreview = true;
-            Text = "OpenPixel Lyrics Studio";
+            Text = "meniq Lyrics Studio";
 
             Screen[] screens = Screen.AllScreens;
             Screen cur = Screen.FromPoint(Cursor.Position);

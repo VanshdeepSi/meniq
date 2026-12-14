@@ -74,7 +74,7 @@ namespace OpenPixel.UI
         {
             _state = state;
             _onSettingsChanged = onSettingsChanged;
-            Text = "Welcome to OpenPixel";
+            Text = "Welcome to meniq";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = true;
             try { Icon = BrandLogo.WindowIcon() ?? System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? ""); } catch { }
@@ -343,10 +343,10 @@ namespace OpenPixel.UI
                 _renderer.DrawRoundedRect(frame, 12.0f, outerBorder, 1.0f);
 
                 // ----------------------------------------------------------------
-                // Top Bar: small logo + bold "OpenPixel" + mono version + close X
+                // Top Bar: small logo + bold "meniq" + mono version + close X
                 // ----------------------------------------------------------------
                 DrawOpenPixelBadge(new RectangleF(20.0f, 15.0f, 22.0f, 22.0f), 5.0f, small: true);
-                _renderer.DrawTextStr("OpenPixel", new RectangleF(50.0f, 13.0f, 100.0f, 26.0f), 13.5f, true, textPrimary);
+                _renderer.DrawTextStr("meniq", new RectangleF(50.0f, 13.0f, 100.0f, 26.0f), 13.5f, true, textPrimary);
                 _renderer.DrawTextStr(AppVersionString, new RectangleF(138.0f, 15.0f, 110.0f, 24.0f), 9.5f, false, textMuted, mono: true);
 
                 var closeRect = new RectangleF(lw - 42.0f, 12.0f, 28.0f, 28.0f);
@@ -464,7 +464,7 @@ namespace OpenPixel.UI
             DrawOpenPixelBadge(new RectangleF(padX, 66.0f, 68.0f, 68.0f), 16.0f, small: false);
 
             // Title & subtitle
-            _renderer.DrawTextStr("Welcome to OpenPixel", new RectangleF(padX, 158.0f, contentW, 34.0f), 22.0f, true, textPrimary);
+            _renderer.DrawTextStr("Welcome to meniq", new RectangleF(padX, 158.0f, contentW, 34.0f), 22.0f, true, textPrimary);
             _renderer.DrawTextStr(
                 "It lives at the top centre of your screen. Rest your pointer on it and it opens; move away and it closes.",
                 new RectangleF(padX, 198.0f, contentW, 44.0f), 11.2f, false, textSecondary, noWrap: false);
@@ -504,7 +504,7 @@ namespace OpenPixel.UI
                 new RectangleF(padX, 352.0f, contentW, 26.0f), 10.8f, true, textPrimary, noWrap: false);
 
             _renderer.DrawTextStr(
-                "Settings are one click away: the OpenPixel icon in the notification area, next to the clock.",
+                "Settings are one click away: the meniq icon in the notification area, next to the clock.",
                 new RectangleF(padX, 392.0f, contentW, 42.0f), 10.8f, false, textSecondary, noWrap: false);
 
             return pillRect;
@@ -561,14 +561,14 @@ namespace OpenPixel.UI
 
             _renderer.DrawTextStr("Start with Windows?", new RectangleF(padX, 66.0f, contentW, 34.0f), 22.0f, true, textPrimary);
             _renderer.DrawTextStr(
-                "So the island is there every time you sign in. Without it, OpenPixel closes when you restart and stays closed until you open it again.",
+                "So the island is there every time you sign in. Without it, meniq closes when you restart and stays closed until you open it again.",
                 new RectangleF(padX, 108.0f, contentW, 44.0f), 11.2f, false, textSecondary, noWrap: false);
 
             DrawDivider(padX, 166.0f, contentW, dividerColor);
 
             float y = 182.0f;
             DrawToggleRow(
-                "Start OpenPixel when you sign in",
+                "Start meniq when you sign in",
                 "You can change this any time in Settings, General.",
                 padX, ref y, contentW,
                 s.LaunchAtStartup, "onboarding-startup",

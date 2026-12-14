@@ -925,7 +925,7 @@ namespace OpenPixel.UI
             {
                 r.DrawTextStr("Connect Discord (1-time setup)", new RectangleF(x, y + 40.0f, w, 18.0f), 10.8f, true, theme.TextPrimary);
                 r.DrawTextStr(
-                    "1. Open Portal → New Application → name it OpenPixel\n" +
+                    "1. Open Portal → New Application → name it meniq\n" +
                     "2. OAuth2 → Redirects → add http://localhost → Save\n" +
                     "3. Copy Client ID + Secret → click Setup & Connect",
                     new RectangleF(x, y + 60.0f, w - 4.0f, 56.0f), 8.8f, false, theme.TextMuted, noWrap: false);
@@ -1231,7 +1231,7 @@ namespace OpenPixel.UI
             }
             if (!state.Conversion.Busy)
             {
-                r.DrawTextStr("Shift + right-click any file in Explorer → Convert with OpenPixel",
+                r.DrawTextStr("Shift + right-click any file in Explorer → Convert with meniq",
                     new RectangleF(x, y + 246.0f, w, 16.0f), 8.0f, false, FeatureInk(theme, 88));
             }
             if (state.Conversion.Busy && state.Conversion.ProgressPercent >= 0)

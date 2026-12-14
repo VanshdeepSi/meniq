@@ -26,8 +26,7 @@ namespace OpenPixel.Rendering
                 try
                 {
                     Assembly asm = Assembly.GetExecutingAssembly();
-                    using Stream stream = asm.GetManifestResourceStream("OpenPixel.Brand.meniq-icon.png")
-                                          ?? asm.GetManifestResourceStream("OpenPixel.Island.logo.png");
+                    using Stream stream = asm.GetManifestResourceStream("OpenPixel.Brand.meniq-icon.png");
                     if (stream != null)
                     {
                         using var loaded = new Bitmap(stream);
@@ -105,8 +104,7 @@ namespace OpenPixel.Rendering
             try
             {
                 Assembly asm = Assembly.GetExecutingAssembly();
-                using Stream stream = asm.GetManifestResourceStream("OpenPixel.Brand.meniq.ico")
-                                      ?? asm.GetManifestResourceStream("OpenPixel.Brand.OpenPixel.ico");
+                using Stream stream = asm.GetManifestResourceStream("OpenPixel.Brand.meniq.ico");
                 if (stream == null) return null;
                 using var loaded = new Icon(stream, new Size(width, height));
                 return (Icon)loaded.Clone();

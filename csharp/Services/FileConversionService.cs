@@ -99,7 +99,7 @@ namespace OpenPixel.Services
                     if (!string.IsNullOrEmpty(srcDir) && Directory.Exists(srcDir))
                         return srcDir;
                 }
-                folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "OpenPixel Conversions");
+                folder = Path.Combine(ConfigManager.GetCapturesDirectory(state?.Settings), "Conversions");
             }
             try { Directory.CreateDirectory(folder); } catch { }
             return folder;
@@ -178,7 +178,7 @@ namespace OpenPixel.Services
                     string candidate = Path.Combine(dir.Trim(), "ffmpeg.exe");
                     if (File.Exists(candidate)) return candidate;
                 }
-                string localTool = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenPixel", "tools", "ffmpeg.exe");
+                string localTool = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "meniq", "tools", "ffmpeg.exe");
                 if (File.Exists(localTool)) return localTool;
                 string wingetLinks = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WinGet", "Links", "ffmpeg.exe");
                 if (File.Exists(wingetLinks)) return wingetLinks;

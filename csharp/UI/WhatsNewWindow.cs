@@ -29,12 +29,10 @@ namespace OpenPixel.UI
         private Point _dragStartForm;
 
         public static readonly string DefaultReleaseNotes =
-            "Auto Verification Code (OTP) Popup: Android companion automatically detects SMS and all-email verification codes and displays an expanded notch popup with a one-click Copy button.\n" +
-            "Native Volume & Brightness OSD Replacement: Suppresses the Windows 11 volume/brightness popup when 'Volume in the island' is enabled, with laptop brightness key support and automatic restore on exit.\n" +
-            "Windows 11 System Tray & Grouped Taskbar: Real system tray icons with tooltips and click forwarding, grouped app windows under a single taskbar button with window cycling, and smooth hover magnification.\n" +
-            "Smart Taskbar Auto-Hide & Clean Filtering: Auto-hides when tiled/snapped windows cover the screen and hides cloaked background system windows.\n" +
-            "Stability & Performance: Fixed Custom Date widget position drift on reboot, eliminated Bluetooth switch-off freeze/deadlock, and moved monitor brightness writes to a non-blocking background worker.\n" +
-            "Visual & Input Polish: Redrawn crisp Wi-Fi, volume, and battery icons, fixed Terminal/AI input caret tracking, and improved Music tab seek bar spacing.";
+            "Complete meniq Rebrand & Safe Storage: Dedicated meniq icon suite, Downloads\\meniq paths, and custom Folder Pickers with Controlled Folder Access guard.\n" +
+            "Zero-Lag on Battery Engine: Windows 11 EcoQoS opt-out, integrated GPU affinity, display-refresh-paced animations, and smoked Liquid Glass battery mode.\n" +
+            "meniq Link & Pro Mobile PWA: Connected Phone HUD, 1-click Hostel HTTPS Tunnel, non-inverted inertial 2-finger trackpad scroll, 2-finger right-click, and instant clipboard paste.\n" +
+            "Smart File Shelf & Utilities: Auto-cleanup of phone-received Shelf files on Clear, Native OCR Snip (Ctrl+Shift+O), Color Eyedropper (Ctrl+Shift+C), and meniq:// template deep-links.";
 
         public static void ShowFor(GlobalAppState state, string notesOverride = null)
         {
@@ -72,7 +70,7 @@ namespace OpenPixel.UI
             ShowInTaskbar = true;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            Text = $"What's New in OpenPixel v{_version}";
+            Text = $"What's New in meniq v{_version}";
             Icon = BrandLogo.WindowIcon();
             KeyPreview = true;
 
@@ -123,7 +121,7 @@ namespace OpenPixel.UI
             }
             if (_items.Count == 0)
             {
-                _items.Add(("Updated", $"OpenPixel v{_version} is installed and ready."));
+                _items.Add(("Updated", $"meniq v{_version} is installed and ready."));
             }
         }
 
@@ -293,7 +291,7 @@ namespace OpenPixel.UI
             _renderer.DrawTextStr("Got it", okBtn, 11.4f, true, ThemeSpec.AdaptiveInkForBackground(theme.Accent), hAlign: StringAlignment.Center);
             _renderer.AddHitRegion("wn-ok", okBtn, () => Close());
 
-            _renderer.DrawTextStr("Updated automatically · OpenPixel", new RectangleF(24, Height - 52, Width - 170, 22),
+            _renderer.DrawTextStr("Updated · meniq", new RectangleF(24, Height - 52, Width - 170, 22),
                 9.8f, false, theme.TextMuted);
 
             _renderer.EndLayeredFrame(Handle, Location, 255);

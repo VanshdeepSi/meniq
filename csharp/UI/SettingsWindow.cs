@@ -128,6 +128,9 @@ namespace OpenPixel.UI
         private DesktopWidgetForm _widgetPreviewForm;
         private readonly HashSet<WidgetType> _failedDesktopPreviews = new();
         private LyricsStudioRenderer _lyricsPreviewRenderer;
+        private string _storageBlockedPath = "";
+        private string _storageBlockedMsg = "";
+        private Action _storageBlockedRetry = null;
         private SKSurface _lyricsPreviewSurf;
         private Bitmap _lyricsPreviewBmp;
         private int _lyricsPreviewW, _lyricsPreviewH;
@@ -246,8 +249,9 @@ namespace OpenPixel.UI
             // Accessibility
             new("Higher contrast & Reduce motion", "Stronger borders, snap transitions without spring bounce, notice duration", SettingsCategory.Accessibility, "accessibility contrast reduce motion notice duration"),
 
-            // About
-            new("Version, Diagnostics & Discord", "Check updates, export diagnostics, rerun setup, join Discord, star reminder", SettingsCategory.About, "about version update diagnostics onboarding discord github star")
+            // Storage & Downloads
+            new("Storage & Downloads folders", "Custom folders for Captures, Saved Phone Drops & Templates (avoids Defender popups)", SettingsCategory.General, "storage downloads folder directory captures phone drops templates defender controlled folder access"),
+            new("Version, Diagnostics & Setup", "Export diagnostics or rerun welcome setup", SettingsCategory.About, "about version diagnostics onboarding")
         };
 
         private static string CategoryLabelFor(SettingsCategory cat)
@@ -1738,6 +1742,46 @@ namespace OpenPixel.UI
                             () => { s.DrawWithProcessor = !s.DrawWithProcessor; NotifyChanged(); });
 
                         py += 8.0f;
+                        Section("STORAGE & DOWNLOADS", paneX, ref py, contentTheme);
+                        if (!string.IsNullOrEmpty(_storageBlockedMsg))
+                        {
+                            float warnH = 88.0f;
+                            var warnR = new RectangleF(paneX, py, paneW, warnH);
+                            _renderer.FillRoundedRect(warnR, 10.0f, Color.FromArgb(40, 245, 166, 35));
+                            _renderer.DrawRoundedRect(warnR, 10.0f, Color.FromArgb(160, 245, 166, 35), 1.0f);
+                            _renderer.DrawTextStr("Controlled Folder Access blocked: " + _storageBlockedPath,
+                                new RectangleF(paneX + 12, py + 8, paneW - 24, 20), 10.0f, true, Color.FromArgb(255, 255, 210, 128));
+                            _renderer.DrawTextStr(_storageBlockedMsg,
+                                new RectangleF(paneX + 12, py + 28, paneW - 24, 18), 9.0f, false, contentTheme.TextMuted);
+                            float wbx = paneX + 12;
+                            var pickAgainR = new RectangleF(wbx, py + 50, 148, 28);
+                            _renderer.FillRoundedRect(pickAgainR, 7, Color.FromArgb(52, 255, 255, 255));
+                            _renderer.DrawTextStr("Pick Another Folder", pickAgainR, 9.4f, true, contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                            if (ControlVisible(pickAgainR))
+                                _renderer.AddHitRegion("stor-warn-pick", pickAgainR, () => _storageBlockedRetry?.Invoke());
+
+                            var defR = new RectangleF(wbx + 158, py + 50, 174, 28);
+                            _renderer.FillRoundedRect(defR, 7, Color.FromArgb(32, 245, 166, 35));
+                            _renderer.DrawTextStr("Open Defender Settings", defR, 9.4f, true, Color.FromArgb(255, 255, 214, 132), hAlign: StringAlignment.Center);
+                            if (ControlVisible(defR))
+                                _renderer.AddHitRegion("stor-warn-def", defR, () =>
+                                {
+                                    try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("windowsdefender://ransomwareprotection") { UseShellExecute = true }); } catch { }
+                                });
+                            py += warnH + 10.0f;
+                        }
+
+                        StoragePathRow("Captures & Recordings", ConfigManager.GetCapturesDirectory(s), "cap",
+                            paneX, ref py, paneW, contentTheme,
+                            () => PickStorageDirectory("Select Captures & Recordings Folder", ConfigManager.GetCapturesDirectory(s), dir => { s.CapturesDirectory = dir; NotifyChanged(); }));
+                        StoragePathRow("Saved Phone Drops", ConfigManager.GetPhoneDropsDirectory(s), "drops",
+                            paneX, ref py, paneW, contentTheme,
+                            () => PickStorageDirectory("Select Saved Phone Drops Folder", ConfigManager.GetPhoneDropsDirectory(s), dir => { s.PhoneDropsDirectory = dir; NotifyChanged(); }));
+                        StoragePathRow("Templates & Wallpapers", ConfigManager.GetTemplatesDirectory(s), "tpls",
+                            paneX, ref py, paneW, contentTheme,
+                            () => PickStorageDirectory("Select Templates & Wallpapers Folder", ConfigManager.GetTemplatesDirectory(s), dir => { s.TemplatesDirectory = dir; NotifyChanged(); }));
+
+                        py += 8.0f;
                         Section("EASY SNAP (WINDOW ZONES)", paneX, ref py, contentTheme);
                         FlatToggleRow(
                             "Enable Easy Snap",
@@ -2457,7 +2501,7 @@ namespace OpenPixel.UI
                             float deckTextW = paneW - 196;
                             _renderer.DrawTextStr($"Pairing code \u00B7 2 min", new RectangleF(deckTextX, py + 16, deckTextW, 16), 9.0f, true, contentTheme.TextFaint, mono: true);
                             _renderer.DrawTextStr(_state.ActivePairingCode, new RectangleF(deckTextX, py + 32, deckTextW, 30), 19.0f, true, contentTheme.Accent, mono: true);
-                            _renderer.DrawTextStr("Scan with meniq / OpenPixel Deck on the same Wi-Fi", new RectangleF(deckTextX, py + 64, deckTextW, 18), 10.0f, false, contentTheme.TextMuted);
+                            _renderer.DrawTextStr("Scan with meniq Link on the same Wi-Fi", new RectangleF(deckTextX, py + 64, deckTextW, 18), 10.0f, false, contentTheme.TextMuted);
                             _renderer.DrawTextStr($"TLS pinned \u00B7 {_state.PairedDeckDevices.Count} phone(s)", new RectangleF(deckTextX, py + 82, deckTextW, 18), 9.5f, false, contentTheme.TextFaint);
 
                             SmallButton("New code", deckTextX, py + 106, 96, contentTheme, () =>
@@ -2660,24 +2704,12 @@ namespace OpenPixel.UI
                         py += aboutH + 16.0f;
 
                         Section("ABOUT THIS BUILD", paneX, ref py, contentTheme);
-                        float supportH = CardHeight(40.0f, 40.0f);
+                        float supportH = 66.0f;
                         Card(py, supportH, paneX, paneW, cardBg2, hairline);
-                        float supportY = py + 16.0f;
                         _renderer.DrawTextStr(
-                            "meniq runs 100% locally with zero telemetry and zero background auto-updaters.",
-                            new RectangleF(paneX + 16, supportY, paneW - 32, 34), 10.2f, false, contentTheme.TextMuted, noWrap: false);
-                        AccentButton("Star on GitHub", paneX + 16, supportY + 44.0f, 180, contentTheme, IslandMainForm.OpenGitHubPage);
-                        py += supportH + 16.0f;
-
-                        FlatToggleRow(
-                            "Daily star reminder",
-                            "Show one small optional reminder a day. Turn it off anytime; nothing is locked either way.",
-                            paneX, ref py, paneW, s.DailyStarReminder, "starreminder", contentTheme, 64.0f, true,
-                            () =>
-                            {
-                                s.DailyStarReminder = !s.DailyStarReminder;
-                                NotifyChanged();
-                            });
+                            "meniq Private Build — 100% local, zero telemetry, OTA auto-updates permanently disabled.\nTemporary Phone Shelf drops clean up automatically on Clear.",
+                            new RectangleF(paneX + 16, py + 14, paneW - 32, 40), 10.0f, false, contentTheme.TextMuted, noWrap: false);
+                        py += supportH + 12.0f;
                         break;
                     }
                 }
@@ -3825,6 +3857,69 @@ namespace OpenPixel.UI
             _renderer.FillRoundedRect(rect, 8, Color.FromArgb((int)(22 + 14 * hover), 255, 255, 255));
             _renderer.DrawTextStr(label, rect, 10.0f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
             if (ControlVisible(rect)) _renderer.AddHitRegion($"btn-{label}", rect, onClick);
+        }
+
+        private void StoragePathRow(string title, string currentPath, string key, float x, ref float y, float w, ThemeSpec theme, Action onPick)
+        {
+            float rowH = 56.0f;
+            if (!IsRowVisible(y, rowH)) { y += rowH + 6.0f; return; }
+            _renderer.DrawLine(x, y + rowH, x + w, y + rowH, Color.FromArgb(20, 255, 255, 255), 1.0f);
+            float btnW = 78.0f;
+            float openW = 60.0f;
+            float textW = Math.Max(120.0f, w - btnW - openW - 22.0f);
+            _renderer.DrawTextStr(title, new RectangleF(x + 2, y + 6, textW, 20), 11.2f, true, theme.TextPrimary);
+            _renderer.DrawTextStr(currentPath, new RectangleF(x + 2, y + 28, textW, 18), 9.0f, false, theme.TextMuted, mono: true);
+
+            var openR = new RectangleF(x + w - openW - btnW - 8.0f, y + 13, openW, 28);
+            float openHov = GetHover($"stor-o-{key}", _renderer.IsHovered(openR, _mouseX, _mouseY));
+            _renderer.FillRoundedRect(openR, 7, Color.FromArgb((int)(18 + 14 * openHov), 255, 255, 255));
+            _renderer.DrawTextStr("Open", openR, 9.6f, false, theme.TextMuted, hAlign: StringAlignment.Center);
+            if (ControlVisible(openR))
+                _renderer.AddHitRegion($"stor-o-{key}", openR, () =>
+                {
+                    try { Directory.CreateDirectory(currentPath); System.Diagnostics.Process.Start("explorer.exe", $"\"{currentPath}\""); } catch { }
+                });
+
+            var pickR = new RectangleF(x + w - btnW, y + 13, btnW, 28);
+            float pickHov = GetHover($"stor-p-{key}", _renderer.IsHovered(pickR, _mouseX, _mouseY));
+            _renderer.FillRoundedRect(pickR, 7, Color.FromArgb((int)(26 + 16 * pickHov), 255, 255, 255));
+            _renderer.DrawTextStr("Change...", pickR, 9.6f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
+            if (ControlVisible(pickR))
+                _renderer.AddHitRegion($"stor-p-{key}", pickR, onPick);
+
+            y += rowH + 6.0f;
+        }
+
+        private void PickStorageDirectory(string description, string currentPath, Action<string> onValid)
+        {
+            using var dlg = new FolderBrowserDialog
+            {
+                Description = description,
+                SelectedPath = Directory.Exists(currentPath) ? currentPath : ConfigManager.GetDefaultDownloadsRoot(),
+                UseDescriptionForTitle = true,
+                ShowNewFolderButton = true
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(dlg.SelectedPath))
+                return;
+
+            string chosen = dlg.SelectedPath;
+            if (ConfigManager.TryValidateWritableDirectory(chosen, out bool blocked, out string err))
+            {
+                _storageBlockedPath = "";
+                _storageBlockedMsg = "";
+                _storageBlockedRetry = null;
+                onValid?.Invoke(chosen);
+                RenderNow();
+            }
+            else
+            {
+                _storageBlockedPath = chosen;
+                _storageBlockedMsg = blocked
+                    ? "Controlled Folder Access prevented writing here. Pick another drive/folder or allow meniq.exe in Defender."
+                    : err;
+                _storageBlockedRetry = () => PickStorageDirectory(description, currentPath, onValid);
+                RenderNow();
+            }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)

@@ -318,7 +318,7 @@ namespace OpenPixel.UI
                 }
                 else if (isPairMode && _qrTab == 0)
                 {
-                    _renderer.DrawTextStr("Scan in meniq / OpenPixel Deck to link your phone to this PC.",
+                    _renderer.DrawTextStr("Scan in meniq Link to link your phone to this PC.",
                         new RectangleF(20, ty, lw - 40, 36), 11.2f, true, textPrimary, noWrap: false);
                     ty += 40.0f;
                     string pCode = string.IsNullOrWhiteSpace(_state.ActivePairingCode) ? "------" : _state.ActivePairingCode;
@@ -346,7 +346,7 @@ namespace OpenPixel.UI
                     string shelfUrl = LocalNetworkServers.BuildShelfShareUrl(_state);
                     bool showAndroid = _qrTab == 1;
                     string headline = showAndroid
-                        ? "Scan with your phone's camera to install the OpenPixel Android app."
+                        ? "Scan with your phone's camera to install the meniq Android companion."
                         : "Scan with your phone's camera to download PC files (no app needed).";
                     _renderer.DrawTextStr(headline, new RectangleF(20, ty, lw - 40, 36), 11.2f, true, textPrimary, noWrap: false);
                     ty += 38.0f;
