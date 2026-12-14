@@ -1,0 +1,59 @@
+{
+  "Id": "matchday-tunnel",
+  "Name": "Matchday Tunnel",
+  "Description": "Floodlight stadium backdrop with condensed poster clock and Kinetic Pop lyrics.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/matchday-tunnel.webp"
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 4,
+    "GlassBlurRadius": 18.0,
+    "AccentColorArgb": -13900566,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 20,
+      "NormX": 0.04,
+      "NormY": 0.07,
+      "ScalePercent": 124,
+      "StyleMode": 3,
+      "OpacityPercent": 100,
+      "GlassBlurOverride": 0,
+      "CornerRadiusDip": 18,
+      "CustomAccentArgb": 0
+    },
+    {
+      "Type": 22,
+      "NormX": 0.04,
+      "NormY": 0.72,
+      "ScalePercent": 95,
+      "StyleMode": 0,
+      "OpacityPercent": 94,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": 0
+    }
+  ],
+  "Lyrics": {
+    "Preset": 1,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.28,
+    "NormY": 0.76,
+    "NormW": 0.44,
+    "NormH": 0.13,
+    "ShowTranslation": false,
+    "ShowRomanization": false
+  }
+}

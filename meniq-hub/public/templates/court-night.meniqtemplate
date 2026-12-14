@@ -1,0 +1,59 @@
+{
+  "Id": "court-night",
+  "Name": "Court Night Minimal",
+  "Description": "High-contrast athletic minimalism with corner focus timer and vinyl player card.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/court-night.webp"
+  },
+  "Notch": {
+    "Shape": 0,
+    "Theme": 3,
+    "GlassBlurRadius": 18.0,
+    "AccentColorArgb": -30664,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 8,
+      "NormX": 0.76,
+      "NormY": 0.09,
+      "ScalePercent": 104,
+      "StyleMode": 0,
+      "OpacityPercent": 94,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 22,
+      "CustomAccentArgb": 0
+    },
+    {
+      "Type": 21,
+      "NormX": 0.04,
+      "NormY": 0.67,
+      "ScalePercent": 102,
+      "StyleMode": 0,
+      "OpacityPercent": 96,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 24,
+      "CustomAccentArgb": 0
+    }
+  ],
+  "Lyrics": {
+    "Preset": 6,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.28,
+    "NormY": 0.76,
+    "NormW": 0.44,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false
+  }
+}

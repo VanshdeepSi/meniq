@@ -1,0 +1,59 @@
+{
+  "Id": "phantom-galaxy-m74",
+  "Name": "Phantom Galaxy (M74)",
+  "Description": "Spiral cosmic field with centered telemetry rings, deep translucent dock, and Ambient Dream lyrics.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/phantom-m74.webp"
+  },
+  "Notch": {
+    "Shape": 0,
+    "Theme": 0,
+    "GlassBlurRadius": 24.0,
+    "AccentColorArgb": -4813569,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 20,
+      "NormX": 0.04,
+      "NormY": 0.08,
+      "ScalePercent": 105,
+      "StyleMode": 3,
+      "OpacityPercent": 96,
+      "GlassBlurOverride": 0,
+      "CornerRadiusDip": 18,
+      "CustomAccentArgb": 0
+    },
+    {
+      "Type": 9,
+      "NormX": 0.77,
+      "NormY": 0.09,
+      "ScalePercent": 96,
+      "StyleMode": 0,
+      "OpacityPercent": 92,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 22,
+      "CustomAccentArgb": 0
+    }
+  ],
+  "Lyrics": {
+    "Preset": 4,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 1,
+    "NormX": 0.25,
+    "NormY": 0.74,
+    "NormW": 0.5,
+    "NormH": 0.14,
+    "ShowTranslation": false,
+    "ShowRomanization": false
+  }
+}

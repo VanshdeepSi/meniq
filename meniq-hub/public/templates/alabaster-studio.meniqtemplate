@@ -1,0 +1,59 @@
+{
+  "Id": "alabaster-studio",
+  "Name": "Alabaster Studio",
+  "Description": "Matte alabaster light setup with Swiss clock typography and Editorial Minimal lyrics.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/alabaster-studio.webp"
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 6,
+    "GlassBlurRadius": 20.0,
+    "AccentColorArgb": -14735049,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 0,
+      "NormX": 0.05,
+      "NormY": 0.09,
+      "ScalePercent": 110,
+      "StyleMode": 2,
+      "OpacityPercent": 95,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 18,
+      "CustomAccentArgb": 0
+    },
+    {
+      "Type": 4,
+      "NormX": 0.76,
+      "NormY": 0.09,
+      "ScalePercent": 95,
+      "StyleMode": 2,
+      "OpacityPercent": 95,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 18,
+      "CustomAccentArgb": 0
+    }
+  ],
+  "Lyrics": {
+    "Preset": 2,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.28,
+    "NormY": 0.76,
+    "NormW": 0.44,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false
+  }
+}

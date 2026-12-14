@@ -1,0 +1,59 @@
+{
+  "Id": "pillars-of-creation",
+  "Name": "Pillars of Creation",
+  "Description": "Cosmic editorial typography with Moon-Phase sky clock and silver rim glass.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/pillars-creation.webp"
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 5,
+    "GlassBlurRadius": 22.0,
+    "AccentColorArgb": -2300172,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 0,
+      "NormX": 0.72,
+      "NormY": 0.09,
+      "ScalePercent": 110,
+      "StyleMode": 0,
+      "OpacityPercent": 90,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 22,
+      "CustomAccentArgb": 0
+    },
+    {
+      "Type": 3,
+      "NormX": 0.72,
+      "NormY": 0.27,
+      "ScalePercent": 95,
+      "StyleMode": 0,
+      "OpacityPercent": 90,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 22,
+      "CustomAccentArgb": 0
+    }
+  ],
+  "Lyrics": {
+    "Preset": 2,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.04,
+    "NormY": 0.75,
+    "NormW": 0.42,
+    "NormH": 0.13,
+    "ShowTranslation": false,
+    "ShowRomanization": false
+  }
+}

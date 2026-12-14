@@ -1,0 +1,70 @@
+{
+  "Id": "apex-circuit",
+  "Name": "Apex Circuit Telemetry",
+  "Description": "Carbon-fiber dark surface with precision pit-wall telemetry and crimson trim.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 3,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/apex-circuit.webp"
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 4,
+    "GlassBlurRadius": 14.0,
+    "AccentColorArgb": -1559482,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 9,
+      "NormX": 0.03,
+      "NormY": 0.09,
+      "ScalePercent": 102,
+      "StyleMode": 0,
+      "OpacityPercent": 96,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 16,
+      "CustomAccentArgb": -1559482
+    },
+    {
+      "Type": 8,
+      "NormX": 0.03,
+      "NormY": 0.3,
+      "ScalePercent": 98,
+      "StyleMode": 0,
+      "OpacityPercent": 95,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 16,
+      "CustomAccentArgb": 0
+    },
+    {
+      "Type": 20,
+      "NormX": 0.76,
+      "NormY": 0.09,
+      "ScalePercent": 112,
+      "StyleMode": 3,
+      "OpacityPercent": 100,
+      "GlassBlurOverride": 0,
+      "CornerRadiusDip": 16,
+      "CustomAccentArgb": 0
+    }
+  ],
+  "Lyrics": {
+    "Preset": 5,
+    "FloatingEnabled": false,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.25,
+    "NormY": 0.76,
+    "NormW": 0.5,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false
+  }
+}

@@ -1,0 +1,664 @@
+{
+  "version": "1.0.0",
+  "items": [
+    {
+      "id": "carina-cosmic-cliffs",
+      "name": "Carina Cosmic Cliffs",
+      "category": "Astronomy",
+      "tagline": "Warm nebula gold vista paired with minimal split-time clock and frosted glass lyrics.",
+      "credit": "NASA, ESA, CSA, and STScI \u2014 JWST NIRCam (Public Domain)",
+      "creditUrl": "https://science.nasa.gov/asset/webb/cosmic-cliffs-carina-nebula/",
+      "wallpaperPreview": "/wallpapers/carina-cliffs.webp",
+      "accentHex": "#F2A852",
+      "surfaceMode": "dark",
+      "shaderHint": "Warm Amber Glass",
+      "templateUrl": "/templates/carina-cosmic-cliffs.meniqtemplate",
+      "spec": {
+        "Id": "carina-cosmic-cliffs",
+        "Name": "Carina Cosmic Cliffs",
+        "Description": "Deep nebula gold vista with minimal clock, Moon phase, and floating glass lyrics.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/carina-cliffs.webp"
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 22.0,
+          "AccentColorArgb": -874414,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.04,
+            "NormY": 0.08,
+            "ScalePercent": 115,
+            "StyleMode": 3,
+            "OpacityPercent": 100,
+            "GlassBlurOverride": 0,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 14,
+            "NormX": 0.04,
+            "NormY": 0.74,
+            "ScalePercent": 96,
+            "StyleMode": 0,
+            "OpacityPercent": 92,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 22,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 0,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.27,
+          "NormY": 0.77,
+          "NormW": 0.46,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": true
+        }
+      }
+    },
+    {
+      "id": "phantom-galaxy-m74",
+      "name": "Phantom Galaxy (M74)",
+      "category": "Astronomy",
+      "tagline": "Grand-design spiral field framed by compact telemetry rings and Ambient Dream typography.",
+      "credit": "ESA/Webb, NASA & CSA, J. Lee and the PHANGS-JWST Team (CC BY 4.0)",
+      "creditUrl": "https://esawebb.org/images/potm2208a/",
+      "wallpaperPreview": "/wallpapers/phantom-m74.webp",
+      "accentHex": "#B68CFF",
+      "surfaceMode": "dark",
+      "shaderHint": "Deep Space Glass",
+      "templateUrl": "/templates/phantom-galaxy-m74.meniqtemplate",
+      "spec": {
+        "Id": "phantom-galaxy-m74",
+        "Name": "Phantom Galaxy (M74)",
+        "Description": "Spiral cosmic field with centered telemetry rings, deep translucent dock, and Ambient Dream lyrics.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/phantom-m74.webp"
+        },
+        "Notch": {
+          "Shape": 0,
+          "Theme": 0,
+          "GlassBlurRadius": 24.0,
+          "AccentColorArgb": -4813569,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 20,
+            "NormX": 0.04,
+            "NormY": 0.08,
+            "ScalePercent": 105,
+            "StyleMode": 3,
+            "OpacityPercent": 96,
+            "GlassBlurOverride": 0,
+            "CornerRadiusDip": 18,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 9,
+            "NormX": 0.77,
+            "NormY": 0.09,
+            "ScalePercent": 96,
+            "StyleMode": 0,
+            "OpacityPercent": 92,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 22,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 4,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 1,
+          "NormX": 0.25,
+          "NormY": 0.74,
+          "NormW": 0.5,
+          "NormH": 0.14,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      }
+    },
+    {
+      "id": "pillars-of-creation",
+      "name": "Pillars of Creation",
+      "category": "Astronomy",
+      "tagline": "Eagle Nebula spires paired with crisp Moon Phase sky readout and silver-rim glass.",
+      "credit": "NASA, ESA, CSA, STScI \u2014 JWST NIRCam (Public Domain)",
+      "creditUrl": "https://science.nasa.gov/asset/webb/pillars-of-creation-nircam-image/",
+      "wallpaperPreview": "/wallpapers/pillars-creation.webp",
+      "accentHex": "#DCE6F4",
+      "surfaceMode": "dark",
+      "shaderHint": "Silver Rim Glass",
+      "templateUrl": "/templates/pillars-of-creation.meniqtemplate",
+      "spec": {
+        "Id": "pillars-of-creation",
+        "Name": "Pillars of Creation",
+        "Description": "Cosmic editorial typography with Moon-Phase sky clock and silver rim glass.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/pillars-creation.webp"
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 5,
+          "GlassBlurRadius": 22.0,
+          "AccentColorArgb": -2300172,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.72,
+            "NormY": 0.09,
+            "ScalePercent": 110,
+            "StyleMode": 0,
+            "OpacityPercent": 90,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 22,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 3,
+            "NormX": 0.72,
+            "NormY": 0.27,
+            "ScalePercent": 95,
+            "StyleMode": 0,
+            "OpacityPercent": 90,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 22,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 2,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.04,
+          "NormY": 0.75,
+          "NormW": 0.42,
+          "NormH": 0.13,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      }
+    },
+    {
+      "id": "matchday-tunnel",
+      "name": "Matchday Tunnel",
+      "category": "Sports & Editorial",
+      "tagline": "Stadium floodlight horizon leaving clean negative space for poster typography and kinetic lyrics.",
+      "credit": "meniq Editorial Collection (Procedural Render)",
+      "creditUrl": "",
+      "wallpaperPreview": "/wallpapers/matchday-tunnel.webp",
+      "accentHex": "#2BE4EA",
+      "surfaceMode": "dark",
+      "shaderHint": "Electric Cyan Accent",
+      "templateUrl": "/templates/matchday-tunnel.meniqtemplate",
+      "spec": {
+        "Id": "matchday-tunnel",
+        "Name": "Matchday Tunnel",
+        "Description": "Floodlight stadium backdrop with condensed poster clock and Kinetic Pop lyrics.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/matchday-tunnel.webp"
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 4,
+          "GlassBlurRadius": 18.0,
+          "AccentColorArgb": -13900566,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 20,
+            "NormX": 0.04,
+            "NormY": 0.07,
+            "ScalePercent": 124,
+            "StyleMode": 3,
+            "OpacityPercent": 100,
+            "GlassBlurOverride": 0,
+            "CornerRadiusDip": 18,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 22,
+            "NormX": 0.04,
+            "NormY": 0.72,
+            "ScalePercent": 95,
+            "StyleMode": 0,
+            "OpacityPercent": 94,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 1,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.28,
+          "NormY": 0.76,
+          "NormW": 0.44,
+          "NormH": 0.13,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      }
+    },
+    {
+      "id": "apex-circuit",
+      "name": "Apex Circuit Telemetry",
+      "category": "Sports & Editorial",
+      "tagline": "Carbon-ceramic weave with pit-wall CPU/RAM telemetry gauges and razor-sharp crimson trim.",
+      "credit": "meniq Motorsport Studio (Procedural Render)",
+      "creditUrl": "",
+      "wallpaperPreview": "/wallpapers/apex-circuit.webp",
+      "accentHex": "#E83446",
+      "surfaceMode": "dark",
+      "shaderHint": "Carbon Procedural + Pit Telemetry",
+      "templateUrl": "/templates/apex-circuit.meniqtemplate",
+      "spec": {
+        "Id": "apex-circuit",
+        "Name": "Apex Circuit Telemetry",
+        "Description": "Carbon-fiber dark surface with precision pit-wall telemetry and crimson trim.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 3,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/apex-circuit.webp"
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 4,
+          "GlassBlurRadius": 14.0,
+          "AccentColorArgb": -1559482,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 9,
+            "NormX": 0.03,
+            "NormY": 0.09,
+            "ScalePercent": 102,
+            "StyleMode": 0,
+            "OpacityPercent": 96,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 16,
+            "CustomAccentArgb": -1559482
+          },
+          {
+            "Type": 8,
+            "NormX": 0.03,
+            "NormY": 0.3,
+            "ScalePercent": 98,
+            "StyleMode": 0,
+            "OpacityPercent": 95,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 16,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 20,
+            "NormX": 0.76,
+            "NormY": 0.09,
+            "ScalePercent": 112,
+            "StyleMode": 3,
+            "OpacityPercent": 100,
+            "GlassBlurOverride": 0,
+            "CornerRadiusDip": 16,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 5,
+          "FloatingEnabled": false,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.25,
+          "NormY": 0.76,
+          "NormW": 0.5,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      }
+    },
+    {
+      "id": "court-night",
+      "name": "Court Night Minimal",
+      "category": "Sports & Editorial",
+      "tagline": "Warm keylight horizon paired with a corner Focus countdown and tactile Vinyl player card.",
+      "credit": "meniq Athletic Minimal (Procedural Render)",
+      "creditUrl": "",
+      "wallpaperPreview": "/wallpapers/court-night.webp",
+      "accentHex": "#FF8838",
+      "surfaceMode": "dark",
+      "shaderHint": "Warm Amber Rim",
+      "templateUrl": "/templates/court-night.meniqtemplate",
+      "spec": {
+        "Id": "court-night",
+        "Name": "Court Night Minimal",
+        "Description": "High-contrast athletic minimalism with corner focus timer and vinyl player card.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/court-night.webp"
+        },
+        "Notch": {
+          "Shape": 0,
+          "Theme": 3,
+          "GlassBlurRadius": 18.0,
+          "AccentColorArgb": -30664,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 8,
+            "NormX": 0.76,
+            "NormY": 0.09,
+            "ScalePercent": 104,
+            "StyleMode": 0,
+            "OpacityPercent": 94,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 22,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 21,
+            "NormX": 0.04,
+            "NormY": 0.67,
+            "ScalePercent": 102,
+            "StyleMode": 0,
+            "OpacityPercent": 96,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 24,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 6,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.28,
+          "NormY": 0.76,
+          "NormW": 0.44,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      }
+    },
+    {
+      "id": "obsidian-meniscus",
+      "name": "Obsidian Meniscus",
+      "category": "Music & Shaders",
+      "tagline": "Signature meniq default: live Obsidian Mesh shader, Liquid Glass notch, and Apple-grade lyrics.",
+      "credit": "meniq Signature Live Shader (0 KB Asset)",
+      "creditUrl": "",
+      "wallpaperPreview": "/wallpapers/obsidian-meniscus.webp",
+      "accentHex": "#2BE4EA",
+      "surfaceMode": "dark",
+      "shaderHint": "Live Obsidian Mesh Shader",
+      "templateUrl": "/templates/obsidian-meniscus.meniqtemplate",
+      "spec": {
+        "Id": "obsidian-meniscus",
+        "Name": "Obsidian Meniscus",
+        "Description": "Signature meniq setup with live Obsidian Mesh shader, Liquid Glass notch, and synced lyrics.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 2,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": ""
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 22.0,
+          "AccentColorArgb": -13900566,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.04,
+            "NormY": 0.08,
+            "ScalePercent": 108,
+            "StyleMode": 3,
+            "OpacityPercent": 100,
+            "GlassBlurOverride": 0,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 21,
+            "NormX": 0.75,
+            "NormY": 0.66,
+            "ScalePercent": 98,
+            "StyleMode": 0,
+            "OpacityPercent": 94,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 24,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 0,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 2,
+          "NormX": 0.04,
+          "NormY": 0.72,
+          "NormW": 0.48,
+          "NormH": 0.16,
+          "ShowTranslation": false,
+          "ShowRomanization": true
+        }
+      }
+    },
+    {
+      "id": "tokyo-midnight-rain",
+      "name": "Tokyo Midnight Rain",
+      "category": "Music & Shaders",
+      "tagline": "Nocturnal bokeh rain haze with Retro CRT phosphor lyrics and adaptive album art glow.",
+      "credit": "meniq Night Ambient Studio (Procedural Render)",
+      "creditUrl": "",
+      "wallpaperPreview": "/wallpapers/tokyo-midnight.webp",
+      "accentHex": "#F04E98",
+      "surfaceMode": "dark",
+      "shaderHint": "Retro CRT + Adaptive Chameleon",
+      "templateUrl": "/templates/tokyo-midnight-rain.meniqtemplate",
+      "spec": {
+        "Id": "tokyo-midnight-rain",
+        "Name": "Tokyo Midnight Rain",
+        "Description": "Deep nocturnal glass with Retro CRT synced lyrics and ambient vinyl card.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/tokyo-midnight.webp"
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 1,
+          "GlassBlurRadius": 22.0,
+          "AccentColorArgb": -1028456,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 14,
+            "NormX": 0.04,
+            "NormY": 0.72,
+            "ScalePercent": 100,
+            "StyleMode": 0,
+            "OpacityPercent": 94,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 22,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 8,
+            "NormX": 0.77,
+            "NormY": 0.09,
+            "ScalePercent": 95,
+            "StyleMode": 0,
+            "OpacityPercent": 92,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 22,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 3,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 1,
+          "NormX": 0.24,
+          "NormY": 0.36,
+          "NormW": 0.52,
+          "NormH": 0.24,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      }
+    },
+    {
+      "id": "alabaster-studio",
+      "name": "Alabaster Studio",
+      "category": "Minimal & Glass",
+      "tagline": "Swiss light architectural matte paper with crisp PureWhite glass and Editorial Minimal cadence.",
+      "credit": "meniq Swiss Grid System (Procedural Render)",
+      "creditUrl": "",
+      "wallpaperPreview": "/wallpapers/alabaster-studio.webp",
+      "accentHex": "#1F2937",
+      "surfaceMode": "light",
+      "shaderHint": "Light Frosted Paper",
+      "templateUrl": "/templates/alabaster-studio.meniqtemplate",
+      "spec": {
+        "Id": "alabaster-studio",
+        "Name": "Alabaster Studio",
+        "Description": "Matte alabaster light setup with Swiss clock typography and Editorial Minimal lyrics.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/alabaster-studio.webp"
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 6,
+          "GlassBlurRadius": 20.0,
+          "AccentColorArgb": -14735049,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.05,
+            "NormY": 0.09,
+            "ScalePercent": 110,
+            "StyleMode": 2,
+            "OpacityPercent": 95,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 18,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 4,
+            "NormX": 0.76,
+            "NormY": 0.09,
+            "ScalePercent": 95,
+            "StyleMode": 2,
+            "OpacityPercent": 95,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 18,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 2,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.28,
+          "NormY": 0.76,
+          "NormW": 0.44,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      }
+    }
+  ]
+}

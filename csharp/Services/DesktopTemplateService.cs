@@ -570,6 +570,37 @@ namespace OpenPixel.Services
                     if (string.IsNullOrWhiteSpace(chosen.Id)) chosen.Id = SanitizeSlug(chosen.Name);
 
                     string safeDir = ConfigManager.GetTemplatesDirectory(state.Settings);
+                    string hubRoot = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
+                    if (chosen.Wallpaper != null && chosen.Wallpaper.ProceduralTheme <= 0 && !string.IsNullOrWhiteSpace(chosen.Wallpaper.CustomWallpaperPath))
+                    {
+                        string wpRef = chosen.Wallpaper.CustomWallpaperPath.Trim();
+                        string resolvedUrl = wpRef.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || wpRef.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                            ? wpRef
+                            : (wpRef.StartsWith("/", StringComparison.Ordinal) ? hubRoot + wpRef : "");
+                        if (!string.IsNullOrWhiteSpace(resolvedUrl))
+                        {
+                            try
+                            {
+                                string wpDir = Path.Combine(safeDir, "Wallpapers");
+                                Directory.CreateDirectory(wpDir);
+                                string ext = Path.GetExtension(new Uri(resolvedUrl).AbsolutePath);
+                                if (string.IsNullOrWhiteSpace(ext) || ext.Length > 5) ext = ".webp";
+                                string localWp = Path.Combine(wpDir, SanitizeSlug(chosen.Id) + ext);
+                                if (!File.Exists(localWp))
+                                {
+                                    using var wpHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+                                    wpHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "meniq/1.0");
+                                    byte[] imgBytes = await wpHttp.GetByteArrayAsync(resolvedUrl).ConfigureAwait(false);
+                                    if (imgBytes != null && imgBytes.Length > 1024)
+                                        File.WriteAllBytes(localWp, imgBytes);
+                                }
+                                if (File.Exists(localWp))
+                                    chosen.Wallpaper.CustomWallpaperPath = localWp;
+                            }
+                            catch { }
+                        }
+                    }
+
                     string savedFile = Path.Combine(safeDir, SanitizeSlug(chosen.Name) + ".meniqtemplate");
                     try { File.WriteAllText(savedFile, JsonSerializer.Serialize(chosen, JsonOpts), Encoding.UTF8); } catch { }
 
