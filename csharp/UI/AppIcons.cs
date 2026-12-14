@@ -7,6 +7,9 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using SkiaSharp;
 
 namespace OpenPixel.UI
 {
@@ -86,6 +89,7 @@ namespace OpenPixel.UI
         private static extern bool DeleteObject(IntPtr hObject);
 
         [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr hIcon);
+        [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hWnd);
         [DllImport("user32.dll")] private static extern IntPtr SendMessageW(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")] private static extern IntPtr GetClassLongPtrW(IntPtr hWnd, int nIndex);
 
@@ -108,10 +112,253 @@ namespace OpenPixel.UI
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
 
-        private static readonly Dictionary<string, Bitmap> Cache = new(StringComparer.OrdinalIgnoreCase);
-        private static readonly Dictionary<IntPtr, (Bitmap Icon, long CachedMs)> WindowIconCache = new();
-        private static readonly Dictionary<IntPtr, Bitmap> UwpHwndCache = new();
+        private const int MaxCacheEntries = 160;
+        private const long MissRetryMs = 30_000;
+
+        private sealed class LruIconEntry
+        {
+            public string Key = "";
+            public Bitmap Icon;
+            public SKImage SkIcon;
+            public long CachedMs;
+            public LinkedListNode<string> LruNode;
+        }
+
+        private static readonly Dictionary<string, LruIconEntry> LruCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly LinkedList<string> LruOrder = new();
+        private static readonly List<(Bitmap Bmp, SKImage Sk, long RetiredMs)> RetiredIcons = new();
+        private static readonly HashSet<string> PendingPreloadKeys = new(StringComparer.OrdinalIgnoreCase);
         private static readonly object Sync = new();
+
+        private static void RetireEntryLocked(LruIconEntry entry, long nowMs)
+        {
+            if (entry == null) return;
+            if (entry.Icon != null || entry.SkIcon != null)
+                RetiredIcons.Add((entry.Icon, entry.SkIcon, nowMs));
+        }
+
+        private static void DrainRetiredLocked(long nowMs, bool forceAll = false)
+        {
+            for (int i = RetiredIcons.Count - 1; i >= 0; --i)
+            {
+                if (forceAll || (nowMs - RetiredIcons[i].RetiredMs) >= 6000)
+                {
+                    try { RetiredIcons[i].Sk?.Dispose(); } catch { }
+                    try { RetiredIcons[i].Bmp?.Dispose(); } catch { }
+                    RetiredIcons.RemoveAt(i);
+                }
+            }
+        }
+
+        private static bool TryGetCachedLocked(string key, out Bitmap bmp)
+        {
+            bmp = null;
+            if (string.IsNullOrEmpty(key) || !LruCache.TryGetValue(key, out var entry)) return false;
+            long now = Environment.TickCount64;
+            if (entry.Icon == null && (now - entry.CachedMs) >= MissRetryMs)
+                return false;
+            if (entry.LruNode != null)
+            {
+                LruOrder.Remove(entry.LruNode);
+                LruOrder.AddFirst(entry.LruNode);
+            }
+            bmp = entry.Icon;
+            return true;
+        }
+
+        private static void PutCacheLocked(string key, Bitmap bmp)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            long now = Environment.TickCount64;
+            DrainRetiredLocked(now);
+            if (LruCache.TryGetValue(key, out var existing))
+            {
+                if (!ReferenceEquals(existing.Icon, bmp))
+                {
+                    RetireEntryLocked(existing, now);
+                    existing.Icon = bmp;
+                    existing.SkIcon = null;
+                }
+                existing.CachedMs = now;
+                if (existing.LruNode != null)
+                {
+                    LruOrder.Remove(existing.LruNode);
+                    LruOrder.AddFirst(existing.LruNode);
+                }
+                return;
+            }
+
+            while (LruCache.Count >= MaxCacheEntries && LruOrder.Last != null)
+            {
+                string evictKey = LruOrder.Last.Value;
+                LruOrder.RemoveLast();
+                if (LruCache.TryGetValue(evictKey, out var evicted))
+                {
+                    LruCache.Remove(evictKey);
+                    RetireEntryLocked(evicted, now);
+                }
+            }
+
+            var node = LruOrder.AddFirst(key);
+            LruCache[key] = new LruIconEntry
+            {
+                Key = key,
+                Icon = bmp,
+                CachedMs = now,
+                LruNode = node
+            };
+        }
+
+        private static void PruneDeadWindowEntriesLocked()
+        {
+            if (LruCache.Count < 48) return;
+            var toRemove = new List<string>();
+            foreach (var kv in LruCache)
+            {
+                if (!kv.Key.StartsWith("win:", StringComparison.Ordinal) &&
+                    !kv.Key.StartsWith("uwphwnd:", StringComparison.Ordinal))
+                    continue;
+                int colon = kv.Key.IndexOf(':');
+                if (colon > 0 && long.TryParse(kv.Key.AsSpan(colon + 1), out long rawHwnd))
+                {
+                    if (!IsWindow(new IntPtr(rawHwnd)))
+                        toRemove.Add(kv.Key);
+                }
+            }
+            long now = Environment.TickCount64;
+            foreach (string k in toRemove)
+            {
+                if (LruCache.TryGetValue(k, out var e))
+                {
+                    if (e.LruNode != null) LruOrder.Remove(e.LruNode);
+                    LruCache.Remove(k);
+                    RetireEntryLocked(e, now);
+                }
+            }
+        }
+
+        private static string GetPrimaryTaskbarKey(TaskbarApp app)
+        {
+            if (app == null) return "";
+            if (!string.IsNullOrWhiteSpace(app.AppUserModelId))
+                return "aumid:" + app.AppUserModelId.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(app.LaunchPath))
+                return "sc:" + app.LaunchPath.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(app.ExePath))
+                return "sc:" + app.ExePath.Trim().ToLowerInvariant();
+            if (app.Window != IntPtr.Zero)
+                return "win:" + app.Window.ToInt64();
+            return "";
+        }
+
+        /// <summary>
+        /// Lock-fast UI-thread lookup: returns a cached Bitmap in O(1) without ever running
+        /// COM, Shell, disk I/O, or cross-process SendMessageW on the UI render thread.
+        /// </summary>
+        public static Bitmap ForTaskbarAppCached(TaskbarApp app, Action onLoaded = null)
+        {
+            if (app == null) return null;
+            string key = GetPrimaryTaskbarKey(app);
+            if (string.IsNullOrEmpty(key)) return null;
+
+            lock (Sync)
+            {
+                if (TryGetCachedLocked(key, out Bitmap hit))
+                    return hit;
+                if (!string.IsNullOrWhiteSpace(app.ExePath) && TryGetCachedLocked("sc:" + app.ExePath.Trim().ToLowerInvariant(), out Bitmap exeHit))
+                    return exeHit;
+                if (app.Window != IntPtr.Zero && TryGetCachedLocked("win:" + app.Window.ToInt64(), out Bitmap winHit))
+                    return winHit;
+                if (!PendingPreloadKeys.Add(key))
+                    return null;
+            }
+
+            Task.Run(() =>
+            {
+                try
+                {
+                    Bitmap extracted = ForTaskbarApp(app);
+                    lock (Sync)
+                    {
+                        if (extracted != null)
+                            PutCacheLocked(key, extracted);
+                    }
+                    if (extracted != null) onLoaded?.Invoke();
+                }
+                catch { }
+                finally
+                {
+                    lock (Sync) { PendingPreloadKeys.Remove(key); }
+                }
+            });
+            return null;
+        }
+
+        public static void QueuePreload(IReadOnlyList<TaskbarApp> apps, Action onAnyLoaded = null)
+        {
+            if (apps == null || apps.Count == 0) return;
+            var snapshot = new List<TaskbarApp>(apps.Count);
+            lock (Sync)
+            {
+                for (int i = 0; i < apps.Count; ++i)
+                {
+                    TaskbarApp a = apps[i];
+                    if (a == null) continue;
+                    string key = GetPrimaryTaskbarKey(a);
+                    if (string.IsNullOrEmpty(key)) continue;
+                    if (TryGetCachedLocked(key, out _)) continue;
+                    if (PendingPreloadKeys.Add(key))
+                        snapshot.Add(a);
+                }
+            }
+            if (snapshot.Count == 0) return;
+
+            Task.Run(() =>
+            {
+                bool anyLoaded = false;
+                try
+                {
+                    foreach (TaskbarApp a in snapshot)
+                    {
+                        string key = GetPrimaryTaskbarKey(a);
+                        try
+                        {
+                            Bitmap bmp = ForTaskbarApp(a);
+                            lock (Sync)
+                            {
+                                if (bmp != null)
+                                {
+                                    PutCacheLocked(key, bmp);
+                                    anyLoaded = true;
+                                }
+                            }
+                        }
+                        catch { }
+                        finally
+                        {
+                            lock (Sync) { PendingPreloadKeys.Remove(key); }
+                        }
+                    }
+                }
+                finally
+                {
+                    if (anyLoaded) onAnyLoaded?.Invoke();
+                }
+            });
+        }
+
+        public static void Shutdown()
+        {
+            lock (Sync)
+            {
+                foreach (var kv in LruCache)
+                    RetireEntryLocked(kv.Value, 0);
+                LruCache.Clear();
+                LruOrder.Clear();
+                PendingPreloadKeys.Clear();
+                DrainRetiredLocked(0, forceAll: true);
+            }
+        }
 
         public static Bitmap ForTaskbarApp(TaskbarApp app)
         {
@@ -139,10 +386,10 @@ namespace OpenPixel.UI
         public static Bitmap ForAumid(string aumid, string exePath = "")
         {
             if (string.IsNullOrWhiteSpace(aumid)) return null;
-            string cacheKey = "aumid:" + aumid;
+            string cacheKey = "aumid:" + aumid.Trim().ToLowerInvariant();
             lock (Sync)
             {
-                if (Cache.TryGetValue(cacheKey, out Bitmap cached)) return cached;
+                if (TryGetCachedLocked(cacheKey, out Bitmap cached)) return cached;
             }
 
             // Try high-DPI shell AppsFolder factory first (resolves Store, MSIX, UWP, PWA plates natively)
@@ -156,17 +403,9 @@ namespace OpenPixel.UI
                 bmp = TryExtractAppxLogoFromAumid(aumid);
             }
 
-            if (bmp != null)
+            lock (Sync)
             {
-                lock (Sync)
-                {
-                    if (Cache.Count > 128)
-                    {
-                        foreach (Bitmap b in Cache.Values) b?.Dispose();
-                        Cache.Clear();
-                    }
-                    Cache[cacheKey] = bmp;
-                }
+                PutCacheLocked(cacheKey, bmp);
             }
             return bmp;
         }
@@ -174,33 +413,30 @@ namespace OpenPixel.UI
         public static Bitmap ForShortcut(string shortcutOrExePath)
         {
             if (string.IsNullOrWhiteSpace(shortcutOrExePath)) return null;
+            string cacheKey = "sc:" + shortcutOrExePath.Trim().ToLowerInvariant();
             lock (Sync)
             {
-                if (Cache.TryGetValue(shortcutOrExePath, out Bitmap cached)) return cached;
+                if (TryGetCachedLocked(cacheKey, out Bitmap cached)) return cached;
             }
 
             Bitmap bitmap = ExtractFromShell(shortcutOrExePath);
             lock (Sync)
             {
-                if (Cache.Count > 128)
-                {
-                    foreach (Bitmap b in Cache.Values) b?.Dispose();
-                    Cache.Clear();
-                }
-                Cache[shortcutOrExePath] = bitmap;
+                PutCacheLocked(cacheKey, bitmap);
             }
             return bitmap;
         }
 
         public static Bitmap ForWindow(IntPtr hwnd)
         {
-            if (hwnd == IntPtr.Zero) return null;
-            long now = Environment.TickCount64;
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return null;
+            string key = "win:" + hwnd.ToInt64();
             lock (Sync)
             {
-                if (WindowIconCache.TryGetValue(hwnd, out var cached) && (now - cached.CachedMs) < 5000)
-                    return cached.Icon;
+                PruneDeadWindowEntriesLocked();
+                if (TryGetCachedLocked(key, out Bitmap cached)) return cached;
             }
+
             Bitmap result = null;
             try
             {
@@ -223,17 +459,17 @@ namespace OpenPixel.UI
             catch { }
             lock (Sync)
             {
-                if (WindowIconCache.Count > 128) WindowIconCache.Clear();
-                WindowIconCache[hwnd] = (result, now);
+                PutCacheLocked(key, result);
             }
             return result;
         }
 
         private static Bitmap TryExtractUwpWindowIcon(IntPtr hwnd)
         {
+            string key = "uwphwnd:" + hwnd.ToInt64();
             lock (Sync)
             {
-                if (UwpHwndCache.TryGetValue(hwnd, out Bitmap cached)) return cached;
+                if (TryGetCachedLocked(key, out Bitmap cached)) return cached;
             }
 
             try
@@ -266,11 +502,7 @@ namespace OpenPixel.UI
 
                 if (bmp != null)
                 {
-                    lock (Sync)
-                    {
-                        if (UwpHwndCache.Count > 64) UwpHwndCache.Clear();
-                        UwpHwndCache[hwnd] = bmp;
-                    }
+                    lock (Sync) { PutCacheLocked(key, bmp); }
                 }
                 return bmp;
             }
@@ -510,14 +742,19 @@ namespace OpenPixel.UI
                 Type t = Type.GetTypeFromProgID("WScript.Shell");
                 if (t == null) return path;
                 dynamic shell = Activator.CreateInstance(t);
+                dynamic sc = null;
                 try
                 {
-                    dynamic sc = shell.CreateShortcut(path);
+                    sc = shell.CreateShortcut(path);
                     string target = (string)sc.TargetPath;
                     if (!string.IsNullOrWhiteSpace(target) && File.Exists(target))
                         return target;
                 }
-                finally { try { Marshal.ReleaseComObject(shell); } catch { } }
+                finally
+                {
+                    if (sc != null) try { Marshal.ReleaseComObject(sc); } catch { }
+                    if (shell != null) try { Marshal.ReleaseComObject(shell); } catch { }
+                }
             }
             catch { }
             return path;

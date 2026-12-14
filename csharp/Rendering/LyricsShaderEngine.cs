@@ -234,6 +234,14 @@ half4 main(float2 fragCoord) {
         private int _halfW, _halfH;
         private SKSurface _postSceneSurf;
         private int _postW, _postH;
+        private readonly SKPaint _fluidPaint = new();
+        private readonly SKPaint _fogPaint = new() { BlendMode = SKBlendMode.Screen };
+        private readonly SKPaint _darkVeilPaint = new() { Color = new SKColor(6, 7, 11, 108) };
+        private readonly SKPaint _fallbackBgPaint = new();
+        private readonly SKPaint _fallbackOrbPaint = new() { BlendMode = SKBlendMode.Screen };
+        private readonly SKPaint _postPaint = new();
+        private readonly SKPaint _scanlinePaint = new();
+        private static readonly SKSamplingOptions LinearSampling = new(SKFilterMode.Linear);
 
         private static void EnsureEffectsCompiled()
         {
@@ -394,12 +402,13 @@ half4 main(float2 fragCoord) {
                     using SKShader sh = _fluidEffect.ToShader(uniforms);
                     if (sh != null)
                     {
-                        using var p = new SKPaint { Shader = sh };
-                        hc.DrawRect(0, 0, _halfW, _halfH, p);
+                        _fluidPaint.Shader = sh;
+                        hc.DrawRect(0, 0, _halfW, _halfH, _fluidPaint);
+                        _fluidPaint.Shader = null;
                         usedFluidSksl = true;
                     }
                 }
-                catch { usedFluidSksl = false; }
+                catch { _fluidPaint.Shader = null; usedFluidSksl = false; }
             }
 
             if (!usedFluidSksl)
@@ -418,27 +427,30 @@ half4 main(float2 fragCoord) {
                     using SKShader fSh = _fogEffect.ToShader(fUniforms);
                     if (fSh != null)
                     {
-                        using var fp = new SKPaint { Shader = fSh, BlendMode = SKBlendMode.Screen };
-                        hc.DrawRect(0, 0, _halfW, _halfH, fp);
+                        _fogPaint.Shader = fSh;
+                        hc.DrawRect(0, 0, _halfW, _halfH, _fogPaint);
+                        _fogPaint.Shader = null;
                     }
                 }
-                catch { }
+                catch { _fogPaint.Shader = null; }
             }
 
             half.Flush();
             using SKImage bgImg = half.Snapshot();
-            canvas.DrawImage(bgImg, new SKRect(0, 0, w, h), new SKSamplingOptions(SKFilterMode.Linear));
-            using var darkVeil = new SKPaint { Color = new SKColor(6, 7, 11, 108) };
-            canvas.DrawRect(0, 0, w, h, darkVeil);
+            canvas.DrawImage(bgImg, new SKRect(0, 0, w, h), LinearSampling);
+            canvas.DrawRect(0, 0, w, h, _darkVeilPaint);
         }
 
-        private static void DrawFallbackOrbs(SKCanvas c, float w, float h, float t, float beat, SKColor dom, SKColor sec, SKColor third)
+        private void DrawFallbackOrbs(SKCanvas c, float w, float h, float t, float beat, SKColor dom, SKColor sec, SKColor third)
         {
             c.Clear(new SKColor(9, 10, 16, 255));
             using (var bg = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(w, h),
                 new[] { dom.WithAlpha(185), sec.WithAlpha(175) }, SKShaderTileMode.Clamp))
-            using (var bp = new SKPaint { Shader = bg })
-                c.DrawRect(0, 0, w, h, bp);
+            {
+                _fallbackBgPaint.Shader = bg;
+                c.DrawRect(0, 0, w, h, _fallbackBgPaint);
+                _fallbackBgPaint.Shader = null;
+            }
 
             float pulse = 1.0f + beat * 0.14f;
             void Orb(float nx, float ny, float radFrac, SKColor col, byte alpha)
@@ -446,8 +458,9 @@ half4 main(float2 fragCoord) {
                 float r = MathF.Max(w, h) * radFrac * pulse;
                 var pt = new SKPoint(w * nx, h * ny);
                 using var sh = SKShader.CreateRadialGradient(pt, r, new[] { col.WithAlpha(alpha), col.WithAlpha(0) }, SKShaderTileMode.Clamp);
-                using var op = new SKPaint { Shader = sh, BlendMode = SKBlendMode.Screen };
-                c.DrawCircle(pt, r, op);
+                _fallbackOrbPaint.Shader = sh;
+                c.DrawCircle(pt, r, _fallbackOrbPaint);
+                _fallbackOrbPaint.Shader = null;
             }
             Orb(0.24f + 0.18f * MathF.Sin(t * 0.42f), 0.28f + 0.16f * MathF.Cos(t * 0.33f), 0.55f, dom, 155);
             Orb(0.76f + 0.16f * MathF.Cos(t * 0.37f), 0.72f + 0.16f * MathF.Sin(t * 0.29f), 0.52f, sec, 145);
@@ -486,27 +499,28 @@ half4 main(float2 fragCoord) {
                     uniforms["u_chromatic"] = cfg.Preset == LyricsPresetId.KineticPop ? 0.55f : 0.0f;
 
                     using var children = new SKRuntimeEffectChildren(_retroEffect);
-                    using SKShader imgShader = srcImg.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear));
+                    using SKShader imgShader = srcImg.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, LinearSampling);
                     children["u_input"] = imgShader;
 
                     using SKShader postSh = _retroEffect.ToShader(uniforms, children);
                     if (postSh != null)
                     {
-                        using var p = new SKPaint { Shader = postSh };
-                        targetCanvas.DrawRect(0, 0, w, h, p);
+                        _postPaint.Shader = postSh;
+                        targetCanvas.DrawRect(0, 0, w, h, _postPaint);
+                        _postPaint.Shader = null;
                         return;
                     }
                 }
-                catch { }
+                catch { _postPaint.Shader = null; }
             }
 
             targetCanvas.DrawImage(srcImg, 0, 0, SKSamplingOptions.Default);
             if (cfg.CrtEnabled && cfg.CrtScanlines > 0.05f)
             {
                 byte alpha = (byte)Math.Clamp((int)(cfg.CrtScanlines * 58), 8, 90);
-                using var sp = new SKPaint { Color = new SKColor(0, 0, 0, alpha) };
+                _scanlinePaint.Color = new SKColor(0, 0, 0, alpha);
                 for (int y = 0; y < h; y += 3)
-                    targetCanvas.DrawRect(0, y, w, 1, sp);
+                    targetCanvas.DrawRect(0, y, w, 1, _scanlinePaint);
             }
         }
 
@@ -516,6 +530,13 @@ half4 main(float2 fragCoord) {
             _halfShaderSurf = null;
             _postSceneSurf?.Dispose();
             _postSceneSurf = null;
+            _fluidPaint.Dispose();
+            _fogPaint.Dispose();
+            _darkVeilPaint.Dispose();
+            _fallbackBgPaint.Dispose();
+            _fallbackOrbPaint.Dispose();
+            _postPaint.Dispose();
+            _scanlinePaint.Dispose();
         }
     }
 }

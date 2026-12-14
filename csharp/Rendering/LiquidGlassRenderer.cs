@@ -65,6 +65,29 @@ namespace OpenPixel.Rendering
         private readonly SolidBrush _paintBrush = new(Color.White);
         private readonly Pen _paintPen = new(Color.White, 1.0f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         private readonly GraphicsPath _shapePath = new();
+        private readonly SKPathBuilder _reusableInvMaskBuilder = new();
+        private readonly SKPaint _maskDstOutPaint = new()
+        {
+            Color = SKColors.White,
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill,
+            BlendMode = SKBlendMode.DstOut
+        };
+        private readonly SKPaint _rimStrokePaint = new()
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeCap = SKStrokeCap.Round,
+            StrokeJoin = SKStrokeJoin.Round
+        };
+        private SKShader _cachedRimShader;
+        private SKColor _cachedRimTopCol;
+        private SKColor _cachedRimBotCol;
+        private float _cachedRimTopY = float.NaN;
+        private float _cachedRimBotY = float.NaN;
+        private SKColorFilter _albumSatFilter;
+        private SKImageFilter _albumBlurFilter;
+        private SKPaint _albumBlurPaint;
 
         public float DpiScale => _dpiScale;
         public Graphics G => _g;
@@ -196,15 +219,11 @@ namespace OpenPixel.Rendering
                 // Invert the path and erase everything outside it with DstOut (dst * (1 - srcA)).
                 // Pixels outside become 0x00000000 (no box!), pixels inside stay untouched, and
                 // boundary pixels get exact 256-level sub-pixel antialiasing.
-                using var invPath = new SKPath(dipPath) { FillType = SKPathFillType.InverseWinding };
-                using var paint = new SKPaint
-                {
-                    Color = SKColors.White,
-                    IsAntialias = true,
-                    Style = SKPaintStyle.Fill,
-                    BlendMode = SKBlendMode.DstOut
-                };
-                canvas.DrawPath(invPath, paint);
+                _reusableInvMaskBuilder.Reset();
+                _reusableInvMaskBuilder.AddPath(dipPath);
+                _reusableInvMaskBuilder.FillType = SKPathFillType.InverseWinding;
+                using SKPath invPath = _reusableInvMaskBuilder.Detach();
+                canvas.DrawPath(invPath, _maskDstOutPaint);
                 canvas.Restore();
                 canvas.Flush();
             }
@@ -226,21 +245,23 @@ namespace OpenPixel.Rendering
                 canvas.Scale(_dpiScale, _dpiScale);
                 var skTop = new SKColor(topColor.R, topColor.G, topColor.B, topColor.A);
                 var skBot = new SKColor(bottomColor.R, bottomColor.G, bottomColor.B, bottomColor.A);
-                using var shader = SKShader.CreateLinearGradient(
-                    new SKPoint(0, gradTopY),
-                    new SKPoint(0, gradBottomY),
-                    new[] { skTop, skBot },
-                    SKShaderTileMode.Clamp);
-                using var paint = new SKPaint
+                if (_cachedRimShader == null || _cachedRimTopCol != skTop || _cachedRimBotCol != skBot ||
+                    MathF.Abs(_cachedRimTopY - gradTopY) > 0.05f || MathF.Abs(_cachedRimBotY - gradBottomY) > 0.05f)
                 {
-                    Shader = shader,
-                    IsAntialias = true,
-                    Style = SKPaintStyle.Stroke,
-                    StrokeWidth = strokeWidth,
-                    StrokeCap = SKStrokeCap.Round,
-                    StrokeJoin = SKStrokeJoin.Round
-                };
-                canvas.DrawPath(dipPath, paint);
+                    _cachedRimShader?.Dispose();
+                    _cachedRimShader = SKShader.CreateLinearGradient(
+                        new SKPoint(0, gradTopY),
+                        new SKPoint(0, gradBottomY),
+                        new[] { skTop, skBot },
+                        SKShaderTileMode.Clamp);
+                    _cachedRimTopCol = skTop;
+                    _cachedRimBotCol = skBot;
+                    _cachedRimTopY = gradTopY;
+                    _cachedRimBotY = gradBottomY;
+                }
+                _rimStrokePaint.Shader = _cachedRimShader;
+                _rimStrokePaint.StrokeWidth = strokeWidth;
+                canvas.DrawPath(dipPath, _rimStrokePaint);
                 canvas.Restore();
                 canvas.Flush();
             }
@@ -655,19 +676,21 @@ namespace OpenPixel.Rendering
                     var info = new SkiaSharp.SKImageInfo(sz, sz, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul);
                     using var skRaw = SkiaSharp.SKImage.FromPixels(info, srcBd.Scan0, srcBd.Stride);
                     using var skSurf = SkiaSharp.SKSurface.Create(info, dstBd.Scan0, dstBd.Stride);
-                    // saturate(1.7) + smooth Gaussian blur matching the reference island.js
-                    float[] sat17 =
+                    if (_albumBlurPaint == null)
                     {
-                        1.55f, -0.50f, -0.05f, 0f, 0f,
-                       -0.15f,  1.20f, -0.05f, 0f, 0f,
-                       -0.15f, -0.50f,  1.65f, 0f, 0f,
-                        0f,     0f,     0f,    1f, 0f
-                    };
-                    using var cf = SkiaSharp.SKColorFilter.CreateColorMatrix(sat17);
-                    using var bf = SkiaSharp.SKImageFilter.CreateBlur(9.5f, 9.5f);
-                    using var p = new SkiaSharp.SKPaint { ColorFilter = cf, ImageFilter = bf };
+                        float[] sat17 =
+                        {
+                            1.55f, -0.50f, -0.05f, 0f, 0f,
+                           -0.15f,  1.20f, -0.05f, 0f, 0f,
+                           -0.15f, -0.50f,  1.65f, 0f, 0f,
+                            0f,     0f,     0f,    1f, 0f
+                        };
+                        _albumSatFilter = SkiaSharp.SKColorFilter.CreateColorMatrix(sat17);
+                        _albumBlurFilter = SkiaSharp.SKImageFilter.CreateBlur(9.5f, 9.5f);
+                        _albumBlurPaint = new SkiaSharp.SKPaint { ColorFilter = _albumSatFilter, ImageFilter = _albumBlurFilter };
+                    }
                     skSurf.Canvas.Clear(SkiaSharp.SKColors.Black);
-                    skSurf.Canvas.DrawImage(skRaw, 0, 0, p);
+                    skSurf.Canvas.DrawImage(skRaw, 0, 0, SkiaSharp.SKSamplingOptions.Default, _albumBlurPaint);
                     skSurf.Flush();
                 }
                 finally
@@ -1878,6 +1901,17 @@ namespace OpenPixel.Rendering
             _shapePath.Dispose();
             _paintBrush.Dispose();
             _paintPen.Dispose();
+            _reusableInvMaskBuilder.Dispose();
+            _maskDstOutPaint.Dispose();
+            _rimStrokePaint.Dispose();
+            _cachedRimShader?.Dispose();
+            _cachedRimShader = null;
+            _albumBlurPaint?.Dispose();
+            _albumBlurPaint = null;
+            _albumBlurFilter?.Dispose();
+            _albumBlurFilter = null;
+            _albumSatFilter?.Dispose();
+            _albumSatFilter = null;
             foreach (Font font in _fontCache.Values) font.Dispose();
             _fontCache.Clear();
             foreach (StringFormat sf in _formatCache.Values) sf.Dispose();

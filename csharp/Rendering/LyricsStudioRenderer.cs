@@ -56,9 +56,62 @@ namespace OpenPixel.Rendering
         private readonly LyricsShaderEngine _shaders = new();
         private readonly float[] _spectrumBars = new float[LoopbackAudioAnalyzer.BarCount];
         private readonly Dictionary<(string Family, int Weight, bool Italic), SKTypeface> _typeCache = new();
+        private readonly Dictionary<(SKTypeface Tf, float QSize), SKFont> _skFontCache = new();
+        private readonly Dictionary<float, SKImageFilter> _blurCache = new();
+        private readonly Dictionary<float, SKMaskFilter> _maskBlurCache = new();
+        private readonly SKPaint _fillPaint = new() { IsAntialias = true };
+        private readonly SKPaint _strokePaint = new() { IsAntialias = true, IsStroke = true };
+        private readonly SKPaint _blurPaint = new() { IsAntialias = true };
+        private readonly SKPaint _maskPaint = new() { IsAntialias = true };
+        private readonly SKPaint _shaderPaint = new() { IsAntialias = true };
+        private readonly SKPathBuilder _reusableBuilder = new();
         private static readonly SKTypeface SkUiBold = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold) ?? SKTypeface.Default;
         private static readonly SKTypeface SkUiReg = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Normal) ?? SKTypeface.Default;
         private static readonly SKTypeface SkMono = SKTypeface.FromFamilyName("Consolas", SKFontStyle.Normal) ?? SKTypeface.Default;
+
+        private SKFont GetFont(SKTypeface tf, float size)
+        {
+            SKTypeface keyTf = tf ?? SkUiReg;
+            float q = MathF.Round(Math.Clamp(size, 6.0f, 120.0f) * 2.0f) * 0.5f;
+            var key = (keyTf, q);
+            if (_skFontCache.TryGetValue(key, out SKFont cached)) return cached;
+            if (_skFontCache.Count > 128)
+            {
+                foreach (SKFont f in _skFontCache.Values) f.Dispose();
+                _skFontCache.Clear();
+            }
+            var created = new SKFont(keyTf, q) { Edging = SKFontEdging.Antialias, Subpixel = true };
+            _skFontCache[key] = created;
+            return created;
+        }
+
+        private SKImageFilter GetBlurFilter(float sigma)
+        {
+            float q = MathF.Round(Math.Clamp(sigma, 0.25f, 36.0f) * 2.0f) * 0.5f;
+            if (_blurCache.TryGetValue(q, out SKImageFilter f)) return f;
+            if (_blurCache.Count > 64)
+            {
+                foreach (var bf in _blurCache.Values) bf.Dispose();
+                _blurCache.Clear();
+            }
+            var created = SKImageFilter.CreateBlur(q, q, SKShaderTileMode.Clamp);
+            _blurCache[q] = created;
+            return created;
+        }
+
+        private SKMaskFilter GetMaskBlur(float sigma)
+        {
+            float q = MathF.Round(Math.Clamp(sigma, 0.5f, 20.0f) * 2.0f) * 0.5f;
+            if (_maskBlurCache.TryGetValue(q, out SKMaskFilter mf)) return mf;
+            if (_maskBlurCache.Count > 32)
+            {
+                foreach (var m in _maskBlurCache.Values) m.Dispose();
+                _maskBlurCache.Clear();
+            }
+            var created = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, q);
+            _maskBlurCache[q] = created;
+            return created;
+        }
 
         private Bitmap _cachedArtRef;
         private SKImage _cachedSkArt;
@@ -363,9 +416,9 @@ namespace OpenPixel.Rendering
                         ? new SKColor(255, 255, 255, 228)
                         : new SKColor(255, 255, 255, (byte)(hov ? 68 : 34)));
                 var sr = new SKRect(r.Left, r.Top, r.Right, r.Bottom);
-                using (var bp = new SKPaint { Color = fill, IsAntialias = true })
-                    canvas.DrawRoundRect(sr, btnH * 0.5f, btnH * 0.5f, bp);
-                using var tf = new SKFont(SkUiBold, isFullscreen ? 11.5f : 9.2f) { Edging = SKFontEdging.Antialias, Subpixel = true };
+                _fillPaint.Color = fill;
+                canvas.DrawRoundRect(sr, btnH * 0.5f, btnH * 0.5f, _fillPaint);
+                SKFont tf = GetFont(SkUiBold, isFullscreen ? 11.5f : 9.2f);
                 DrawTextAligned(canvas, label, tf, active ? new SKColor(14, 15, 20, 255) : SKColors.White, sr, SKTextAlign.Center);
             }
 
@@ -414,7 +467,7 @@ namespace OpenPixel.Rendering
                 float leftX = isFullscreen && monitorCount > 1 ? 136.0f : (isFullscreen ? 24.0f : 10.0f);
                 if (!string.IsNullOrEmpty(providerName) && leftX + 180.0f < rightX)
                 {
-                    using var pf = new SKFont(SkMono, isFullscreen ? 10.5f : 8.5f) { Edging = SKFontEdging.Antialias, Subpixel = true };
+                    SKFont pf = GetFont(SkMono, isFullscreen ? 10.5f : 8.5f);
                     string badge = offsetMs != 0
                         ? $"{providerName} · {(offsetMs > 0 ? "+" : "")}{offsetMs}ms"
                         : providerName;
@@ -422,8 +475,8 @@ namespace OpenPixel.Rendering
                     if (leftX + bw + 66.0f < rightX)
                     {
                         var br = new SKRect(leftX, topY, leftX + bw, topY + btnH);
-                        using var bp = new SKPaint { Color = new SKColor(255, 255, 255, 26), IsAntialias = true };
-                        canvas.DrawRoundRect(br, btnH * 0.5f, btnH * 0.5f, bp);
+                        _fillPaint.Color = new SKColor(255, 255, 255, 26);
+                        canvas.DrawRoundRect(br, btnH * 0.5f, btnH * 0.5f, _fillPaint);
                         DrawTextAligned(canvas, badge, pf, new SKColor(236, 240, 248, 210), br, SKTextAlign.Center);
                         leftX = br.Right + gap;
                     }
@@ -466,35 +519,38 @@ namespace OpenPixel.Rendering
             {
                 float glowSig = Math.Clamp(12.0f + 22.0f * cfg.AlbumArtGlowIntensity + beatEnergy * 10.0f, 8.0f, 36.0f);
                 byte glowAlpha = (byte)Math.Clamp((int)(120 * cfg.AlbumArtGlowIntensity + beatEnergy * 60), 0, 210);
-                using var glowFilter = SKImageFilter.CreateBlur(glowSig, glowSig, SKShaderTileMode.Clamp);
-                using var gp = new SKPaint { Color = c1.WithAlpha(glowAlpha), ImageFilter = glowFilter, IsAntialias = true };
-                canvas.DrawRoundRect(skArtRect, artRad, artRad, gp);
+                _blurPaint.Color = c1.WithAlpha(glowAlpha);
+                _blurPaint.ImageFilter = GetBlurFilter(glowSig);
+                canvas.DrawRoundRect(skArtRect, artRad, artRad, _blurPaint);
+                _blurPaint.ImageFilter = null;
             }
 
             canvas.Save();
-            using (var pb = new SKPathBuilder())
-            {
-                pb.AddRoundRect(skArtRect, artRad, artRad);
-                using var path = pb.Detach();
-                canvas.ClipPath(path, SKClipOperation.Intersect, true);
-            }
+            _reusableBuilder.Reset();
+            _reusableBuilder.AddRoundRect(skArtRect, artRad, artRad);
+            using (SKPath clipPath = _reusableBuilder.Detach())
+                canvas.ClipPath(clipPath, SKClipOperation.Intersect, true);
             if (hasSession && skArt != null)
             {
                 canvas.DrawImage(skArt, skArtRect, new SKSamplingOptions(SKFilterMode.Linear));
             }
             else
             {
-                using var grad = SKShader.CreateLinearGradient(new SKPoint(skArtRect.Left, skArtRect.Top), new SKPoint(skArtRect.Right, skArtRect.Bottom),
-                    new[] { c1.WithAlpha(210), new SKColor(22, 24, 34, 245) }, SKShaderTileMode.Clamp);
-                using var gp = new SKPaint { Shader = grad };
-                canvas.DrawRect(skArtRect, gp);
-                using var mf = new SKFont(SkUiBold, artRect.Width * 0.28f);
+                using (var grad = SKShader.CreateLinearGradient(new SKPoint(skArtRect.Left, skArtRect.Top), new SKPoint(skArtRect.Right, skArtRect.Bottom),
+                    new[] { c1.WithAlpha(210), new SKColor(22, 24, 34, 245) }, SKShaderTileMode.Clamp))
+                {
+                    _shaderPaint.Shader = grad;
+                    canvas.DrawRect(skArtRect, _shaderPaint);
+                    _shaderPaint.Shader = null;
+                }
+                SKFont mf = GetFont(SkUiBold, artRect.Width * 0.28f);
                 DrawTextAligned(canvas, "\u266B", mf, new SKColor(255, 255, 255, 210), skArtRect, SKTextAlign.Center);
             }
             canvas.Restore();
 
-            using (var rim = new SKPaint { Color = new SKColor(255, 255, 255, 72), IsAntialias = true, IsStroke = true, StrokeWidth = 1.2f })
-                canvas.DrawRoundRect(skArtRect, artRad, artRad, rim);
+            _strokePaint.Color = new SKColor(255, 255, 255, 72);
+            _strokePaint.StrokeWidth = 1.2f;
+            canvas.DrawRoundRect(skArtRect, artRad, artRad, _strokePaint);
             canvas.Restore();
 
             if (isCompact) return;
@@ -507,25 +563,23 @@ namespace OpenPixel.Rendering
             float barY = artistY + 28.0f;
             float ctrlY = barY + 30.0f;
 
-            using (var tf = new SKFont(SkUiBold, 21.0f) { Edging = SKFontEdging.Antialias, Subpixel = true })
-                DrawTextAligned(canvas, Ellipsize(title, tf, infoW), tf, SKColors.White, new SKRect(infoX, titleY, infoX + infoW, titleY + 26.0f), SKTextAlign.Center);
-            using (var af = new SKFont(SkUiReg, 14.5f) { Edging = SKFontEdging.Antialias, Subpixel = true })
-                DrawTextAligned(canvas, Ellipsize(artist, af, infoW), af, new SKColor(236, 238, 246, 200), new SKRect(infoX, artistY, infoX + infoW, artistY + 20.0f), SKTextAlign.Center);
+            SKFont tf = GetFont(SkUiBold, 21.0f);
+            DrawTextAligned(canvas, Ellipsize(title, tf, infoW), tf, SKColors.White, new SKRect(infoX, titleY, infoX + infoW, titleY + 26.0f), SKTextAlign.Center);
+            SKFont af = GetFont(SkUiReg, 14.5f);
+            DrawTextAligned(canvas, Ellipsize(artist, af, infoW), af, new SKColor(236, 238, 246, 200), new SKRect(infoX, artistY, infoX + infoW, artistY + 20.0f), SKTextAlign.Center);
 
             if (hits != null) hits.ScrubRect = new RectangleF(infoX, barY - 8.0f, infoW, 20.0f);
             float prog = (hasSession && durSec > 0.1) ? Math.Clamp((float)(posSec / durSec), 0.0f, 1.0f) : 0.0f;
-            using (var trk = new SKPaint { Color = new SKColor(255, 255, 255, 56), IsAntialias = true })
-                canvas.DrawRoundRect(new SKRect(infoX, barY, infoX + infoW, barY + 5.0f), 2.5f, 2.5f, trk);
+            _fillPaint.Color = new SKColor(255, 255, 255, 56);
+            canvas.DrawRoundRect(new SKRect(infoX, barY, infoX + infoW, barY + 5.0f), 2.5f, 2.5f, _fillPaint);
             if (prog > 0.004f)
             {
-                using var fill = new SKPaint { Color = sliderCol, IsAntialias = true };
-                canvas.DrawRoundRect(new SKRect(infoX, barY, infoX + Math.Max(6.0f, infoW * prog), barY + 5.0f), 2.5f, 2.5f, fill);
+                _fillPaint.Color = sliderCol;
+                canvas.DrawRoundRect(new SKRect(infoX, barY, infoX + Math.Max(6.0f, infoW * prog), barY + 5.0f), 2.5f, 2.5f, _fillPaint);
             }
-            using (var tm = new SKFont(SkMono, 11.0f) { Edging = SKFontEdging.Antialias, Subpixel = true })
-            {
-                DrawTextAligned(canvas, IslandTabsRenderer.FormatTimeSec(posSec), tm, new SKColor(240, 242, 248, 185), new SKRect(infoX, barY + 9, infoX + 60, barY + 23), SKTextAlign.Left);
-                DrawTextAligned(canvas, "-" + IslandTabsRenderer.FormatTimeSec(Math.Max(0.0, durSec - posSec)), tm, new SKColor(240, 242, 248, 185), new SKRect(infoX + infoW - 60, barY + 9, infoX + infoW, barY + 23), SKTextAlign.Right);
-            }
+            SKFont tm = GetFont(SkMono, 11.0f);
+            DrawTextAligned(canvas, IslandTabsRenderer.FormatTimeSec(posSec), tm, new SKColor(240, 242, 248, 185), new SKRect(infoX, barY + 9, infoX + 60, barY + 23), SKTextAlign.Left);
+            DrawTextAligned(canvas, "-" + IslandTabsRenderer.FormatTimeSec(Math.Max(0.0, durSec - posSec)), tm, new SKColor(240, 242, 248, 185), new SKRect(infoX + infoW - 60, barY + 9, infoX + infoW, barY + 23), SKTextAlign.Right);
 
             if (isFullscreen)
             {
@@ -559,8 +613,8 @@ namespace OpenPixel.Rendering
                 float bh = Math.Max(3.0f, v * maxBarH);
                 float bx = startX + i * barStep + (barStep - barW) * 0.5f;
                 byte a = (byte)(65 + (int)(v * 145));
-                using var bp = new SKPaint { Color = sliderCol.WithAlpha(a), IsAntialias = true };
-                canvas.DrawRoundRect(new SKRect(bx, baseY - bh, bx + barW, baseY), barW * 0.5f, barW * 0.5f, bp);
+                _fillPaint.Color = sliderCol.WithAlpha(a);
+                canvas.DrawRoundRect(new SKRect(bx, baseY - bh, bx + barW, baseY), barW * 0.5f, barW * 0.5f, _fillPaint);
             }
         }
 
@@ -577,7 +631,7 @@ namespace OpenPixel.Rendering
             if (!hasSession || lyrics.Count == 0)
             {
                 string msg = fetching ? "Searching synced lyrics..." : (hasSession ? "No synced lyrics found for this track" : "Play music to preview lyrics");
-                using var ef = new SKFont(lyricTf, isCompact ? 15.0f : 22.0f) { Edging = SKFontEdging.Antialias, Subpixel = true };
+                SKFont ef = GetFont(lyricTf, isCompact ? 15.0f : 22.0f);
                 DrawTextAligned(canvas, msg, ef, new SKColor(240, 242, 248, 195),
                     new SKRect(lyricsRect.Left, lyricsRect.Top, lyricsRect.Right, lyricsRect.Bottom), SKTextAlign.Center);
                 canvas.Restore();
@@ -646,11 +700,11 @@ namespace OpenPixel.Rendering
                 if (hits != null && line.TimestampSec >= 0.0)
                     hits.LyricLines.Add((new RectangleF(rowSkRect.Left, rowSkRect.Top, rowSkRect.Width, rowSkRect.Height), line.TimestampSec));
 
-                using var lf = new SKFont(lyricTf, fontSize) { Edging = SKFontEdging.Antialias, Subpixel = true };
+                SKFont lf = GetFont(lyricTf, fontSize);
                 float txtW = MeasureSpacedText(line.Text, lf, cfg.LetterSpacing);
                 if (txtW > usableW && txtW > 1.0f)
                 {
-                    lf.Size = Math.Max(11.0f, fontSize * (usableW / txtW));
+                    lf = GetFont(lyricTf, Math.Max(11.0f, fontSize * (usableW / txtW)));
                     txtW = MeasureSpacedText(line.Text, lf, cfg.LetterSpacing);
                 }
 
@@ -678,9 +732,10 @@ namespace OpenPixel.Rendering
                     SKColor shCol = isAct && cfg.LongNoteGlowEnabled
                         ? c1.WithAlpha((byte)(130 * edgeFade))
                         : new SKColor(0, 0, 0, (byte)(transparentBg ? 190 * edgeFade : 110 * alpha01));
-                    using var mf = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, shSig);
-                    using var sp = new SKPaint { Color = shCol, MaskFilter = mf, IsAntialias = true };
-                    DrawSpacedText(canvas, line.Text, startX, textBaselineY, lf, sp, cfg.LetterSpacing);
+                    _maskPaint.Color = shCol;
+                    _maskPaint.MaskFilter = GetMaskBlur(shSig);
+                    DrawSpacedText(canvas, line.Text, startX, textBaselineY, lf, _maskPaint, cfg.LetterSpacing);
+                    _maskPaint.MaskFilter = null;
                 }
 
                 if (isAct && cfg.SyllableKaraokeEnabled)
@@ -691,30 +746,23 @@ namespace OpenPixel.Rendering
                 else
                 {
                     SKColor col = inactiveBaseCol.WithAlpha((byte)Math.Clamp((int)(alpha01 * 255), 14, 245));
-                    using var p = new SKPaint { Color = col, IsAntialias = true };
-                    if (blurSigma > 0.25f)
-                        p.ImageFilter = SKImageFilter.CreateBlur(blurSigma, blurSigma, SKShaderTileMode.Clamp);
-                    try
+                    if (cfg.TextStrokeWidth > 0.2f)
                     {
-                        if (cfg.TextStrokeWidth > 0.2f)
-                        {
-                            using var st = new SKPaint
-                            {
-                                Color = new SKColor(0, 0, 0, (byte)(alpha01 * 185)),
-                                IsAntialias = true, IsStroke = true, StrokeWidth = cfg.TextStrokeWidth
-                            };
-                            DrawSpacedText(canvas, line.Text, startX, textBaselineY, lf, st, cfg.LetterSpacing);
-                        }
-                        DrawSpacedText(canvas, line.Text, startX, textBaselineY, lf, p, cfg.LetterSpacing);
+                        _strokePaint.Color = new SKColor(0, 0, 0, (byte)(alpha01 * 185));
+                        _strokePaint.StrokeWidth = cfg.TextStrokeWidth;
+                        DrawSpacedText(canvas, line.Text, startX, textBaselineY, lf, _strokePaint, cfg.LetterSpacing);
                     }
-                    finally { p.ImageFilter?.Dispose(); }
+                    _blurPaint.Color = col;
+                    _blurPaint.ImageFilter = blurSigma > 0.25f ? GetBlurFilter(blurSigma) : null;
+                    DrawSpacedText(canvas, line.Text, startX, textBaselineY, lf, _blurPaint, cfg.LetterSpacing);
+                    _blurPaint.ImageFilter = null;
                 }
 
                 // Translation & Romanization lines
                 float subY = textBaselineY + lf.Size * 0.92f;
                 if (cfg.ShowRomanization && !string.IsNullOrWhiteSpace(line.Romanization) && !isCompact)
                 {
-                    using var rf = new SKFont(SkUiReg, Math.Max(10.5f, lf.Size * 0.46f)) { Edging = SKFontEdging.Antialias, Subpixel = true };
+                    SKFont rf = GetFont(SkUiReg, Math.Max(10.5f, lf.Size * 0.46f));
                     float rw = MeasureSpacedText(line.Romanization, rf, 0.2f);
                     float rx = effAlign switch
                     {
@@ -722,14 +770,14 @@ namespace OpenPixel.Rendering
                         SKTextAlign.Right => rowSkRect.Right - rw,
                         _ => rowSkRect.Left
                     };
-                    using var rp = new SKPaint { Color = new SKColor(225, 230, 245, (byte)(185 * (isAct ? edgeFade : alpha01 * 0.85f))), IsAntialias = true };
-                    DrawSpacedText(canvas, line.Romanization, rx, subY, rf, rp, 0.2f);
+                    _fillPaint.Color = new SKColor(225, 230, 245, (byte)(185 * (isAct ? edgeFade : alpha01 * 0.85f)));
+                    DrawSpacedText(canvas, line.Romanization, rx, subY, rf, _fillPaint, 0.2f);
                     subY += rf.Size * 1.15f;
                 }
 
                 if (cfg.ShowTranslation && !string.IsNullOrWhiteSpace(line.Translation) && !isCompact)
                 {
-                    using var trf = new SKFont(SkUiReg, Math.Max(11.0f, lf.Size * 0.50f)) { Edging = SKFontEdging.Antialias, Subpixel = true };
+                    SKFont trf = GetFont(SkUiReg, Math.Max(11.0f, lf.Size * 0.50f));
                     float trW = trf.MeasureText(line.Translation);
                     float trx = effAlign switch
                     {
@@ -737,15 +785,15 @@ namespace OpenPixel.Rendering
                         SKTextAlign.Right => rowSkRect.Right - trW,
                         _ => rowSkRect.Left
                     };
-                    using var trp = new SKPaint { Color = new SKColor(235, 238, 248, (byte)(210 * (isAct ? edgeFade : alpha01 * 0.9f))), IsAntialias = true };
-                    canvas.DrawText(line.Translation, trx, subY, SKTextAlign.Left, trf, trp);
+                    _fillPaint.Color = new SKColor(235, 238, 248, (byte)(210 * (isAct ? edgeFade : alpha01 * 0.9f)));
+                    canvas.DrawText(line.Translation, trx, subY, SKTextAlign.Left, trf, _fillPaint);
                 }
             }
 
             canvas.Restore();
         }
 
-        private static void DrawKaraokeSyllableLine(
+        private void DrawKaraokeSyllableLine(
             SKCanvas canvas, LyricLine line, double posSec, float startX, float baselineY, float totalW,
             SKFont font, float letterSpacing, SKColor activeCol, float edgeFade, SKColor glowCol,
             bool longNoteGlow, float strokeWidth)
@@ -753,16 +801,13 @@ namespace OpenPixel.Rendering
             // Base dim unplayed layer
             if (strokeWidth > 0.2f)
             {
-                using var st = new SKPaint
-                {
-                    Color = new SKColor(0, 0, 0, (byte)(200 * edgeFade)),
-                    IsAntialias = true, IsStroke = true, StrokeWidth = strokeWidth
-                };
-                DrawSpacedText(canvas, line.Text, startX, baselineY, font, st, letterSpacing);
+                _strokePaint.Color = new SKColor(0, 0, 0, (byte)(200 * edgeFade));
+                _strokePaint.StrokeWidth = strokeWidth;
+                DrawSpacedText(canvas, line.Text, startX, baselineY, font, _strokePaint, letterSpacing);
             }
 
-            using (var baseP = new SKPaint { Color = activeCol.WithAlpha((byte)(108 * edgeFade)), IsAntialias = true })
-                DrawSpacedText(canvas, line.Text, startX, baselineY, font, baseP, letterSpacing);
+            _fillPaint.Color = activeCol.WithAlpha((byte)(108 * edgeFade));
+            DrawSpacedText(canvas, line.Text, startX, baselineY, font, _fillPaint, letterSpacing);
 
             // Real syllable-by-syllable karaoke fill + sustained long-note breath lift
             if (line.HasRealSyllables && line.Syllables.Count > 1)
@@ -782,16 +827,17 @@ namespace OpenPixel.Rendering
 
                         if (isSustained)
                         {
-                            using var gMask = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 9.0f);
-                            using var gp = new SKPaint { Color = glowCol.WithAlpha((byte)(190 * edgeFade)), MaskFilter = gMask, IsAntialias = true };
-                            DrawSpacedText(canvas, syl.Text, cx, baselineY + lift, font, gp, letterSpacing);
+                            _maskPaint.Color = glowCol.WithAlpha((byte)(190 * edgeFade));
+                            _maskPaint.MaskFilter = GetMaskBlur(9.0f);
+                            DrawSpacedText(canvas, syl.Text, cx, baselineY + lift, font, _maskPaint, letterSpacing);
+                            _maskPaint.MaskFilter = null;
                         }
 
                         canvas.Save();
                         float clipW = Math.Clamp(sw * prog + 1.0f, 0.0f, sw + 2.0f);
                         canvas.ClipRect(new SKRect(cx - 1.0f, baselineY - font.Size * 1.4f, cx + clipW, baselineY + font.Size * 0.5f));
-                        using var litP = new SKPaint { Color = activeCol.WithAlpha((byte)(255 * edgeFade)), IsAntialias = true };
-                        DrawSpacedText(canvas, syl.Text, cx, baselineY + lift, font, litP, letterSpacing);
+                        _fillPaint.Color = activeCol.WithAlpha((byte)(255 * edgeFade));
+                        DrawSpacedText(canvas, syl.Text, cx, baselineY + lift, font, _fillPaint, letterSpacing);
                         canvas.Restore();
                     }
                     cx += sw + letterSpacing;
@@ -806,8 +852,8 @@ namespace OpenPixel.Rendering
                 float sweepW = (totalW + 8.0f) * Math.Clamp(lineProg * 1.05f, 0.03f, 1.0f);
                 canvas.Save();
                 canvas.ClipRect(new SKRect(startX - 4.0f, baselineY - font.Size * 1.4f, startX + sweepW, baselineY + font.Size * 0.5f));
-                using var litP = new SKPaint { Color = activeCol.WithAlpha((byte)(255 * edgeFade)), IsAntialias = true };
-                DrawSpacedText(canvas, line.Text, startX, baselineY, font, litP, letterSpacing);
+                _fillPaint.Color = activeCol.WithAlpha((byte)(255 * edgeFade));
+                DrawSpacedText(canvas, line.Text, startX, baselineY, font, _fillPaint, letterSpacing);
                 canvas.Restore();
             }
         }
@@ -836,10 +882,10 @@ namespace OpenPixel.Rendering
             }
         }
 
-        private static void DrawTextAligned(SKCanvas canvas, string text, SKFont font, SKColor color, SKRect rect, SKTextAlign align)
+        private void DrawTextAligned(SKCanvas canvas, string text, SKFont font, SKColor color, SKRect rect, SKTextAlign align)
         {
             if (string.IsNullOrEmpty(text)) return;
-            using var paint = new SKPaint { Color = color, IsAntialias = true };
+            _fillPaint.Color = color;
             var fm = font.Metrics;
             float y = rect.MidY - (fm.Ascent + fm.Descent) * 0.5f;
             float x = align switch
@@ -848,7 +894,7 @@ namespace OpenPixel.Rendering
                 SKTextAlign.Right => rect.Right,
                 _ => rect.Left
             };
-            canvas.DrawText(text, x, y, align, font, paint);
+            canvas.DrawText(text, x, y, align, font, _fillPaint);
         }
 
         private static string Ellipsize(string text, SKFont font, float maxW)
@@ -864,53 +910,51 @@ namespace OpenPixel.Rendering
             return lo <= 0 ? "\u2026" : text.Substring(0, lo) + "\u2026";
         }
 
-        private static void DrawControlPill(SKCanvas canvas, RectangleF r, bool primary, Point hoverPt)
+        private void DrawControlPill(SKCanvas canvas, RectangleF r, bool primary, Point hoverPt)
         {
             bool hov = r.Contains(hoverPt);
             var skR = new SKRect(r.Left, r.Top, r.Right, r.Bottom);
-            using var bp = new SKPaint
-            {
-                Color = primary ? new SKColor(255, 255, 255, (byte)(hov ? 255 : 235)) : new SKColor(255, 255, 255, (byte)(hov ? 72 : 32)),
-                IsAntialias = true
-            };
-            canvas.DrawRoundRect(skR, r.Height * 0.5f, r.Height * 0.5f, bp);
+            _fillPaint.Color = primary
+                ? new SKColor(255, 255, 255, (byte)(hov ? 255 : 235))
+                : new SKColor(255, 255, 255, (byte)(hov ? 72 : 32));
+            canvas.DrawRoundRect(skR, r.Height * 0.5f, r.Height * 0.5f, _fillPaint);
         }
 
-        private static void DrawPlayPauseGlyph(SKCanvas canvas, RectangleF r, SKColor col, bool playing)
+        private void DrawPlayPauseGlyph(SKCanvas canvas, RectangleF r, SKColor col, bool playing)
         {
             float cx = r.X + r.Width * 0.5f, cy = r.Y + r.Height * 0.5f, s = 17.0f;
-            using var p = new SKPaint { Color = col, IsAntialias = true };
+            _fillPaint.Color = col;
             if (playing)
             {
                 float bw = s * 0.23f, bh = s * 0.72f, gap = s * 0.16f;
-                canvas.DrawRoundRect(new SKRect(cx - gap - bw, cy - bh * 0.5f, cx - gap, cy + bh * 0.5f), 2, 2, p);
-                canvas.DrawRoundRect(new SKRect(cx + gap, cy - bh * 0.5f, cx + gap + bw, cy + bh * 0.5f), 2, 2, p);
+                canvas.DrawRoundRect(new SKRect(cx - gap - bw, cy - bh * 0.5f, cx - gap, cy + bh * 0.5f), 2, 2, _fillPaint);
+                canvas.DrawRoundRect(new SKRect(cx + gap, cy - bh * 0.5f, cx + gap + bw, cy + bh * 0.5f), 2, 2, _fillPaint);
             }
             else
             {
-                using var pb = new SKPathBuilder();
-                pb.MoveTo(cx - s * 0.25f, cy - s * 0.38f);
-                pb.LineTo(cx + s * 0.42f, cy);
-                pb.LineTo(cx - s * 0.25f, cy + s * 0.38f);
-                pb.Close();
-                using var path = pb.Detach();
-                canvas.DrawPath(path, p);
+                _reusableBuilder.Reset();
+                _reusableBuilder.MoveTo(cx - s * 0.25f, cy - s * 0.38f);
+                _reusableBuilder.LineTo(cx + s * 0.42f, cy);
+                _reusableBuilder.LineTo(cx - s * 0.25f, cy + s * 0.38f);
+                _reusableBuilder.Close();
+                using SKPath path = _reusableBuilder.Detach();
+                canvas.DrawPath(path, _fillPaint);
             }
         }
 
-        private static void DrawSkipGlyph(SKCanvas canvas, RectangleF r, SKColor col, bool back)
+        private void DrawSkipGlyph(SKCanvas canvas, RectangleF r, SKColor col, bool back)
         {
             float cx = r.X + r.Width * 0.5f, cy = r.Y + r.Height * 0.5f, s = 14.5f;
-            using var p = new SKPaint { Color = col, IsAntialias = true };
+            _fillPaint.Color = col;
             float dir = back ? -1.0f : 1.0f;
-            canvas.DrawRoundRect(new SKRect(cx + dir * s * 0.26f - 1.3f, cy - s * 0.34f, cx + dir * s * 0.26f + 1.3f, cy + s * 0.34f), 1.2f, 1.2f, p);
-            using var pb = new SKPathBuilder();
-            pb.MoveTo(cx - dir * s * 0.34f, cy - s * 0.34f);
-            pb.LineTo(cx + dir * s * 0.20f, cy);
-            pb.LineTo(cx - dir * s * 0.34f, cy + s * 0.34f);
-            pb.Close();
-            using var path = pb.Detach();
-            canvas.DrawPath(path, p);
+            canvas.DrawRoundRect(new SKRect(cx + dir * s * 0.26f - 1.3f, cy - s * 0.34f, cx + dir * s * 0.26f + 1.3f, cy + s * 0.34f), 1.2f, 1.2f, _fillPaint);
+            _reusableBuilder.Reset();
+            _reusableBuilder.MoveTo(cx - dir * s * 0.34f, cy - s * 0.34f);
+            _reusableBuilder.LineTo(cx + dir * s * 0.20f, cy);
+            _reusableBuilder.LineTo(cx - dir * s * 0.34f, cy + s * 0.34f);
+            _reusableBuilder.Close();
+            using SKPath path = _reusableBuilder.Detach();
+            canvas.DrawPath(path, _fillPaint);
         }
 
         private static SKColor ToSkColor(Color c) => new(c.R, c.G, c.B, c.A);
@@ -982,6 +1026,21 @@ namespace OpenPixel.Rendering
             _shaders.Dispose();
             _cachedSkArt?.Dispose();
             _cachedSkArt = null;
+            _reusableBuilder.Dispose();
+            _blurPaint.ImageFilter = null;
+            _blurPaint.Dispose();
+            _maskPaint.MaskFilter = null;
+            _maskPaint.Dispose();
+            _shaderPaint.Shader = null;
+            _shaderPaint.Dispose();
+            _fillPaint.Dispose();
+            _strokePaint.Dispose();
+            foreach (var f in _skFontCache.Values) f?.Dispose();
+            _skFontCache.Clear();
+            foreach (var bf in _blurCache.Values) bf?.Dispose();
+            _blurCache.Clear();
+            foreach (var mf in _maskBlurCache.Values) mf?.Dispose();
+            _maskBlurCache.Clear();
             foreach (var tf in _typeCache.Values) if (tf != SKTypeface.Default) tf?.Dispose();
             _typeCache.Clear();
         }

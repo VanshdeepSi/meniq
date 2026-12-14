@@ -15,18 +15,40 @@ namespace OpenPixel.Services
     /// </summary>
     public static class WindowsAppInstaller
     {
-        private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenPixel";
+        private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenPixelUltimate";
+        private const string LegacyUninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenPixel";
         private const string RunRegPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private const string AppName = "OpenPixel";
+        private const string AppName = "OpenPixel Ultimate";
+        public const string ExeFileName = "OpenPixelUltimate.exe";
 
         public static string DefaultInstallDir =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "OpenPixel");
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "OpenPixelUltimate");
 
         public static string StartMenuDir =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "OpenPixel");
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "OpenPixel Ultimate");
 
         public static string StartMenuShortcutPath =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "OpenPixel.lnk");
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", "OpenPixel Ultimate.lnk");
+
+        public static void CleanupLegacyStockOpenPixel()
+        {
+            try
+            {
+                using var runKey = Registry.CurrentUser.OpenSubKey(RunRegPath, writable: true);
+                runKey?.DeleteValue("OpenPixel", throwOnMissingValue: false);
+            }
+            catch { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallRegPath, throwOnMissingSubKey: false); } catch { }
+            try
+            {
+                string smRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs");
+                string legacyLnk = Path.Combine(smRoot, "OpenPixel.lnk");
+                string legacyDir = Path.Combine(smRoot, "OpenPixel");
+                if (File.Exists(legacyLnk)) File.Delete(legacyLnk);
+                if (Directory.Exists(legacyDir)) Directory.Delete(legacyDir, recursive: true);
+            }
+            catch { }
+        }
 
         /// <summary>
         /// Accurately detects whether .NET Desktop Runtime (8/9/10+) is installed OR bundled self-contained,
@@ -79,19 +101,22 @@ namespace OpenPixel.Services
         /// </summary>
         public static void EnsureRegisteredAsWindowsApp()
         {
+            CleanupLegacyStockOpenPixel();
             try
             {
-                string exePath = Process.GetCurrentProcess().MainModule?.FileName ?? "";
+                string exePath = Environment.ProcessPath;
+                if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+                    exePath = Process.GetCurrentProcess().MainModule?.FileName ?? "";
                 if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return;
                 string appDir = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory;
 
-                // Create top-level Start Menu shortcut so pressing Win and typing "OpenPixel" always finds it
-                CreateShortcut(StartMenuShortcutPath, exePath, "", appDir, "OpenPixel Dynamic Island & Liquid Glass Widgets");
+                // Create top-level Start Menu shortcut pointing to this isolated OpenPixelUltimate executable
+                CreateShortcut(StartMenuShortcutPath, exePath, "", appDir, "OpenPixel Ultimate Dynamic Island, Taskbar & Lyrics Studio");
 
-                // Create Start Menu folder with OpenPixel + Uninstall OpenPixel shortcuts
+                // Create Start Menu folder with OpenPixel Ultimate + Uninstall shortcuts
                 Directory.CreateDirectory(StartMenuDir);
-                CreateShortcut(Path.Combine(StartMenuDir, "OpenPixel.lnk"), exePath, "", appDir, "Launch OpenPixel");
-                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall OpenPixel.lnk"), exePath, "--uninstall", appDir, "Uninstall OpenPixel");
+                CreateShortcut(Path.Combine(StartMenuDir, "OpenPixel Ultimate.lnk"), exePath, "", appDir, "Launch OpenPixel Ultimate");
+                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall OpenPixel Ultimate.lnk"), exePath, "--uninstall", appDir, "Uninstall OpenPixel Ultimate");
 
                 // Register in Windows Settings -> Apps -> Installed apps (HKCU, no admin required)
                 using var key = Registry.CurrentUser.CreateSubKey(UninstallRegPath);
@@ -99,7 +124,7 @@ namespace OpenPixel.Services
                 {
                     key.SetValue("DisplayName", AppName);
                     key.SetValue("DisplayVersion", AutoUpdater.CurrentVersion);
-                    key.SetValue("Publisher", "JustNightt");
+                    key.SetValue("Publisher", "OpenPixel Ultimate");
                     key.SetValue("InstallLocation", appDir);
                     key.SetValue("DisplayIcon", exePath);
                     key.SetValue("UninstallString", $"\"{exePath}\" --uninstall");
@@ -136,10 +161,12 @@ namespace OpenPixel.Services
                 string srcDir = Path.GetFullPath(Path.GetDirectoryName(srcExe) ?? "").TrimEnd('\\');
                 string dstDir = Path.GetFullPath(DefaultInstallDir).TrimEnd('\\');
 
-                // Already running from the installed location — still clean up any legacy loose DLLs once
+                // Already running from the isolated OpenPixelUltimate location — clean legacy stock keys & loose DLLs once
                 if (string.Equals(srcDir, dstDir, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!File.Exists(Path.Combine(dstDir, "OpenPixel.dll")))
+                    CleanupLegacyStockOpenPixel();
+                    if (!File.Exists(Path.Combine(dstDir, "OpenPixelUltimate.dll")) &&
+                        !File.Exists(Path.Combine(dstDir, "OpenPixel.dll")))
                         CleanupLegacyLooseDlls(dstDir);
                     return false;
                 }
@@ -152,24 +179,30 @@ namespace OpenPixel.Services
                     Directory.Exists(Path.Combine(srcDir, ".git")))
                     return false;
 
-                // Only self-install when running as a self-contained single-file EXE (no loose OpenPixel.dll)
-                if (File.Exists(Path.Combine(srcDir, "OpenPixel.dll"))) return false;
+                // Only self-install when running as a self-contained single-file EXE (no loose OpenPixelUltimate.dll)
+                if (File.Exists(Path.Combine(srcDir, "OpenPixelUltimate.dll")) ||
+                    File.Exists(Path.Combine(srcDir, "OpenPixel.dll"))) return false;
 
-                string dstExe = Path.Combine(dstDir, "OpenPixel.exe");
+                CleanupLegacyStockOpenPixel();
+                string dstExe = Path.Combine(dstDir, ExeFileName);
                 Directory.CreateDirectory(dstDir);
 
-                // Close any older installed instance in %LOCALAPPDATA%\Programs\OpenPixel
-                foreach (var p in Process.GetProcessesByName("OpenPixel"))
+                // Close any older installed instance in %LOCALAPPDATA%\Programs\OpenPixelUltimate or stock OpenPixel
+                foreach (var procName in new[] { "OpenPixelUltimate", "OpenPixel" })
                 {
-                    try
+                    foreach (var p in Process.GetProcessesByName(procName))
                     {
-                        if (p.Id == Environment.ProcessId) continue;
-                        string pPath = p.MainModule?.FileName ?? "";
-                        if (pPath.StartsWith(dstDir, StringComparison.OrdinalIgnoreCase))
-                            p.Kill();
+                        try
+                        {
+                            if (p.Id == Environment.ProcessId) continue;
+                            string pPath = p.MainModule?.FileName ?? "";
+                            if (pPath.StartsWith(dstDir, StringComparison.OrdinalIgnoreCase) ||
+                                procName == "OpenPixel")
+                                p.Kill();
+                        }
+                        catch { }
+                        finally { p.Dispose(); }
                     }
-                    catch { }
-                    finally { p.Dispose(); }
                 }
                 System.Threading.Thread.Sleep(350);
 
@@ -189,30 +222,30 @@ namespace OpenPixel.Services
 
                 CleanupLegacyLooseDlls(dstDir);
 
-                // Register Start Menu, Settings -> Apps -> Installed Apps, and Auto-Startup pointing to installed copy
-                CreateShortcut(StartMenuShortcutPath, dstExe, "", dstDir, "OpenPixel Dynamic Island & Liquid Glass Widgets");
+                // Register Start Menu, Settings -> Apps -> Installed Apps, and Auto-Startup pointing to OpenPixelUltimate.exe
+                CreateShortcut(StartMenuShortcutPath, dstExe, "", dstDir, "OpenPixel Ultimate Dynamic Island, Taskbar & Lyrics Studio");
                 Directory.CreateDirectory(StartMenuDir);
-                CreateShortcut(Path.Combine(StartMenuDir, "OpenPixel.lnk"), dstExe, "", dstDir, "Launch OpenPixel");
-                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall OpenPixel.lnk"), dstExe, "--uninstall", dstDir, "Uninstall OpenPixel");
+                CreateShortcut(Path.Combine(StartMenuDir, "OpenPixel Ultimate.lnk"), dstExe, "", dstDir, "Launch OpenPixel Ultimate");
+                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall OpenPixel Ultimate.lnk"), dstExe, "--uninstall", dstDir, "Uninstall OpenPixel Ultimate");
 
                 using (var key = Registry.CurrentUser.CreateSubKey(UninstallRegPath))
                 {
                     key?.SetValue("DisplayName", AppName);
                     key?.SetValue("DisplayVersion", AutoUpdater.CurrentVersion);
-                    key?.SetValue("Publisher", "JustNightt");
+                    key?.SetValue("Publisher", "OpenPixel Ultimate");
                     key?.SetValue("InstallLocation", dstDir);
                     key?.SetValue("DisplayIcon", dstExe);
                     key?.SetValue("UninstallString", $"\"{dstExe}\" --uninstall");
                     key?.SetValue("QuietUninstallString", $"\"{dstExe}\" --uninstall --quiet");
-                    key?.SetValue("URLInfoAbout", "https://github.com/JustNightt/OpenPixel");
                     key?.SetValue("NoModify", 1, RegistryValueKind.DWord);
                     key?.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-                    key?.SetValue("EstimatedSize", 88000, RegistryValueKind.DWord);
+                    key?.SetValue("EstimatedSize", 160000, RegistryValueKind.DWord);
                 }
 
                 using (var runKey = Registry.CurrentUser.CreateSubKey(RunRegPath))
                 {
-                    runKey?.SetValue("OpenPixel", "\"" + dstExe + "\"");
+                    runKey?.DeleteValue("OpenPixel", throwOnMissingValue: false);
+                    runKey?.SetValue("OpenPixelUltimate", "\"" + dstExe + "\"");
                 }
 
                 Process.Start(new ProcessStartInfo
@@ -238,7 +271,8 @@ namespace OpenPixel.Services
                 foreach (string file in Directory.GetFiles(dir))
                 {
                     string name = Path.GetFileName(file);
-                    if (string.Equals(name, "OpenPixel.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (string.Equals(name, ExeFileName, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(name, "OpenPixel.exe", StringComparison.OrdinalIgnoreCase)) continue;
                     string ext = Path.GetExtension(name).ToLowerInvariant();
                     if (ext == ".dll" || ext == ".pdb" || ext == ".xml" || ext == ".json" ||
                         string.Equals(name, "createdump.exe", StringComparison.OrdinalIgnoreCase))
@@ -272,21 +306,26 @@ namespace OpenPixel.Services
                     srcExe = Process.GetCurrentProcess().MainModule?.FileName ?? "";
                 if (string.IsNullOrEmpty(srcExe) || !File.Exists(srcExe)) return 1;
                 string srcDir = Path.GetDirectoryName(srcExe) ?? AppContext.BaseDirectory;
+                CleanupLegacyStockOpenPixel();
                 string dstDir = DefaultInstallDir;
-                string dstExe = Path.Combine(dstDir, "OpenPixel.exe");
+                string dstExe = Path.Combine(dstDir, ExeFileName);
 
                 if (!string.Equals(Path.GetFullPath(srcDir).TrimEnd('\\'), Path.GetFullPath(dstDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                 {
                     // Stop any running instance in destination before copying
-                    foreach (var p in Process.GetProcessesByName("OpenPixel"))
+                    foreach (var procName in new[] { "OpenPixelUltimate", "OpenPixel" })
                     {
-                        try { if (p.Id != Environment.ProcessId) p.Kill(); } catch { }
-                        finally { p.Dispose(); }
+                        foreach (var p in Process.GetProcessesByName(procName))
+                        {
+                            try { if (p.Id != Environment.ProcessId) p.Kill(); } catch { }
+                            finally { p.Dispose(); }
+                        }
                     }
                     System.Threading.Thread.Sleep(300);
 
                     Directory.CreateDirectory(dstDir);
-                    if (File.Exists(Path.Combine(srcDir, "OpenPixel.dll")))
+                    if (File.Exists(Path.Combine(srcDir, "OpenPixelUltimate.dll")) ||
+                        File.Exists(Path.Combine(srcDir, "OpenPixel.dll")))
                     {
                         CopyDirectoryRecursive(srcDir, dstDir);
                     }
@@ -298,24 +337,23 @@ namespace OpenPixel.Services
                 }
 
                 // Register shortcuts pointing to the installed copy
-                CreateShortcut(StartMenuShortcutPath, dstExe, "", dstDir, "OpenPixel Dynamic Island & Liquid Glass Widgets");
+                CreateShortcut(StartMenuShortcutPath, dstExe, "", dstDir, "OpenPixel Ultimate Dynamic Island, Taskbar & Lyrics Studio");
                 Directory.CreateDirectory(StartMenuDir);
-                CreateShortcut(Path.Combine(StartMenuDir, "OpenPixel.lnk"), dstExe, "", dstDir, "Launch OpenPixel");
-                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall OpenPixel.lnk"), dstExe, "--uninstall", dstDir, "Uninstall OpenPixel");
+                CreateShortcut(Path.Combine(StartMenuDir, "OpenPixel Ultimate.lnk"), dstExe, "", dstDir, "Launch OpenPixel Ultimate");
+                CreateShortcut(Path.Combine(StartMenuDir, "Uninstall OpenPixel Ultimate.lnk"), dstExe, "--uninstall", dstDir, "Uninstall OpenPixel Ultimate");
 
                 using (var key = Registry.CurrentUser.CreateSubKey(UninstallRegPath))
                 {
                     key?.SetValue("DisplayName", AppName);
                     key?.SetValue("DisplayVersion", AutoUpdater.CurrentVersion);
-                    key?.SetValue("Publisher", "JustNightt");
+                    key?.SetValue("Publisher", "OpenPixel Ultimate");
                     key?.SetValue("InstallLocation", dstDir);
                     key?.SetValue("DisplayIcon", dstExe);
                     key?.SetValue("UninstallString", $"\"{dstExe}\" --uninstall");
                     key?.SetValue("QuietUninstallString", $"\"{dstExe}\" --uninstall --quiet");
-                    key?.SetValue("URLInfoAbout", "https://github.com/JustNightt/OpenPixel");
                     key?.SetValue("NoModify", 1, RegistryValueKind.DWord);
                     key?.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-                    key?.SetValue("EstimatedSize", 88000, RegistryValueKind.DWord);
+                    key?.SetValue("EstimatedSize", 160000, RegistryValueKind.DWord);
                 }
 
                 if (!quiet)
@@ -362,17 +400,21 @@ namespace OpenPixel.Services
             string currentExe = Process.GetCurrentProcess().MainModule?.FileName ?? "";
             string currentDir = Path.GetDirectoryName(currentExe) ?? AppContext.BaseDirectory;
 
-            // 1. Close all other running OpenPixel instances
-            foreach (var p in Process.GetProcessesByName("OpenPixel"))
+            // 1. Close all other running OpenPixelUltimate / OpenPixel instances
+            foreach (var procName in new[] { "OpenPixelUltimate", "OpenPixel" })
             {
-                try { if (p.Id != Environment.ProcessId) p.Kill(); } catch { }
-                finally { p.Dispose(); }
+                foreach (var p in Process.GetProcessesByName(procName))
+                {
+                    try { if (p.Id != Environment.ProcessId) p.Kill(); } catch { }
+                    finally { p.Dispose(); }
+                }
             }
 
             // 2. Remove Startup registry entry
             try
             {
                 using var runKey = Registry.CurrentUser.OpenSubKey(RunRegPath, writable: true);
+                runKey?.DeleteValue("OpenPixelUltimate", throwOnMissingValue: false);
                 runKey?.DeleteValue("OpenPixel", throwOnMissingValue: false);
             }
             catch { }

@@ -5,6 +5,8 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 using OpenPixel.Core;
 using OpenPixel.Rendering;
@@ -149,9 +151,15 @@ namespace OpenPixel.UI
         private static readonly List<TaskbarApp> Cached = new();
         private static readonly List<TaskbarApp> PinnedCache = new();
         private static readonly object RefreshLock = new();
+        private static readonly object IdentityLock = new();
+        private static readonly Dictionary<uint, (string ExePath, string Aumid, long CachedMs)> PidCache = new();
+        private static readonly Dictionary<IntPtr, (uint HostPid, uint EffPid, string ExePath, string ProcName, string Aumid, long CachedMs)> HwndIdentityCache = new();
         private static long _lastRefreshMs;
         private static long _lastPinnedCheckMs;
         private static string _lastFavoritesSig = "";
+        private static int _asyncRunning;
+        private static int _asyncQueued;
+        private static Action _pendingCallback;
 
         public static void Invalidate()
         {
@@ -162,6 +170,61 @@ namespace OpenPixel.UI
         {
             _lastPinnedCheckMs = 0;
             _lastRefreshMs = 0;
+        }
+
+        /// <summary>
+        /// Coalesced off-thread refresh for the taskbar UI: never blocks the render loop
+        /// on EnumWindows, registry parsing, OpenProcess, or COM shell property queries.
+        /// </summary>
+        public static void RequestRefreshAsync(Action onUpdated = null, bool force = false)
+        {
+            if (force) _lastRefreshMs = 0;
+            if (onUpdated != null)
+            {
+                lock (RefreshLock)
+                {
+                    _pendingCallback = onUpdated;
+                }
+            }
+
+            if (Interlocked.Exchange(ref _asyncQueued, 1) == 1 && Volatile.Read(ref _asyncRunning) == 1)
+                return;
+
+            if (Interlocked.CompareExchange(ref _asyncRunning, 1, 0) != 0)
+                return;
+
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    while (Interlocked.Exchange(ref _asyncQueued, 0) == 1)
+                    {
+                        bool allow = force || (Environment.TickCount64 - _lastRefreshMs >= 400);
+                        force = false;
+                        if (allow || Cached.Count == 0)
+                        {
+                            Refresh(force: true);
+                        }
+
+                        List<TaskbarApp> snap = DockItems(64);
+                        Action cb;
+                        lock (RefreshLock) { cb = _pendingCallback; }
+                        AppIcons.QueuePreload(snap, cb);
+                        cb?.Invoke();
+                    }
+                }
+                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref _asyncRunning, 0);
+                    if (Volatile.Read(ref _asyncQueued) == 1)
+                    {
+                        Action cb;
+                        lock (RefreshLock) { cb = _pendingCallback; }
+                        RequestRefreshAsync(cb);
+                    }
+                }
+            });
         }
 
         public static IReadOnlyList<TaskbarApp> Pinned()
@@ -440,9 +503,10 @@ namespace OpenPixel.UI
                 if (t != null)
                 {
                     dynamic shell = Activator.CreateInstance(t);
+                    dynamic sc = null;
                     try
                     {
-                        dynamic sc = shell.CreateShortcut(lnkPath);
+                        sc = shell.CreateShortcut(lnkPath);
                         string target = (string)sc.TargetPath ?? "";
                         args = (string)sc.Arguments ?? "";
                         if (!string.IsNullOrWhiteSpace(target))
@@ -450,7 +514,11 @@ namespace OpenPixel.UI
                             exePath = Environment.ExpandEnvironmentVariables(target.Trim());
                         }
                     }
-                    finally { try { Marshal.ReleaseComObject(shell); } catch { } }
+                    finally
+                    {
+                        if (sc != null) try { Marshal.ReleaseComObject(sc); } catch { }
+                        if (shell != null) try { Marshal.ReleaseComObject(shell); } catch { }
+                    }
                 }
             }
             catch { }
@@ -532,10 +600,49 @@ namespace OpenPixel.UI
             finally { CloseHandle(hProc); }
         }
 
+        private static (string ExePath, string Aumid) QueryProcessCached(uint pid, bool needAumid)
+        {
+            if (pid == 0) return ("", "");
+            long now = Environment.TickCount64;
+            lock (IdentityLock)
+            {
+                if (PidCache.TryGetValue(pid, out var c) && (now - c.CachedMs) < 30_000 && (!needAumid || !string.IsNullOrEmpty(c.Aumid)))
+                    return (c.ExePath, c.Aumid);
+            }
+            string exe = TryGetProcessExePath(pid);
+            string aumid = needAumid ? TryGetProcessAumid(pid) : "";
+            lock (IdentityLock)
+            {
+                if (PidCache.Count > 256)
+                {
+                    PidCache.Clear();
+                }
+                if (PidCache.TryGetValue(pid, out var prev) && !string.IsNullOrEmpty(prev.Aumid) && string.IsNullOrEmpty(aumid))
+                    aumid = prev.Aumid;
+                PidCache[pid] = (exe, aumid, now);
+            }
+            return (exe, aumid);
+        }
+
         private static void ResolveRealWindowIdentity(IntPtr hwnd, uint hostPid, out uint effectivePid, out string exePath, out string procName, out string aumid)
         {
+            long now = Environment.TickCount64;
+            lock (IdentityLock)
+            {
+                if (HwndIdentityCache.TryGetValue(hwnd, out var cached) &&
+                    cached.HostPid == hostPid &&
+                    (now - cached.CachedMs) < 20_000)
+                {
+                    effectivePid = cached.EffPid;
+                    exePath = cached.ExePath;
+                    procName = cached.ProcName;
+                    aumid = cached.Aumid;
+                    return;
+                }
+            }
+
             effectivePid = hostPid;
-            exePath = TryGetProcessExePath(hostPid);
+            (exePath, _) = QueryProcessCached(hostPid, needAumid: false);
             procName = !string.IsNullOrEmpty(exePath) ? Path.GetFileNameWithoutExtension(exePath) : "";
             aumid = TryGetWindowAppUserModelId(hwnd);
 
@@ -564,7 +671,7 @@ namespace OpenPixel.UI
                 if (foundChildPid != 0)
                 {
                     effectivePid = foundChildPid;
-                    string childExe = TryGetProcessExePath(foundChildPid);
+                    (string childExe, _) = QueryProcessCached(foundChildPid, needAumid: false);
                     if (!string.IsNullOrEmpty(childExe))
                     {
                         exePath = childExe;
@@ -575,7 +682,22 @@ namespace OpenPixel.UI
 
             if (string.IsNullOrEmpty(aumid) && effectivePid != 0)
             {
-                aumid = TryGetProcessAumid(effectivePid);
+                (_, aumid) = QueryProcessCached(effectivePid, needAumid: true);
+            }
+
+            lock (IdentityLock)
+            {
+                if (HwndIdentityCache.Count > 256)
+                {
+                    var dead = new List<IntPtr>();
+                    foreach (var k in HwndIdentityCache.Keys)
+                    {
+                        if (!Win32Layered.IsWindow(k)) dead.Add(k);
+                    }
+                    foreach (var d in dead) HwndIdentityCache.Remove(d);
+                    if (HwndIdentityCache.Count > 256) HwndIdentityCache.Clear();
+                }
+                HwndIdentityCache[hwnd] = (hostPid, effectivePid, exePath, procName, aumid, now);
             }
         }
 
@@ -665,9 +787,9 @@ namespace OpenPixel.UI
             return count;
         }
 
-        public static void Refresh()
+        public static void Refresh(bool force = false)
         {
-            if (Environment.TickCount64 - _lastRefreshMs < 1100) return;
+            if (!force && Environment.TickCount64 - _lastRefreshMs < 900) return;
             _lastRefreshMs = Environment.TickCount64;
 
             var pinnedList = new List<TaskbarApp>(Pinned());

@@ -169,7 +169,7 @@ namespace OpenPixel.UI
             if (_timer.Interval != targetMs) _timer.Interval = targetMs;
 
             double nowSec = _clock.Elapsed.TotalSeconds;
-            float dt = Math.Clamp((float)(nowSec - _lastFrameSec), 0.002f, 0.06f);
+            float dt = Math.Clamp((float)(nowSec - _lastFrameSec), 0.002f, 0.033f);
             _lastFrameSec = nowSec;
 
             RenderAndPresent();

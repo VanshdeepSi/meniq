@@ -34,6 +34,8 @@ native/openpixel_native/target/
 /*.dll
 /OpenPixel.deps.json
 /OpenPixel.runtimeconfig.json
+/OpenPixelUltimate.deps.json
+/OpenPixelUltimate.runtimeconfig.json
 
 # Local runtime data, private keys, credentials & certificates
 OpenPixelData/

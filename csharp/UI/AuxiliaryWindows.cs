@@ -7,6 +7,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -1008,6 +1009,12 @@ namespace OpenPixel.UI
         [DllImport("user32.dll")]
         private static extern bool IsZoomed(IntPtr hWnd);
 
+        private delegate void WinEventProc(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventProc lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+        [DllImport("user32.dll")]
+        private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
         private bool _appBarRegistered;
         private Rectangle _appBarMonitor = Rectangle.Empty;
         private float _hideSlide01;       // 0 = docked visible, 1 = slid down off-screen
@@ -1053,6 +1060,13 @@ namespace OpenPixel.UI
         private float _lastClockW = 84.0f;
         private int _activeHoverScreenX = 0;
         private System.Windows.Forms.Timer _hoverHideGraceTimer;
+        private int _uiRefreshPending;
+        private IntPtr _tbFgHook = IntPtr.Zero;
+        private IntPtr _tbMinHook = IntPtr.Zero;
+        private WinEventProc _tbWinEventProc;
+        private readonly SKPathBuilder _dockPathBuilder = new();
+        private SKPath _cachedDockSkPath;
+        private float _dockPathX = float.NaN, _dockPathY, _dockPathW, _dockPathH, _dockPathR, _dockPathWaveX, _dockPathWaveAmp;
 
         private const int WM_POWERBROADCAST = 0x0218;
         private const int PBT_APMPOWERSTATUSCHANGE = 0x000A;
@@ -1091,6 +1105,41 @@ namespace OpenPixel.UI
                     _dragHoverApp = null;
                 }
             };
+
+            _tbWinEventProc = (_, _, _, idObject, _, _, _) =>
+            {
+                if (idObject != 0 || IsDisposed || !IsHandleCreated) return;
+                TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: true);
+            };
+            try
+            {
+                _tbFgHook = SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, _tbWinEventProc, 0, 0, 0x0000);
+                _tbMinHook = SetWinEventHook(0x0016, 0x0017, IntPtr.Zero, _tbWinEventProc, 0, 0, 0x0000);
+            }
+            catch { }
+        }
+
+        private void NotifyAppsUpdated()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            if (Interlocked.Exchange(ref _uiRefreshPending, 1) == 1) return;
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    Interlocked.Exchange(ref _uiRefreshPending, 0);
+                    if (IsDisposed || !IsHandleCreated) return;
+                    _cachedTray = TrayIcons.SnapshotEntries();
+                    _cachedDockApps = TaskbarApps.DockItems(64);
+                    _paintPending = true;
+                    if (!_animTimer.Enabled) RenderNow();
+                    else WakeTaskbarAnimation();
+                }));
+            }
+            catch
+            {
+                Interlocked.Exchange(ref _uiRefreshPending, 0);
+            }
         }
 
         private MonitorInfo TargetMonitor()
@@ -1151,7 +1200,7 @@ namespace OpenPixel.UI
             if (IsDisposed) { _animTimer.Stop(); return; }
             long nowTicks = Stopwatch.GetTimestamp();
             float dt = _lastAnimTicks > 0
-                ? Math.Clamp((float)Stopwatch.GetElapsedTime(_lastAnimTicks, nowTicks).TotalSeconds, 0.001f, 0.05f)
+                ? Math.Clamp((float)Stopwatch.GetElapsedTime(_lastAnimTicks, nowTicks).TotalSeconds, 0.001f, 0.033f)
                 : 0.016f;
             _lastAnimTicks = nowTicks;
 
@@ -1317,6 +1366,7 @@ namespace OpenPixel.UI
             if (_state.IsFullscreenGameActive || _state.IsAnyFullscreenApp)
             {
                 SyncAppBarReservation(false);
+                _hoverPopup?.HidePopup();
                 if (Visible) Hide();
                 _forceHidden = true;
                 _autoHideRevealed = false;
@@ -1443,9 +1493,25 @@ namespace OpenPixel.UI
             return width;
         }
 
-        private static SKPath CreateWavyBottomTaskbarSkPath(float x, float y, float w, float h, float r, float waveX, float waveAmp)
+        private SKPath GetOrCreateWavyBottomTaskbarSkPath(float x, float y, float w, float h, float r, float waveX, float waveAmp)
         {
-            var path = new SKPath();
+            if (_cachedDockSkPath != null &&
+                !float.IsNaN(_dockPathX) &&
+                MathF.Abs(_dockPathX - x) < 0.01f &&
+                MathF.Abs(_dockPathY - y) < 0.01f &&
+                MathF.Abs(_dockPathW - w) < 0.01f &&
+                MathF.Abs(_dockPathH - h) < 0.01f &&
+                MathF.Abs(_dockPathR - r) < 0.01f &&
+                MathF.Abs(_dockPathWaveX - waveX) < 0.05f &&
+                MathF.Abs(_dockPathWaveAmp - waveAmp) < 0.01f)
+            {
+                return _cachedDockSkPath;
+            }
+
+            _dockPathX = x; _dockPathY = y; _dockPathW = w; _dockPathH = h;
+            _dockPathR = r; _dockPathWaveX = waveX; _dockPathWaveAmp = waveAmp;
+            SKPathBuilder path = _dockPathBuilder;
+            path.Reset();
             float right = x + w;
             float bottom = y + h;
             float flare = Math.Clamp(FlarePad, 8.0f, 18.0f);
@@ -1500,7 +1566,9 @@ namespace OpenPixel.UI
             path.LineTo(right, bottom - flare);
             path.CubicTo(right, bottom - flare * 0.35f, right + flare * 0.35f, bottom, right + flare, bottom);
             path.Close();
-            return path;
+            _cachedDockSkPath?.Dispose();
+            _cachedDockSkPath = path.Detach();
+            return _cachedDockSkPath;
         }
 
         public void RenderNow()
@@ -1511,6 +1579,7 @@ namespace OpenPixel.UI
 
             if (_state.IsFullscreenGameActive || _forceHidden)
             {
+                _hoverPopup?.HidePopup();
                 if (Visible) Hide();
                 return;
             }
@@ -1522,12 +1591,12 @@ namespace OpenPixel.UI
             Rectangle monitor = TargetMonitor().Bounds;
             long nowTick = Environment.TickCount64;
             int maxLogicalW = (int)MathF.Floor((monitor.Width - 16) / tbScale);
-            if (nowTick - _lastAppsRefreshMs >= 400 || _cachedDockApps.Count == 0)
+            _cachedTray = TrayIcons.SnapshotEntries();
+            _cachedDockApps = TaskbarApps.DockItems(64);
+            if (nowTick - _lastAppsRefreshMs >= 650 || _cachedDockApps.Count == 0)
             {
                 _lastAppsRefreshMs = nowTick;
-                TaskbarApps.Refresh();
-                _cachedTray = TrayIcons.SnapshotEntries();
-                _cachedDockApps = TaskbarApps.DockItems(64);
+                TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: _cachedDockApps.Count == 0);
             }
             IReadOnlyList<TrayEntry> tray = _cachedTray;
             int trayCount = _trayExpanded ? Math.Min(tray.Count, 12) : Math.Min(tray.Count, 4);
@@ -1603,7 +1672,7 @@ namespace OpenPixel.UI
             _waveTargetAmp = dockHovered ? 6.5f : 0.0f;
 
             // Flush bottom-docked upside-down notch with sub-pixel 256-level antialiased macOS top wave curve
-            using SKPath skPath = CreateWavyBottomTaskbarSkPath(barRect.X, barRect.Y, barRect.Width, barRect.Height, notchR, _waveX, _waveAmp);
+            SKPath skPath = GetOrCreateWavyBottomTaskbarSkPath(barRect.X, barRect.Y, barRect.Width, barRect.Height, notchR, _waveX, _waveAmp);
             Graphics g = _renderer.G;
 
             bool drewGlass = false;
@@ -1684,7 +1753,7 @@ namespace OpenPixel.UI
                     : 0.0f;
                 float liftY = mag * 0.72f;
 
-                Bitmap icon = AppIcons.ForTaskbarApp(app);
+                Bitmap icon = AppIcons.ForTaskbarAppCached(app, NotifyAppsUpdated);
                 if (icon != null)
                 {
                     float side = iconBase + mag * 1.15f;
@@ -1733,8 +1802,8 @@ namespace OpenPixel.UI
                 {
                     bool shift = (Control.ModifierKeys & Keys.Shift) != 0;
                     TaskbarApps.Activate(captured, forceNewInstance: shift);
-                    TaskbarApps.Invalidate();
                     _lastAppsRefreshMs = 0;
+                    TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: true);
                 });
                 cursor += appStride;
             }
@@ -2139,19 +2208,15 @@ namespace OpenPixel.UI
             _hoverPopup.MouseLeftPopup += () => ScheduleHideHoverPopup();
             _hoverPopup.WindowClosedFromPopup += () =>
             {
-                TaskbarApps.Invalidate();
                 _lastAppsRefreshMs = 0;
-                _paintPending = true;
-                if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(RenderNow));
+                TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: true);
             };
             _hoverPopup.AllCardsDismissed += () =>
             {
                 _lastHoverKey = "";
                 _pendingHoverKey = "";
-                TaskbarApps.Invalidate();
                 _lastAppsRefreshMs = 0;
-                _paintPending = true;
-                if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(RenderNow));
+                TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: true);
             };
         }
 
@@ -2489,6 +2554,9 @@ namespace OpenPixel.UI
         {
             if (disposing)
             {
+                if (_tbFgHook != IntPtr.Zero) { try { UnhookWinEvent(_tbFgHook); } catch { } _tbFgHook = IntPtr.Zero; }
+                if (_tbMinHook != IntPtr.Zero) { try { UnhookWinEvent(_tbMinHook); } catch { } _tbMinHook = IntPtr.Zero; }
+                _tbWinEventProc = null;
                 SyncAppBarReservation(false);
                 _animTimer.Dispose();
                 _visibilityTimer.Dispose();
@@ -2498,6 +2566,9 @@ namespace OpenPixel.UI
                 _hoverPopup?.Dispose();
                 _trayOverflowPopup?.Dispose();
                 _startMenu?.Dispose();
+                _cachedDockSkPath?.Dispose();
+                _cachedDockSkPath = null;
+                _dockPathBuilder.Dispose();
                 _renderer.Dispose();
             }
             base.Dispose(disposing);
@@ -2725,6 +2796,7 @@ namespace OpenPixel.UI
         {
             UnregisterAllThumbnails();
             _cards.Clear();
+            _app = null;
             _hoverCardIdx = -1;
             _hoverCloseIdx = -1;
             if (Visible) Hide();
@@ -2781,13 +2853,20 @@ namespace OpenPixel.UI
             {
                 if (!card.IsMinimized && DwmRegisterThumbnail(Handle, card.Hwnd, out IntPtr tid) == 0 && tid != IntPtr.Zero)
                 {
-                    if (DwmQueryThumbnailSourceSize(tid, out PSIZE srcSz) == 0 && srcSz.cx > 2 && srcSz.cy > 2)
+                    try
                     {
-                        card.DwmThumbId = tid;
-                        UpdateCardThumbnailRect(card, srcSz);
-                        continue;
+                        if (DwmQueryThumbnailSourceSize(tid, out PSIZE srcSz) == 0 && srcSz.cx > 2 && srcSz.cy > 2)
+                        {
+                            card.DwmThumbId = tid;
+                            UpdateCardThumbnailRect(card, srcSz);
+                            continue;
+                        }
                     }
-                    DwmUnregisterThumbnail(tid);
+                    finally
+                    {
+                        if (card.DwmThumbId != tid)
+                            try { DwmUnregisterThumbnail(tid); } catch { }
+                    }
                 }
 
                 // Fallback capture when minimized or when DWM has no composition texture
@@ -2888,7 +2967,16 @@ namespace OpenPixel.UI
 
             if (_mode == PopupMode.Windows)
             {
-                Bitmap appIcon = _app != null ? AppIcons.ForTaskbarApp(_app) : null;
+                Bitmap appIcon = _app != null
+                    ? AppIcons.ForTaskbarAppCached(_app, () =>
+                    {
+                        if (IsHandleCreated && !IsDisposed)
+                        {
+                            try { BeginInvoke(new Action(() => { if (!IsDisposed && Visible) RenderNow(); })); }
+                            catch { }
+                        }
+                    })
+                    : null;
                 for (int i = 0; i < _cards.Count; ++i)
                 {
                     WindowCard card = _cards[i];

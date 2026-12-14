@@ -770,7 +770,8 @@ namespace OpenPixel.Core
             return fallback;
         }
 
-        // Launch-at-startup is a real per-user Run entry, not just a stored flag.
+        // Launch-at-startup points exclusively to the custom isolated executable (Environment.ProcessPath)
+        // and removes any legacy stock "OpenPixel" Run entry.
         public static void ApplyLaunchAtStartup(bool enabled)
         {
             try
@@ -778,19 +779,22 @@ namespace OpenPixel.Core
                 using Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
                     @"Software\Microsoft\Windows\CurrentVersion\Run");
                 if (key == null) return;
+                key.DeleteValue("OpenPixel", false);
                 if (enabled)
                 {
                     string exe = Environment.ProcessPath;
                     if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
                         exe = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
                     if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
-                        exe = Path.Combine(AppContext.BaseDirectory, "OpenPixel.exe");
+                        exe = Path.Combine(
+                            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                            "Programs", "OpenPixelUltimate", "OpenPixelUltimate.exe");
                     if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
-                        key.SetValue("OpenPixel", "\"" + exe + "\"");
+                        key.SetValue("OpenPixelUltimate", "\"" + exe + "\"");
                 }
                 else
                 {
-                    key.DeleteValue("OpenPixel", false);
+                    key.DeleteValue("OpenPixelUltimate", false);
                 }
             }
             catch { }

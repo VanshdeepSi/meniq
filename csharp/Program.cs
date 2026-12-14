@@ -198,40 +198,7 @@ namespace OpenPixel
                 try { DiscordService.AutoConnectIfConfigured(_state); } catch { }
             });
 
-            // Seamless GitHub Releases auto-updater: downloads & swaps OpenPixel.exe automatically
-            AutoUpdater.StartBackgroundLoop(
-                _state,
-                () =>
-                {
-                    try
-                    {
-                        if (!IsDisposed && IsHandleCreated)
-                        {
-                            BeginInvoke(new Action(() =>
-                            {
-                                if (IsDisposed) return;
-                                StartAnimTimer();
-                                RenderIslandNow();
-                            }));
-                        }
-                    }
-                    catch { }
-                },
-                () =>
-                {
-                    try
-                    {
-                        if (!IsDisposed && IsHandleCreated)
-                        {
-                            BeginInvoke(new Action(() =>
-                            {
-                                try { Application.Exit(); } catch { Environment.Exit(0); }
-                            }));
-                        }
-                        else Environment.Exit(0);
-                    }
-                    catch { Environment.Exit(0); }
-                });
+            AutoUpdater.CleanupAnyStagedUpdates();
 
             _animTimer = new System.Windows.Forms.Timer { Interval = 16 };
             _animTimer.Tick += (_, _) => StepSpringsAndRender();
@@ -836,7 +803,7 @@ namespace OpenPixel
         {
             long nowTs = Stopwatch.GetTimestamp();
             float dt = _lastAnimTimestamp > 0
-                ? Math.Clamp((float)Stopwatch.GetElapsedTime(_lastAnimTimestamp, nowTs).TotalSeconds, 0.001f, 0.05f)
+                ? Math.Clamp((float)Stopwatch.GetElapsedTime(_lastAnimTimestamp, nowTs).TotalSeconds, 0.001f, 0.033f)
                 : 0.016f;
             _lastAnimTimestamp = nowTs;
             float nowSec = (float)Stopwatch.GetElapsedTime(AnimClockStart, nowTs).TotalSeconds;
@@ -2128,10 +2095,14 @@ namespace OpenPixel
             _radialConverter?.Dispose();
             _wallpaperPicker?.Close();
             _wallpaperPicker?.Dispose();
+            if (_fgHook != IntPtr.Zero) { try { UnhookWinEvent(_fgHook); } catch { } _fgHook = IntPtr.Zero; }
+            if (_minHook != IntPtr.Zero) { try { UnhookWinEvent(_minHook); } catch { } _minHook = IntPtr.Zero; }
+            _winEventDelegate = null;
             WindowsSystemHooks.Shutdown(_state);
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
             AuxiliaryWindows.CloseAll(_state);
+            AppIcons.Shutdown();
             ConfigManager.SaveAtomic(_state);
             _onboardingWindow?.Close();
             _onboardingWindow?.Dispose();
@@ -3018,8 +2989,7 @@ namespace OpenPixel
                 try { LocalNetworkServers.Start(state); } catch { }
             });
 
-            // The updater's apply script leaves this marker only after a clean copy.
-            AutoUpdater.ShowInstalledUpdateNotice(state);
+            AutoUpdater.CleanupAnyStagedUpdates();
 
             var mainForm = new IslandMainForm(forceOnboarding);
             if (!string.IsNullOrWhiteSpace(startupConvertPath))

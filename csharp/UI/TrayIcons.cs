@@ -158,9 +158,12 @@ namespace OpenPixel.UI
         }
 
         private static readonly object Sync = new();
-        private static List<TrayEntry> _cached = new();
+        private static TrayEntry[] _cached = Array.Empty<TrayEntry>();
+        private static readonly List<(Bitmap Bmp, long RetiredMs)> RetiredIcons = new();
         private static long _lastScanMs;
         private static int _scanning;
+        private static long _win11Generation = 1;
+        private static long _builtWin11Generation = 0;
 
         // Windows 11 Shell_TrayWnd WM_COPYDATA listener state
         private static readonly Dictionary<(IntPtr Hwnd, uint Id), CapturedIcon> Win11Icons = new();
@@ -170,6 +173,23 @@ namespace OpenPixel.UI
         private static WndProcDelegate _wndProcKeepAlive;
         private static volatile bool _listenerStarted;
         private static volatile bool _shuttingDown;
+
+        private static void RetireBitmapLocked(Bitmap bmp, long nowMs)
+        {
+            if (bmp != null) RetiredIcons.Add((bmp, nowMs));
+        }
+
+        private static void DrainRetiredBitmapsLocked(long nowMs, bool forceAll = false)
+        {
+            for (int i = RetiredIcons.Count - 1; i >= 0; --i)
+            {
+                if (forceAll || (nowMs - RetiredIcons[i].RetiredMs) >= 6000)
+                {
+                    try { RetiredIcons[i].Bmp?.Dispose(); } catch { }
+                    RetiredIcons.RemoveAt(i);
+                }
+            }
+        }
 
         public static IReadOnlyList<Bitmap> Snapshot()
         {
@@ -184,28 +204,42 @@ namespace OpenPixel.UI
 
         public static IReadOnlyList<TrayEntry> SnapshotEntries()
         {
+            long now = Environment.TickCount64;
             lock (Sync)
             {
-                if (Environment.TickCount64 - _lastScanMs > 3000 && Interlocked.CompareExchange(ref _scanning, 1, 0) == 0)
+                DrainRetiredBitmapsLocked(now);
+                bool stale = (now - _lastScanMs > 3000) || (_builtWin11Generation != _win11Generation);
+                if (stale && Interlocked.CompareExchange(ref _scanning, 1, 0) == 0)
                 {
-                    _lastScanMs = Environment.TickCount64;
+                    _lastScanMs = now;
                     _ = System.Threading.Tasks.Task.Run(() =>
                     {
                         try
                         {
                             List<TrayEntry> fresh = ReadClassicToolbar();
+                            bool isWin11 = false;
+                            long targetGen = 0;
                             if (fresh.Count == 0 && !_shuttingDown)
                             {
                                 EnsureWin11ListenerStarted();
-                                fresh = BuildWin11Snapshot();
+                                lock (Sync)
+                                {
+                                    targetGen = _win11Generation;
+                                    if (_builtWin11Generation == targetGen && _cached.Length > 0)
+                                        return;
+                                }
+                                fresh = BuildWin11Snapshot(out targetGen);
+                                isWin11 = true;
                             }
+                            TrayEntry[] nextArr = fresh.Count == 0 ? Array.Empty<TrayEntry>() : fresh.ToArray();
+                            long doneMs = Environment.TickCount64;
                             lock (Sync)
                             {
                                 foreach (var old in _cached)
-                                {
-                                    try { old.Icon?.Dispose(); } catch { }
-                                }
-                                _cached = fresh;
+                                    RetireBitmapLocked(old.Icon, doneMs);
+                                _cached = nextArr;
+                                if (isWin11) _builtWin11Generation = targetGen;
+                                DrainRetiredBitmapsLocked(doneMs);
                             }
                         }
                         catch { }
@@ -278,6 +312,12 @@ namespace OpenPixel.UI
                     try { kv.Value.Icon?.Dispose(); } catch { }
                 }
                 Win11Icons.Clear();
+                foreach (var old in _cached)
+                {
+                    try { old.Icon?.Dispose(); } catch { }
+                }
+                _cached = Array.Empty<TrayEntry>();
+                DrainRetiredBitmapsLocked(Environment.TickCount64, forceAll: true);
             }
         }
 
@@ -422,8 +462,9 @@ namespace OpenPixel.UI
                 {
                     if (Win11Icons.TryGetValue(key, out var existing))
                     {
-                        try { existing.Icon?.Dispose(); } catch { }
+                        RetireBitmapLocked(existing.Icon, Environment.TickCount64);
                         Win11Icons.Remove(key);
+                        ++_win11Generation;
                     }
                 }
                 return;
@@ -468,7 +509,7 @@ namespace OpenPixel.UI
 
                 if (bmp != null)
                 {
-                    try { item.Icon?.Dispose(); } catch { }
+                    RetireBitmapLocked(item.Icon, Environment.TickCount64);
                     item.Icon = bmp;
                 }
 
@@ -484,6 +525,7 @@ namespace OpenPixel.UI
                 {
                     item.Version = unchecked((uint)Marshal.ReadInt32(ptr, 808));
                 }
+                ++_win11Generation;
             }
         }
 
@@ -500,10 +542,11 @@ namespace OpenPixel.UI
             return new string(chars, 0, len).Trim();
         }
 
-        private static List<TrayEntry> BuildWin11Snapshot()
+        private static List<TrayEntry> BuildWin11Snapshot(out long generation)
         {
             var result = new List<TrayEntry>();
             var deadKeys = new List<(IntPtr, uint)>();
+            long now = Environment.TickCount64;
             lock (Sync)
             {
                 foreach (var kv in Win11Icons)
@@ -534,10 +577,12 @@ namespace OpenPixel.UI
                 {
                     if (Win11Icons.TryGetValue(dead, out var d))
                     {
-                        try { d.Icon?.Dispose(); } catch { }
+                        RetireBitmapLocked(d.Icon, now);
                         Win11Icons.Remove(dead);
+                        ++_win11Generation;
                     }
                 }
+                generation = _win11Generation;
             }
             return result;
         }

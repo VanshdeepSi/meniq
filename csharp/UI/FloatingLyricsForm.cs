@@ -82,6 +82,7 @@ namespace OpenPixel.UI
         private readonly LyricsRenderHitRegions _hits = new();
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private readonly System.Windows.Forms.Timer _timer;
+        private readonly SKPaint _resizeGripPaint = new() { Color = new SKColor(255, 255, 255, 130), StrokeWidth = 1.6f, IsAntialias = true, StrokeCap = SKStrokeCap.Round };
 
         private IntPtr _memDc = IntPtr.Zero;
         private IntPtr _hBmp = IntPtr.Zero;
@@ -329,7 +330,7 @@ namespace OpenPixel.UI
 
             var cfg = _state.Settings.LyricsStudio ?? new LyricsStudioSettings();
             float nowSec = _state.Settings.ReduceMotion ? 0.0f : (float)_clock.Elapsed.TotalSeconds;
-            float dt = Math.Clamp((float)(_clock.Elapsed.TotalSeconds - _lastFrameSec), 0.008f, 0.06f);
+            float dt = Math.Clamp((float)(_clock.Elapsed.TotalSeconds - _lastFrameSec), 0.008f, 0.033f);
             _lastFrameSec = _clock.Elapsed.TotalSeconds;
             bool onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
             bool batterySaver = cfg.BatterySaverMode && onBattery;
@@ -344,9 +345,8 @@ namespace OpenPixel.UI
             // Resize handle hint bottom-right when editable & hovered
             if (showChrome && !cfg.FloatingLocked)
             {
-                using var rp = new SKPaint { Color = new SKColor(255, 255, 255, 130), StrokeWidth = 1.6f, IsAntialias = true, StrokeCap = SKStrokeCap.Round };
-                _skSurf.Canvas.DrawLine(w - 14, h - 6, w - 6, h - 14, rp);
-                _skSurf.Canvas.DrawLine(w - 9, h - 6, w - 6, h - 9, rp);
+                _skSurf.Canvas.DrawLine(w - 14, h - 6, w - 6, h - 14, _resizeGripPaint);
+                _skSurf.Canvas.DrawLine(w - 9, h - 6, w - 6, h - 9, _resizeGripPaint);
                 _skSurf.Canvas.Flush();
             }
 
@@ -525,6 +525,7 @@ namespace OpenPixel.UI
                 _timer?.Stop();
                 _timer?.Dispose();
                 ReleaseDib();
+                _resizeGripPaint.Dispose();
                 _studio.Dispose();
             }
             base.Dispose(disposing);

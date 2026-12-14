@@ -3626,6 +3626,7 @@ namespace OpenPixel.Services
                     isDesktopContextMenu ||
                     isExplorerDesktop ||
                     fgExe.Equals("OpenPixel.exe", StringComparison.OrdinalIgnoreCase) ||
+                    fgExe.Equals("OpenPixelUltimate.exe", StringComparison.OrdinalIgnoreCase) ||
                     fgExe.Equals("SearchHost.exe", StringComparison.OrdinalIgnoreCase) ||
                     fgExe.Equals("ShellExperienceHost.exe", StringComparison.OrdinalIgnoreCase) ||
                     fgExe.Equals("StartMenuExperienceHost.exe", StringComparison.OrdinalIgnoreCase) ||
@@ -3640,7 +3641,8 @@ namespace OpenPixel.Services
                 }
                 else if (isOwnProcess || isDesktopContextMenu || isExplorerDesktop ||
                          fgClass == "Shell_TrayWnd" || fgClass == "Shell_SecondaryTrayWnd" ||
-                         fgExe.Equals("OpenPixel.exe", StringComparison.OrdinalIgnoreCase))
+                         fgExe.Equals("OpenPixel.exe", StringComparison.OrdinalIgnoreCase) ||
+                         fgExe.Equals("OpenPixelUltimate.exe", StringComparison.OrdinalIgnoreCase))
                 {
                     // Interacting with the notch itself, the taskbar, or right-clicking the desktop
                     // preserves whether the user is on the Home Screen vs over an app window.
@@ -3735,6 +3737,7 @@ namespace OpenPixel.Services
             {
                 bool fgIsDifferentRealApp = fgWnd != IntPtr.Zero && fgWnd != _fullscreenLatchHwnd && !desktopForeground &&
                     !fgExe.Equals("OpenPixel.exe", StringComparison.OrdinalIgnoreCase) &&
+                    !fgExe.Equals("OpenPixelUltimate.exe", StringComparison.OrdinalIgnoreCase) &&
                     !fgExe.Equals("SearchHost.exe", StringComparison.OrdinalIgnoreCase) &&
                     !fgExe.Equals("StartMenuExperienceHost.exe", StringComparison.OrdinalIgnoreCase) &&
                     !fgExe.Equals("ShellExperienceHost.exe", StringComparison.OrdinalIgnoreCase);
@@ -3923,6 +3926,7 @@ namespace OpenPixel.Services
             if (string.IsNullOrWhiteSpace(appOrPath)) return true;
             string name = Path.GetFileName(appOrPath);
             if (name.Equals("OpenPixel.exe", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("OpenPixelUltimate.exe", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("audiodg.exe", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("System", StringComparison.OrdinalIgnoreCase) ||
