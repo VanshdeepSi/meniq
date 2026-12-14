@@ -208,6 +208,67 @@ namespace OpenPixel.Services
             out (string Status, string ContentType, byte[] Body, string ExtraHeaders) resp)
         {
             resp = default;
+
+            if (path.Equals("/icons/apple-touch-icon.png", StringComparison.OrdinalIgnoreCase) ||
+                path.Equals("/apple-touch-icon.png", StringComparison.OrdinalIgnoreCase))
+            {
+                byte[] png = LoadBrandResource("OpenPixel.Brand.apple-touch-icon.png");
+                if (png.Length > 0)
+                {
+                    resp = ("200 OK", "image/png", png, "Cache-Control: public, max-age=86400\r\n");
+                    return true;
+                }
+            }
+            if (path.Equals("/icons/icon-192.png", StringComparison.OrdinalIgnoreCase))
+            {
+                byte[] png = LoadBrandResource("OpenPixel.Brand.icon-192.png");
+                if (png.Length > 0)
+                {
+                    resp = ("200 OK", "image/png", png, "Cache-Control: public, max-age=86400\r\n");
+                    return true;
+                }
+            }
+            if (path.Equals("/icons/icon-512.png", StringComparison.OrdinalIgnoreCase))
+            {
+                byte[] png = LoadBrandResource("OpenPixel.Brand.icon-512.png");
+                if (png.Length > 0)
+                {
+                    resp = ("200 OK", "image/png", png, "Cache-Control: public, max-age=86400\r\n");
+                    return true;
+                }
+            }
+            if (path.Equals("/favicon.ico", StringComparison.OrdinalIgnoreCase))
+            {
+                byte[] ico = LoadBrandResource("OpenPixel.Brand.favicon.ico");
+                if (ico.Length > 0)
+                {
+                    resp = ("200 OK", "image/x-icon", ico, "Cache-Control: public, max-age=86400\r\n");
+                    return true;
+                }
+            }
+            if (path.Equals("/manifest.webmanifest", StringComparison.OrdinalIgnoreCase))
+            {
+                string tokQ = qParams.TryGetValue("token", out string tq1) && !string.IsNullOrEmpty(tq1) ? tq1.Trim() : "";
+                string startUrl = string.IsNullOrEmpty(tokQ) ? "/ios" : $"/ios?token={Uri.EscapeDataString(tokQ)}";
+                string manifest = JsonSerializer.Serialize(new
+                {
+                    name = "meniq Link",
+                    short_name = "meniq",
+                    start_url = startUrl,
+                    display = "standalone",
+                    background_color = "#06070A",
+                    theme_color = "#06070A",
+                    orientation = "any",
+                    icons = new[]
+                    {
+                        new { src = "/icons/icon-192.png?v=meniq3", sizes = "192x192", type = "image/png", purpose = "any maskable" },
+                        new { src = "/icons/icon-512.png?v=meniq3", sizes = "512x512", type = "image/png", purpose = "any maskable" }
+                    }
+                });
+                resp = ("200 OK", "application/manifest+json", Encoding.UTF8.GetBytes(manifest), "Cache-Control: no-store\r\n");
+                return true;
+            }
+
             if (path.Equals("/api/ping", StringComparison.OrdinalIgnoreCase))
             {
                 string json = JsonSerializer.Serialize(new
@@ -227,8 +288,14 @@ namespace OpenPixel.Services
             bool isShelfDl = path.Equals("/api/shelf/download", StringComparison.OrdinalIgnoreCase) ||
                              path.Equals("/ios/api/download", StringComparison.OrdinalIgnoreCase);
             bool isShelfList = path.Equals("/api/shelf", StringComparison.OrdinalIgnoreCase);
+            bool isAudioSel = path.Equals("/api/audio/select", StringComparison.OrdinalIgnoreCase);
+            bool isMixerSet = path.Equals("/api/mixer/set", StringComparison.OrdinalIgnoreCase);
+            bool isTplApply = path.Equals("/api/template/apply", StringComparison.OrdinalIgnoreCase);
+            bool isShot = path.Equals("/api/shot", StringComparison.OrdinalIgnoreCase);
+            bool isDisconnect = path.Equals("/api/disconnect", StringComparison.OrdinalIgnoreCase);
 
-            if (!isClipboard && !isShelfDl && !isShelfList) return false;
+            if (!isClipboard && !isShelfDl && !isShelfList && !isAudioSel && !isMixerSet && !isTplApply && !isShot && !isDisconnect)
+                return false;
 
             if (!IsTokenValid(state, qParams, bearer, xTok, remoteIp))
             {
@@ -236,18 +303,96 @@ namespace OpenPixel.Services
                 return true;
             }
 
+            if (state.FirewallBlockedPort != 0) state.FirewallBlockedPort = 0;
+
+            if (isShot)
+            {
+                byte[] jpg = LocalNetworkServers.CaptureScreenshotJpegBytes();
+                if (jpg.Length > 0)
+                {
+                    resp = ("200 OK", "image/jpeg", jpg, "Cache-Control: no-store\r\nContent-Disposition: inline; filename=\"meniq-screen.jpg\"\r\n");
+                    return true;
+                }
+                resp = ("500 Internal Server Error", "application/json", Encoding.UTF8.GetBytes("{\"ok\":false}"), "");
+                return true;
+            }
+
+            if (isDisconnect)
+            {
+                DisconnectAllClients(state);
+                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes("{\"ok\":true}"), "");
+                return true;
+            }
+
+            if (isAudioSel)
+            {
+                string devId = ExtractJsonString(qParams, bodyUtf8, "id");
+                bool ok = !string.IsNullOrWhiteSpace(devId) && WindowsSystemHooks.SwitchDefaultAudioDevice(state, devId, isCapture: false);
+                if (ok) BroadcastSnapshot(state, "audio");
+                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes($"{{\"ok\":{(ok ? "true" : "false")}}}"), "Cache-Control: no-store\r\n");
+                return true;
+            }
+
+            if (isMixerSet)
+            {
+                int pid = ExtractJsonInt(qParams, bodyUtf8, "pid");
+                string proc = ExtractJsonString(qParams, bodyUtf8, "proc");
+                string act = ExtractJsonString(qParams, bodyUtf8, "act");
+                if (act == "mute")
+                {
+                    WindowsSystemHooks.ToggleAppAudioMute(state, pid, proc);
+                }
+                else if (float.TryParse(ExtractJsonString(qParams, bodyUtf8, "vol"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float vol))
+                {
+                    WindowsSystemHooks.SetAppAudioVolume(state, pid, proc, Math.Clamp(vol / 100.0f, 0f, 1f));
+                }
+                BroadcastSnapshot(state, "mixer");
+                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes("{\"ok\":true}"), "Cache-Control: no-store\r\n");
+                return true;
+            }
+
+            if (isTplApply)
+            {
+                string tplId = ExtractJsonString(qParams, bodyUtf8, "id");
+                bool ok = false;
+                if (!string.IsNullOrWhiteSpace(tplId))
+                {
+                    foreach (var t in DesktopTemplateService.GetBuiltInTemplates())
+                    {
+                        if (string.Equals(t.Id, tplId, StringComparison.OrdinalIgnoreCase))
+                        {
+                            DesktopTemplateService.ApplyTemplate(state, t, recordUndo: true);
+                            ok = true;
+                            break;
+                        }
+                    }
+                }
+                if (ok) BroadcastSnapshot(state, "template");
+                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes($"{{\"ok\":{(ok ? "true" : "false")}}}"), "Cache-Control: no-store\r\n");
+                return true;
+            }
+
             if (isClipboard)
             {
                 if (method == "POST")
                 {
+                    string imgDataUrl = ExtractJsonString(qParams, bodyUtf8, "imageDataUrl");
+                    bool autoPaste = ExtractJsonBool(qParams, bodyUtf8, "autoPaste");
+                    if (!string.IsNullOrEmpty(imgDataUrl))
+                    {
+                        bool imgCopied = ApplyPhoneClipboardImageToPc(state, imgDataUrl, autoPaste);
+                        string imgJson = JsonSerializer.Serialize(new { ok = imgCopied, copied = imgCopied, autoPaste });
+                        resp = (imgCopied ? "200 OK" : "400 Bad Request", "application/json", Encoding.UTF8.GetBytes(imgJson), "Cache-Control: no-store\r\n");
+                        return true;
+                    }
                     string incomingText = ExtractClipboardPostText(qParams, bodyUtf8);
                     if (string.IsNullOrEmpty(incomingText))
                     {
                         resp = ("400 Bad Request", "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Empty clipboard text\"}"), "");
                         return true;
                     }
-                    bool copied = ApplyPhoneClipboardToPc(state, incomingText);
-                    string json = JsonSerializer.Serialize(new { ok = true, copied, length = incomingText.Length });
+                    bool copied = ApplyPhoneClipboardToPc(state, incomingText, autoPaste);
+                    string json = JsonSerializer.Serialize(new { ok = true, copied, autoPaste, length = incomingText.Length });
                     resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes(json), "Cache-Control: no-store\r\n");
                     return true;
                 }
@@ -346,7 +491,61 @@ namespace OpenPixel.Services
             return "";
         }
 
-        private static bool ApplyPhoneClipboardToPc(GlobalAppState state, string text)
+        private static byte[] LoadBrandResource(string resourceName)
+        {
+            try
+            {
+                using var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName);
+                if (s == null) return Array.Empty<byte>();
+                using var ms = new MemoryStream();
+                s.CopyTo(ms);
+                return ms.ToArray();
+            }
+            catch { return Array.Empty<byte>(); }
+        }
+
+        private static string ExtractJsonString(Dictionary<string, string> qParams, string bodyUtf8, string key)
+        {
+            if (qParams != null && qParams.TryGetValue(key, out string qv) && !string.IsNullOrEmpty(qv))
+                return qv;
+            if (!string.IsNullOrWhiteSpace(bodyUtf8) && bodyUtf8.TrimStart().StartsWith("{"))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(bodyUtf8);
+                    if (doc.RootElement.TryGetProperty(key, out var p))
+                    {
+                        if (p.ValueKind == JsonValueKind.String) return p.GetString() ?? "";
+                        if (p.ValueKind == JsonValueKind.Number) return p.ToString();
+                    }
+                }
+                catch { }
+            }
+            return "";
+        }
+
+        private static int ExtractJsonInt(Dictionary<string, string> qParams, string bodyUtf8, string key)
+            => int.TryParse(ExtractJsonString(qParams, bodyUtf8, key), out int v) ? v : 0;
+
+        private static bool ExtractJsonBool(Dictionary<string, string> qParams, string bodyUtf8, string key)
+        {
+            if (qParams != null && qParams.TryGetValue(key, out string qv))
+                return qv == "1" || qv.Equals("true", StringComparison.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(bodyUtf8) && bodyUtf8.TrimStart().StartsWith("{"))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(bodyUtf8);
+                    if (doc.RootElement.TryGetProperty(key, out var p) &&
+                        (p.ValueKind == JsonValueKind.True || p.ValueKind == JsonValueKind.False))
+                        return p.GetBoolean();
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        private static bool ApplyPhoneClipboardToPc(GlobalAppState state, string text, bool autoPaste = false)
         {
             bool copied = false;
             try
@@ -362,12 +561,18 @@ namespace OpenPixel.Services
             }
             catch { }
 
+            if (copied && autoPaste)
+            {
+                Thread.Sleep(35);
+                LocalNetworkServers.SendCtrlV();
+            }
+
             long nowMs = ConfigManager.GetTickMs();
             WindowsSystemHooks.RecordPhoneClipboardText(state, text, nowMs);
             lock (state.SyncRoot)
             {
                 state.ToastPopupType = TopPopupType.Notice;
-                state.ToastTitle = "Copied from iPhone";
+                state.ToastTitle = autoPaste ? "Pasted into App" : "Copied from iPhone";
                 state.ToastSubtitle = text.Length > 48 ? text.Substring(0, 48).Replace("\r", "").Replace("\n", " ") + "…" : text.Replace("\r", "").Replace("\n", " ");
                 state.ToastAccent = Color.FromArgb(255, 48, 209, 88);
                 state.ToastIsReminder = false;
@@ -378,6 +583,56 @@ namespace OpenPixel.Services
             WindowsSystemHooks.RequestUiWake();
             BroadcastSnapshot(state, "clipboard");
             return copied;
+        }
+
+        private static bool ApplyPhoneClipboardImageToPc(GlobalAppState state, string dataUrl, bool autoPaste = false)
+        {
+            try
+            {
+                int comma = dataUrl.IndexOf(',');
+                string b64 = comma >= 0 ? dataUrl.Substring(comma + 1) : dataUrl;
+                byte[] bytes = Convert.FromBase64String(b64);
+                bool copied = false;
+                WindowsSystemHooks.SuppressNextClipboardUpdate(1600);
+                var th = new Thread(() =>
+                {
+                    try
+                    {
+                        using var ms = new MemoryStream(bytes);
+                        using var img = System.Drawing.Image.FromStream(ms);
+                        using var bmp = new System.Drawing.Bitmap(img);
+                        System.Windows.Forms.Clipboard.SetImage(bmp);
+                        copied = true;
+                    }
+                    catch { }
+                });
+                th.SetApartmentState(ApartmentState.STA);
+                th.Start();
+                th.Join(900);
+                if (copied && autoPaste)
+                {
+                    Thread.Sleep(45);
+                    LocalNetworkServers.SendCtrlV();
+                }
+                if (copied)
+                {
+                    long nowMs = ConfigManager.GetTickMs();
+                    lock (state.SyncRoot)
+                    {
+                        state.ToastPopupType = TopPopupType.Notice;
+                        state.ToastTitle = autoPaste ? "Pasted Image into App" : "Image from iPhone";
+                        state.ToastSubtitle = "Ready on Windows clipboard";
+                        state.ToastAccent = Color.FromArgb(255, 48, 209, 88);
+                        state.ToastIsReminder = false;
+                        state.ToastStartMs = nowMs;
+                        state.ToastExpireMs = nowMs + 2800;
+                        state.ToastActive = true;
+                    }
+                    WindowsSystemHooks.RequestUiWake();
+                }
+                return copied;
+            }
+            catch { return false; }
         }
 
         private static string BuildClipboardHistoryJson(GlobalAppState state)
@@ -728,6 +983,7 @@ namespace OpenPixel.Services
             var conn = new WsClientConn(client, ns);
             WsClients.TryAdd(conn, 0);
             state.ConnectedWsClients = WsClients.Count;
+            if (state.FirewallBlockedPort != 0) state.FirewallBlockedPort = 0;
             WindowsSystemHooks.RequestUiWake();
 
             try
@@ -804,20 +1060,43 @@ namespace OpenPixel.Services
             }
         }
 
+        public static void DisconnectAllClients(GlobalAppState state)
+        {
+            foreach (var conn in WsClients.Keys)
+            {
+                conn.Closed = true;
+                try { conn.Client.Close(); } catch { }
+            }
+            WsClients.Clear();
+            if (state != null) state.ConnectedWsClients = 0;
+            WindowsSystemHooks.RequestUiWake();
+        }
+
         private static void HandleWsClientMessage(GlobalAppState state, WsClientConn conn, string msg)
         {
             try
             {
+                if (state.FirewallBlockedPort != 0) state.FirewallBlockedPort = 0;
                 using var doc = JsonDocument.Parse(msg);
                 string type = doc.RootElement.TryGetProperty("type", out var tp) ? (tp.GetString() ?? "") : "";
                 if (type == "ping")
                 {
-                    SendWsTextFrame(conn, "{\"type\":\"pong\"}");
+                    long ts = doc.RootElement.TryGetProperty("ts", out var tEl) && tEl.TryGetInt64(out long tVal) ? tVal : 0;
+                    SendWsTextFrame(conn, $"{{\"type\":\"pong\",\"ts\":{ts}}}");
+                }
+                else if (type == "pad")
+                {
+                    string act = doc.RootElement.TryGetProperty("a", out var ap) ? (ap.GetString() ?? "") : "";
+                    int dx = doc.RootElement.TryGetProperty("dx", out var dxEl) && dxEl.TryGetInt32(out int xVal) ? xVal : 0;
+                    int dy = doc.RootElement.TryGetProperty("dy", out var dyEl) && dyEl.TryGetInt32(out int yVal) ? yVal : 0;
+                    string txt = doc.RootElement.TryGetProperty("text", out var txEl) ? (txEl.GetString() ?? "") : "";
+                    LocalNetworkServers.ExecutePadCommand(act, dx, dy, txt);
                 }
                 else if (type == "clipboard" && doc.RootElement.TryGetProperty("text", out var clipTxt))
                 {
                     string txt = clipTxt.GetString() ?? "";
-                    if (!string.IsNullOrWhiteSpace(txt)) ApplyPhoneClipboardToPc(state, txt);
+                    bool autoPaste = doc.RootElement.TryGetProperty("autoPaste", out var apEl) && apEl.ValueKind == JsonValueKind.True;
+                    if (!string.IsNullOrWhiteSpace(txt)) ApplyPhoneClipboardToPc(state, txt, autoPaste);
                 }
                 else if (type == "request_sync")
                 {

@@ -1615,14 +1615,32 @@ namespace OpenPixel.Services
                 case "move":
                 {
                     var pt = Cursor.Position;
-                    Cursor.Position = new Point(pt.X + Math.Clamp(dx, -220, 220), pt.Y + Math.Clamp(dy, -220, 220));
+                    Cursor.Position = new Point(pt.X + Math.Clamp(dx, -260, 260), pt.Y + Math.Clamp(dy, -260, 260));
                     break;
                 }
                 case "lclick": SendMouseFlag(0x0002 | 0x0004); break;
                 case "rclick": SendMouseFlag(0x0008 | 0x0010); break;
+                case "mclick": SendMouseFlag(0x0020 | 0x0040); break;
                 case "drag_start": SendMouseFlag(0x0002); break;
                 case "drag_end": SendMouseFlag(0x0004); break;
-                case "scroll": mouse_event(0x0800, 0, 0, Math.Clamp(dy, -12, 12) * 120, UIntPtr.Zero); break;
+                case "scroll":
+                    mouse_event(0x0800, 0, 0, Math.Clamp(dy, -12, 12) * 120, UIntPtr.Zero);
+                    break;
+                case "fscroll":
+                    if (dy != 0) mouse_event(0x0800, 0, 0, Math.Clamp(dy, -720, 720), UIntPtr.Zero);
+                    if (dx != 0) mouse_event(0x1000, 0, 0, Math.Clamp(dx, -720, 720), UIntPtr.Zero);
+                    break;
+                case "pinch":
+                    if (dy != 0) SendCtrlWheel(Math.Clamp(dy, -240, 240));
+                    break;
+                case "app_next": SendKeyChord(new byte[] { 0x12, 0x09 }); break;
+                case "app_prev": SendKeyChord(new byte[] { 0x12, 0x10, 0x09 }); break;
+                case "desk_left": SendKeyChord(new byte[] { 0x5B, 0x11, 0x25 }); break;
+                case "desk_right": SendKeyChord(new byte[] { 0x5B, 0x11, 0x27 }); break;
+                case "task_view": SendKeyChord(new byte[] { 0x5B, 0x09 }); break;
+                case "key":
+                    ExecuteSpecialKey(text);
+                    break;
                 case "type":
                     if (!string.IsNullOrEmpty(text)) SendUnicodeTextInput(text);
                     break;
@@ -1630,6 +1648,80 @@ namespace OpenPixel.Services
                 case "paste": SendCtrlKey(0x56); break;
                 case "undo": SendCtrlKey(0x5A); break;
             }
+        }
+
+        private static void ExecuteSpecialKey(string k)
+        {
+            if (string.IsNullOrWhiteSpace(k)) return;
+            switch (k.Trim().ToLowerInvariant())
+            {
+                case "esc": TapKey(0x1B); break;
+                case "tab": TapKey(0x09); break;
+                case "enter": TapKey(0x0D); break;
+                case "backspace": TapKey(0x08); break;
+                case "space": TapKey(0x20); break;
+                case "win": TapKey(0x5B); break;
+                case "up": TapExtendedKey(0x26); break;
+                case "down": TapExtendedKey(0x28); break;
+                case "left": TapExtendedKey(0x25); break;
+                case "right": TapExtendedKey(0x27); break;
+                case "ctrl_c":
+                case "copy": SendCtrlKey(0x43); break;
+                case "ctrl_v":
+                case "paste": SendCtrlKey(0x56); break;
+                case "ctrl_z":
+                case "undo": SendCtrlKey(0x5A); break;
+                case "ctrl_a": SendCtrlKey(0x41); break;
+            }
+        }
+
+        private static void SendCtrlWheel(int delta)
+        {
+            try
+            {
+                ushort sc = (ushort)MapVirtualKeyW(0x11, 0);
+                var down = new INPUT[] { new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = 0x11, wScan = sc, dwFlags = 0 } } };
+                var up = new INPUT[] { new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wVk = 0x11, wScan = sc, dwFlags = KEYEVENTF_KEYUP } } };
+                SendInput(1, down, Marshal.SizeOf<INPUT>());
+                mouse_event(0x0800, 0, 0, delta, UIntPtr.Zero);
+                SendInput(1, up, Marshal.SizeOf<INPUT>());
+            }
+            catch { }
+        }
+
+        internal static void SendCtrlV() => SendCtrlKey(0x56);
+
+        internal static byte[] CaptureScreenshotJpegBytes()
+        {
+            try
+            {
+                Rectangle bounds = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
+                using var bmp = new Bitmap(bounds.Width, bounds.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
+                }
+                int maxW = 1440;
+                int tw = bounds.Width > maxW ? maxW : bounds.Width;
+                int th = bounds.Width > maxW ? Math.Max(1, (int)Math.Round(bounds.Height * (maxW / (double)bounds.Width))) : bounds.Height;
+                using var scaled = tw != bounds.Width ? new Bitmap(bmp, tw, th) : null;
+                Bitmap target = scaled ?? bmp;
+                using var ms = new MemoryStream();
+                var enc = Array.Find(System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders(),
+                    c => c.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+                if (enc != null)
+                {
+                    using var ep = new System.Drawing.Imaging.EncoderParameters(1);
+                    ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 80L);
+                    target.Save(ms, enc, ep);
+                }
+                else
+                {
+                    target.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+                }
+                return ms.ToArray();
+            }
+            catch { return Array.Empty<byte>(); }
         }
 
         internal static (bool Ok, string Error) ExecuteAddAppSlot(GlobalAppState state, string label, string appPath)

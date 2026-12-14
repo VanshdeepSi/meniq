@@ -132,6 +132,31 @@ namespace OpenPixel.Services
         {
             try
             {
+                string exe = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName ?? "";
+                using (Microsoft.Win32.RegistryKey fwKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules"))
+                {
+                    if (fwKey != null)
+                    {
+                        string portToken = $"LPort={port}|";
+                        foreach (string valName in fwKey.GetValueNames())
+                        {
+                            string rule = fwKey.GetValue(valName) as string;
+                            if (string.IsNullOrEmpty(rule)) continue;
+                            if (!rule.Contains("Action=Allow|", StringComparison.OrdinalIgnoreCase)) continue;
+                            if (!rule.Contains("Dir=In|", StringComparison.OrdinalIgnoreCase)) continue;
+                            if (!rule.Contains("Active=TRUE|", StringComparison.OrdinalIgnoreCase)) continue;
+                            bool matchExe = !string.IsNullOrEmpty(exe) && rule.Contains(exe, StringComparison.OrdinalIgnoreCase);
+                            bool matchPort = rule.Contains(portToken, StringComparison.OrdinalIgnoreCase) &&
+                                             (rule.Contains("Name=meniq", StringComparison.OrdinalIgnoreCase) || matchExe);
+                            if (matchExe || matchPort) return true;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
                 using var p = Process.Start(new ProcessStartInfo
                 {
                     FileName = "netsh.exe",

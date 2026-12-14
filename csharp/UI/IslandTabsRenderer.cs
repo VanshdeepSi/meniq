@@ -23,6 +23,8 @@ namespace OpenPixel.UI
         private static List<string> _recentCaptures = new();
         private static int _calendarMonthOffset = 0; // 0 = real current month (DateTime.Today)
         private static int _shelfPageOffset = 0;
+        private static bool _phoneHudShowQr = false;
+        private static int _lastPhoneConnectedCount = 0;
         private static ClipboardEntry? _clipCopiedEntry;
         private static long _clipCopiedUntilMs;
 
@@ -3998,12 +4000,16 @@ namespace OpenPixel.UI
                             if (dev != null && dev.LastSeenMs > 0 && (nowTickMs - dev.LastSeenMs) < 18_000) deckLive++;
                     }
                     int totalLive = state.ConnectedWsClients + deckLive;
+                    if (totalLive > 0 && _lastPhoneConnectedCount == 0)
+                        _phoneHudShowQr = false;
+                    _lastPhoneConnectedCount = totalLive;
+
                     bool hasLive = totalLive > 0;
-                    bool fwBlocked = state.FirewallBlockedPort > 0 && !s.HostelTunnelEnabled;
+                    bool fwBlocked = !hasLive && state.FirewallBlockedPort > 0 && !s.HostelTunnelEnabled;
                     bool tunActive = s.HostelTunnelEnabled && !string.IsNullOrEmpty(state.TunnelPublicUrl);
                     bool tunConn = s.HostelTunnelEnabled && state.TunnelConnecting;
 
-                    string statusText = hasLive ? $"meniq Link \u00B7 Connected ({totalLive})"
+                    string statusText = hasLive ? $"iPhone \u00B7 Connected ({totalLive})"
                                       : fwBlocked ? "Firewall Blocking Phone"
                                       : tunActive ? "Hostel HTTPS Active"
                                       : tunConn ? "Tunnel Connecting..."
@@ -4013,24 +4019,50 @@ namespace OpenPixel.UI
                                    : tunActive ? Color.FromArgb(255, 43, 228, 234)
                                    : Color.FromArgb(255, 130, 195, 255);
 
-                    // Top bar: Status dot + Title + Right-aligned action pills (Firewall Allow if blocked + Android Deck toggle)
                     float rightCursor = bodyLeft + bodyW;
-                    string deckLbl = s.PcDeckEnabled ? "Deck: ON" : "Deck: OFF";
-                    float deckBtnW = MeasureButtonWidth(r, state, deckLbl, 10.6f, true, 18.0f, 76.0f, 104.0f);
-                    rightCursor -= deckBtnW;
-                    var deckBtn = new RectangleF(rightCursor, bodyTop, deckBtnW, 24.0f);
-                    float dHov = EaseHover(state, "deck-toggle", r.IsHovered(deckBtn, state.PointerDipX, state.PointerDipY));
-                    r.FillRoundedRect(deckBtn, 12.0f, s.PcDeckEnabled
-                        ? Color.FromArgb((int)(44 + 18 * dHov), 48, 209, 88)
-                        : Color.FromArgb((int)(22 + 16 * dHov), 255, 255, 255));
-                    r.DrawTextStr(deckLbl, deckBtn, 10.6f, true, s.PcDeckEnabled ? Color.FromArgb(255, 100, 238, 136) : theme.TextMuted, hAlign: StringAlignment.Center);
-                    r.AddHitRegion("deck-toggle", deckBtn, () =>
+                    if (hasLive)
                     {
-                        s.PcDeckEnabled = !s.PcDeckEnabled;
-                        if (s.PcDeckEnabled) LocalNetworkServers.GenerateTwoMinutePairingCode(state);
-                        LocalNetworkServers.ApplyDeckEnabled(state);
-                        ConfigManager.SaveAtomic(state);
-                    });
+                        float discW = MeasureButtonWidth(r, state, "Disconnect", 10.4f, true, 18.0f, 84.0f, 114.0f);
+                        rightCursor -= discW;
+                        var discBtn = new RectangleF(rightCursor, bodyTop, discW, 24.0f);
+                        float discHov = EaseHover(state, "link-disc", r.IsHovered(discBtn, state.PointerDipX, state.PointerDipY));
+                        r.FillRoundedRect(discBtn, 12.0f, Color.FromArgb((int)(36 + 24 * discHov), 255, 69, 58));
+                        r.DrawTextStr("Disconnect", discBtn, 10.4f, true, Color.FromArgb(255, 255, 148, 138), hAlign: StringAlignment.Center);
+                        r.AddHitRegion("link-disc", discBtn, () =>
+                        {
+                            _phoneHudShowQr = false;
+                            MeniqLinkProtocol.DisconnectAllClients(state);
+                        });
+
+                        string qrToggleLbl = _phoneHudShowQr ? "Phone HUD" : "Show QR";
+                        float qrToggleW = MeasureButtonWidth(r, state, qrToggleLbl, 10.4f, true, 18.0f, 78.0f, 106.0f);
+                        rightCursor -= (qrToggleW + 6.0f);
+                        var qrToggleBtn = new RectangleF(rightCursor, bodyTop, qrToggleW, 24.0f);
+                        float qtHov = EaseHover(state, "link-qr-tog", r.IsHovered(qrToggleBtn, state.PointerDipX, state.PointerDipY));
+                        r.FillRoundedRect(qrToggleBtn, 12.0f, Color.FromArgb((int)(24 + 18 * qtHov), 255, 255, 255));
+                        r.DrawTextStr(qrToggleLbl, qrToggleBtn, 10.4f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
+                        r.AddHitRegion("link-qr-tog", qrToggleBtn, () => _phoneHudShowQr = !_phoneHudShowQr);
+                    }
+                    else
+                    {
+                        bool linkLive = linkPort > 0;
+                        string deckLbl = linkLive ? "Link: LIVE" : "Link: Starting";
+                        float deckBtnW = MeasureButtonWidth(r, state, deckLbl, 10.6f, true, 18.0f, 82.0f, 116.0f);
+                        rightCursor -= deckBtnW;
+                        var deckBtn = new RectangleF(rightCursor, bodyTop, deckBtnW, 24.0f);
+                        float dHov = EaseHover(state, "deck-toggle", r.IsHovered(deckBtn, state.PointerDipX, state.PointerDipY));
+                        r.FillRoundedRect(deckBtn, 12.0f, linkLive
+                            ? Color.FromArgb((int)(42 + 18 * dHov), 48, 209, 88)
+                            : Color.FromArgb((int)(22 + 16 * dHov), 255, 255, 255));
+                        r.DrawTextStr(deckLbl, deckBtn, 10.6f, true, linkLive ? Color.FromArgb(255, 100, 238, 136) : theme.TextMuted, hAlign: StringAlignment.Center);
+                        r.AddHitRegion("deck-toggle", deckBtn, () =>
+                        {
+                            s.PcDeckEnabled = !s.PcDeckEnabled;
+                            if (s.PcDeckEnabled) LocalNetworkServers.GenerateTwoMinutePairingCode(state);
+                            LocalNetworkServers.ApplyDeckEnabled(state);
+                            ConfigManager.SaveAtomic(state);
+                        });
+                    }
 
                     if (fwBlocked)
                     {
@@ -4046,6 +4078,108 @@ namespace OpenPixel.UI
                     r.FillCircle(bodyLeft + 6.0f, bodyTop + 12.0f, 4.5f, dotColor);
                     r.DrawTextStr(statusText, new RectangleF(bodyLeft + 16.0f, bodyTop + 1.0f, Math.Max(80.0f, rightCursor - bodyLeft - 22.0f), 22.0f),
                         13.0f, true, fwBlocked ? Color.FromArgb(255, 255, 210, 88) : theme.TextPrimary);
+
+                    if (hasLive && !_phoneHudShowQr)
+                    {
+                        // Connected Phone HUD (auto-shown when iPhone WebSocket is active)
+                        float hudY = bodyTop + 32.0f;
+                        var statusCard = new RectangleF(bodyLeft, hudY, bodyW, 44.0f);
+                        r.FillRoundedRect(statusCard, 12.0f, Color.FromArgb(28, 48, 209, 88));
+                        r.DrawRoundedRect(statusCard, 12.0f, Color.FromArgb(72, 48, 209, 88), 1.0f);
+                        string chInfo = tunActive ? "Hostel HTTPS Tunnel" : $"{state.SelectedAdapterLabel} \u00B7 {state.LocalPrivateIp}:{linkPort}";
+                        r.DrawTextStr($"Live Sync Active \u00B7 {chInfo}", new RectangleF(bodyLeft + 12.0f, hudY + 5.0f, bodyW - 110.0f, 18.0f), 11.2f, true, Color.FromArgb(255, 148, 245, 176));
+                        r.DrawTextStr("Clipboard push, precision trackpad, audio mixer & File Shelf synced",
+                            new RectangleF(bodyLeft + 12.0f, hudY + 23.0f, bodyW - 110.0f, 16.0f), 9.4f, false, theme.TextMuted);
+
+                        var hudWebBtn = new RectangleF(statusCard.Right - 88.0f, hudY + 8.0f, 78.0f, 28.0f);
+                        float hwHov = EaseHover(state, "hud-open-web", r.IsHovered(hudWebBtn, state.PointerDipX, state.PointerDipY));
+                        r.FillRoundedRect(hudWebBtn, 9.0f, Color.FromArgb((int)(28 + 18 * hwHov), 255, 255, 255));
+                        r.DrawTextStr("Open Web", hudWebBtn, 9.8f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
+                        r.AddHitRegion("hud-open-web", hudWebBtn, () =>
+                        {
+                            try
+                            {
+                                string tok = LocalNetworkServers.EnsurePhoneLinkToken(state);
+                                Process.Start(new ProcessStartInfo($"http://127.0.0.1:{linkPort}/ios?token={Uri.EscapeDataString(tok)}") { UseShellExecute = true });
+                            }
+                            catch { }
+                        });
+
+                        float rowY = hudY + 54.0f;
+                        float qGap = 8.0f;
+                        float qw = (bodyW - qGap * 3.0f) / 4.0f;
+                        float qh = 62.0f;
+
+                        void HudCard(int idx, string key, string icon, string line1, string line2, Color accent, Action onClick)
+                        {
+                            var cardR = new RectangleF(bodyLeft + idx * (qw + qGap), rowY, qw, qh);
+                            float hov = EaseHover(state, key, r.IsHovered(cardR, state.PointerDipX, state.PointerDipY));
+                            r.FillRoundedRect(cardR, 12.0f, Color.FromArgb((int)(20 + 18 * hov), 255, 255, 255));
+                            r.DrawRoundedRect(cardR, 12.0f, Color.FromArgb((int)(26 + 24 * hov), accent.R, accent.G, accent.B), 1.0f);
+                            r.DrawLucideIcon(icon, cardR.X + 18.0f, cardR.Y + 20.0f, 15.0f, accent);
+                            r.DrawTextStr(line1, new RectangleF(cardR.X + 32.0f, cardR.Y + 10.0f, qw - 38.0f, 18.0f), 10.4f, true, theme.TextPrimary);
+                            r.DrawTextStr(line2, new RectangleF(cardR.X + 10.0f, cardR.Y + 36.0f, qw - 20.0f, 18.0f), 9.2f, false, theme.TextMuted);
+                            r.AddHitRegion(key, cardR, onClick);
+                        }
+
+                        HudCard(0, "hud-send-clip", "clipboard", "Send Clip", "Push PC clip", Color.FromArgb(255, 78, 179, 255), () =>
+                        {
+                            try
+                            {
+                                string txt = Clipboard.ContainsText() ? Clipboard.GetText() : "";
+                                if (!string.IsNullOrWhiteSpace(txt))
+                                    WindowsSystemHooks.RecordPhoneClipboardText(state, txt, ConfigManager.GetTickMs());
+                                MeniqLinkProtocol.BroadcastSnapshot(state, "clipboard");
+                                state.ToastPopupType = TopPopupType.Notice;
+                                state.ToastTitle = "Pushed to iPhone";
+                                state.ToastSubtitle = string.IsNullOrWhiteSpace(txt) ? "Synced clipboard history" : (txt.Length > 36 ? txt.Substring(0, 36) + "…" : txt);
+                                state.ToastAccent = Color.FromArgb(255, 48, 209, 88);
+                                state.ToastIsReminder = false;
+                                state.ToastStartMs = ConfigManager.GetTickMs();
+                                state.ToastExpireMs = state.ToastStartMs + 2200;
+                                state.ToastActive = true;
+                            }
+                            catch { }
+                        });
+
+                        HudCard(1, "hud-drop-file", "upload", "Drop File", "Send to phone", Color.FromArgb(255, 43, 228, 234), () =>
+                        {
+                            try
+                            {
+                                using var dlg = new OpenFileDialog { Title = "Drop File to iPhone", Multiselect = true };
+                                if (dlg.ShowDialog() == DialogResult.OK && dlg.FileNames.Length > 0)
+                                {
+                                    WindowsSystemHooks.AddFilesToShelf(state, dlg.FileNames);
+                                    state.ToastPopupType = TopPopupType.Notice;
+                                    state.ToastTitle = "Ready on iPhone";
+                                    state.ToastSubtitle = $"{dlg.FileNames.Length} file(s) synced";
+                                    state.ToastAccent = Color.FromArgb(255, 43, 228, 234);
+                                    state.ToastIsReminder = false;
+                                    state.ToastStartMs = ConfigManager.GetTickMs();
+                                    state.ToastExpireMs = state.ToastStartMs + 2400;
+                                    state.ToastActive = true;
+                                }
+                            }
+                            catch { }
+                        });
+
+                        HudCard(2, "hud-next-tpl", "layers", "Template", "Cycle layout", Color.FromArgb(255, 192, 132, 252), () =>
+                        {
+                            var tpls = DesktopTemplateService.GetBuiltInTemplates();
+                            if (tpls.Count > 0)
+                            {
+                                int curIdx = -1;
+                                for (int ti = 0; ti < tpls.Count; ++ti)
+                                    if (string.Equals(tpls[ti].Id, state.Settings.ActiveDesktopTemplateId, StringComparison.OrdinalIgnoreCase)) { curIdx = ti; break; }
+                                var next = tpls[(curIdx + 1) % tpls.Count];
+                                DesktopTemplateService.ApplyTemplate(state, next, recordUndo: true);
+                                MeniqLinkProtocol.BroadcastSnapshot(state, "template");
+                            }
+                        });
+
+                        HudCard(3, "hud-pair-qr", "qr-code", "Show QR", "Pair device", Color.FromArgb(255, 250, 204, 21), () => _phoneHudShowQr = true);
+                        break;
+                    }
 
                     // Left QR Box (114x114 DIP crisp quiet-zone QR)
                     float qrBoxY = bodyTop + 32.0f;

@@ -413,10 +413,20 @@ namespace OpenPixel.Services
         internal static string BuildStateJson(GlobalAppState state)
         {
             var mem = MemoryOptimizerService.GetSnapshot(refreshTopApps: false);
+            try { WindowsSystemHooks.RefreshAudioEndpoints(state); } catch { }
+            try { WindowsSystemHooks.RefreshAppAudioSessions(state); } catch { }
+
             var apps = new List<object>();
             var shelf = MeniqLinkProtocol.BuildShelfListObjects(state);
             var clipboard = MeniqLinkProtocol.BuildClipboardObjects(state);
             var todos = new List<object>();
+            var audioDevs = new List<object>();
+            var mixerApps = new List<object>();
+            var tpls = new List<object>();
+            foreach (var t in DesktopTemplateService.GetBuiltInTemplates())
+            {
+                tpls.Add(new { id = t.Id, name = t.Name, tag = string.IsNullOrWhiteSpace(t.Description) ? "Desktop Template" : t.Description });
+            }
 
             lock (state.SyncRoot)
             {
@@ -438,12 +448,50 @@ namespace OpenPixel.Services
                     var ti = state.TodoList[i];
                     if (ti != null)
                     {
-                        todos.Add(new
+                        todos.Add(new { index = i, text = ti.Text ?? "", done = ti.Done });
+                    }
+                }
+
+                for (int i = 0; i < Math.Min(8, state.AudioOutputDevices.Count); ++i)
+                {
+                    var d = state.AudioOutputDevices[i];
+                    if (d != null)
+                    {
+                        audioDevs.Add(new
                         {
-                            index = i,
-                            text = ti.Text ?? "",
-                            done = ti.Done
+                            id = d.Id,
+                            name = !string.IsNullOrWhiteSpace(d.ShortName) ? d.ShortName : d.FriendlyName,
+                            active = d.IsActive
                         });
+                    }
+                }
+
+                for (int i = 0; i < Math.Min(10, state.AppAudioSessions.Count); ++i)
+                {
+                    var m = state.AppAudioSessions[i];
+                    if (m != null)
+                    {
+                        mixerApps.Add(new
+                        {
+                            pid = m.ProcessId,
+                            proc = m.ProcessName ?? "",
+                            name = !string.IsNullOrWhiteSpace(m.DisplayName) ? m.DisplayName : m.ProcessName,
+                            vol = (int)MathF.Round(m.Volume01 * 100.0f),
+                            muted = m.Muted
+                        });
+                    }
+                }
+
+                string lyricLine = "";
+                if (state.Media.HasSession && state.Media.Lyrics != null && state.Media.Lyrics.Count > 0)
+                {
+                    int offMs = state.Settings.LyricsStudio?.GetTrackOffsetMs(state.Media.LyricsTrackKey) ?? 0;
+                    double pSec = state.Media.GetInterpolatedPositionSec(offMs);
+                    for (int li = 0; li < state.Media.Lyrics.Count; ++li)
+                    {
+                        if (state.Media.Lyrics[li].TimestampSec <= pSec + 0.15)
+                            lyricLine = state.Media.Lyrics[li].Text ?? "";
+                        else break;
                     }
                 }
 
@@ -471,6 +519,9 @@ namespace OpenPixel.Services
                     ip = state.LocalPrivateIp ?? "",
                     port = state.ActiveLinkPort > 0 ? state.ActiveLinkPort : (state.Settings.PcDeckPort > 0 ? state.Settings.PcDeckPort : 47821),
                     adapter = state.SelectedAdapterLabel ?? "LAN",
+                    tunnelUrl = state.TunnelPublicUrl ?? "",
+                    hostelMode = state.Settings.HostelTunnelEnabled,
+                    activeTemplateId = state.Settings.ActiveDesktopTemplateId ?? "",
                     mac = state.LocalMacAddress ?? "",
                     cpu = (int)MathF.Round(state.Telemetry.CpuPercent),
                     gpu = (int)MathF.Round(state.Telemetry.GpuPercent),
@@ -502,6 +553,7 @@ namespace OpenPixel.Services
                         isPlaying = state.Media.IsPlaying,
                         title = state.Media.Title ?? "",
                         artist = state.Media.Artist ?? "",
+                        lyricLine,
                         app = state.Media.SourceAppName ?? "",
                         posSec = (int)state.Media.PositionSec,
                         durSec = (int)state.Media.DurationSec,
@@ -509,6 +561,9 @@ namespace OpenPixel.Services
                         albumArtB64 = artB64,
                         audioLevel = audioLvl
                     },
+                    audioDevices = audioDevs,
+                    mixerApps,
+                    templates = tpls,
                     apps,
                     shelf,
                     clipboard,
@@ -532,2073 +587,841 @@ namespace OpenPixel.Services
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="meniq">
-<link rel="manifest" id="manifestLink" href="/ios/manifest.json">
-<link rel="apple-touch-icon" href="/ios/icon.svg">
+<meta name="theme-color" content="#06070A">
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=meniq3">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png?v=meniq3">
+<link rel="icon" href="/favicon.ico?v=meniq3">
+<link rel="manifest" id="manifestLink" href="/manifest.webmanifest?v=meniq3">
 <title>meniq Link</title>
 <style>
   :root {
+    --bg: #06070A;
+    --surface: rgba(255, 255, 255, 0.055);
+    --surface-2: rgba(255, 255, 255, 0.09);
+    --border: rgba(255, 255, 255, 0.11);
+    --border-strong: rgba(255, 255, 255, 0.22);
+    --ink: #F5F7FA;
+    --muted: rgba(212, 220, 232, 0.62);
     --accent: #2BE4EA;
-    --bg: linear-gradient(180deg, rgb(18,20,27) 0%, rgb(12,14,19) 55%, rgb(9,10,13) 100%);
-    --ink: rgb(246, 248, 251);
-    --muted: rgba(205, 214, 226, 0.70);
-    --neutral-fill: rgba(255, 255, 255, 0.15);
-    --neutral-rim: rgba(255, 255, 255, 0.18);
-    --row-fill: rgba(255, 255, 255, 0.095);
-    --row-rim: rgba(255, 255, 255, 0.08);
-    --card-bg: linear-gradient(180deg, rgba(255,255,255,0.17) 0%, rgba(255,255,255,0.11) 100%);
-    --card-rim: rgba(255, 255, 255, 0.24);
-    --card-spec: rgba(255, 255, 255, 0.42);
-    --dock-bg: linear-gradient(180deg, rgba(28,32,38,0.62) 0%, rgba(14,17,22,0.72) 100%);
-    --dock-rim: rgba(255, 255, 255, 0.24);
-    --dock-pill-bg: linear-gradient(180deg, rgba(255,255,255,0.26) 0%, rgba(255,255,255,0.15) 100%);
-    --dock-pill-rim: rgba(255, 255, 255, 0.44);
-    --inverse-bg: rgb(247, 247, 244);
-    --inverse-ink: rgb(12, 12, 14);
-    --blur: 26px;
-    --danger-bg: rgba(216, 66, 66, 0.21);
-    --danger-rim: rgba(255, 128, 128, 0.26);
-    --danger-ink: rgb(248, 113, 113);
+    --emerald: #30D158;
+    --amber: #FFBE28;
+    --danger: #FF5959;
+    --blur: 24px;
+    --safe-top: env(safe-area-inset-top, 10px);
+    --safe-bot: env(safe-area-inset-bottom, 16px);
   }
-  body.light-surface {
-    --ink: rgb(16, 18, 22);
-    --muted: rgba(56, 62, 74, 0.72);
-    --neutral-fill: rgba(255, 255, 255, 0.84);
-    --neutral-rim: rgba(12, 16, 22, 0.16);
-    --row-fill: rgba(12, 16, 22, 0.065);
-    --row-rim: rgba(12, 16, 22, 0.10);
-    --card-bg: linear-gradient(180deg, rgba(255,255,255,0.91) 0%, rgba(240,244,250,0.85) 100%);
-    --card-rim: rgba(18, 24, 32, 0.14);
-    --card-spec: rgba(255, 255, 255, 0.85);
-    --dock-bg: linear-gradient(180deg, rgba(255,255,255,0.91) 0%, rgba(240,243,248,0.84) 100%);
-    --dock-rim: rgba(18, 24, 32, 0.12);
-    --dock-pill-bg: linear-gradient(180deg, rgba(16,20,28,0.15) 0%, rgba(16,20,28,0.09) 100%);
-    --dock-pill-rim: rgba(255, 255, 255, 0.58);
-    --inverse-bg: rgb(18, 20, 26);
-    --inverse-ink: #ffffff;
-    --danger-bg: rgba(198, 46, 46, 0.11);
-    --danger-rim: rgba(198, 46, 46, 0.18);
-    --danger-ink: rgb(158, 26, 26);
-  }
-  body.flat-surface {
-    --blur: 0px;
-    --card-bg: rgb(19, 21, 26);
-    --card-rim: rgba(255, 255, 255, 0.12);
-    --card-spec: transparent;
-  }
-  body.light-surface.flat-surface {
-    --card-bg: rgb(252, 252, 250);
-    --card-rim: rgba(16, 20, 28, 0.16);
-  }
-
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; }
-  body {
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: radial-gradient(120% 80% at 20% -10%, rgba(43,228,234,0.11), transparent 55%),
+                radial-gradient(100% 70% at 90% 10%, rgba(124,140,255,0.09), transparent 52%),
+                var(--bg);
     color: var(--ink);
-    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
-    background: #090A0D;
-    display: flex;
-    justify-content: center;
-    -webkit-font-smoothing: antialiased;
-    user-select: none;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    overscroll-behavior: none;
+    overflow-x: hidden;
   }
-  .tnum { font-variant-numeric: tabular-nums; }
-
-  #ambientBackdrop {
-    position: fixed; inset: 0; z-index: 0;
-    background: var(--bg);
-    transition: background 0.9s ease;
+  .shell {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: calc(var(--safe-top) + 10px) 14px calc(var(--safe-bot) + 92px);
+    min-height: 100%;
   }
-  #waveCanvas {
-    position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1;
-    pointer-events: none;
-  }
-
-  .app-shell {
-    position: relative; z-index: 2;
-    width: 100%; max-width: 470px; height: 100%;
-    display: flex; flex-direction: column;
-    padding: calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 10px);
-  }
-  body.deck-landscape .app-shell { max-width: 100%; padding: 8px; }
-
-  /* Top Dynamic-Island Status Pill */
-  .top-pill-wrap {
-    display: flex; justify-content: center; flex-shrink: 0;
-    margin-top: 2px; margin-bottom: 10px;
-  }
-  .top-pill {
-    display: inline-flex; align-items: center; gap: 8px;
-    background: rgb(9, 10, 14);
-    border: 1px solid rgba(255,255,255,0.22);
-    border-radius: 18px;
-    padding: 7px 15px;
-    color: rgb(242, 241, 238);
-    font-size: 12.5px; font-weight: 500; letter-spacing: -0.01em;
-    cursor: pointer; transition: transform 0.12s ease;
-  }
-  body.light-surface .top-pill { background: rgb(18, 20, 24); }
-  .top-pill:active { transform: scale(0.96); }
-  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #38DCF4; flex-shrink: 0; }
-  .status-dot.rec { background: #FF453A; box-shadow: 0 0 8px #FF453A; }
-  .status-dot.off { background: #F0A541; }
-
-  .banner-notice {
-    text-align: center; font-size: 12px; color: rgb(240, 185, 85);
-    padding: 0 8px 8px; display: none; flex-shrink: 0;
-  }
-  .ios-install-bar {
-    display: none; text-align: center; font-size: 12px; color: var(--ink);
-    background: rgba(43,228,234,0.14); border: 1px solid rgba(43,228,234,0.34);
-    border-radius: 14px; padding: 8px 12px; margin-bottom: 10px; flex-shrink: 0;
-  }
-
-  /* Main Scroll Host */
-  .scroll-host {
-    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none; padding-bottom: 14px;
-  }
-  .scroll-host::-webkit-scrollbar { display: none; }
-
-  .tab-pane { display: none; }
-  .tab-pane.active { display: block; animation: tabFadeIn 0.16s ease-out; }
-  @keyframes tabFadeIn { from { opacity: 0; } to { opacity: 1; } }
-
-  /* LiquidGlassHelper.GlassContainer replica */
-  .glass-card {
-    position: relative;
-    background: var(--card-bg);
+  .topbar {
+    position: sticky; top: calc(var(--safe-top) + 4px); z-index: 40;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    border-radius: 20px;
+    background: rgba(12, 14, 20, 0.78);
     backdrop-filter: blur(var(--blur)); -webkit-backdrop-filter: blur(var(--blur));
-    border: 1px solid var(--card-rim);
+    border: 1px solid var(--border);
+    box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+  }
+  .brand-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand-dot {
+    width: 28px; height: 28px; border-radius: 9px; overflow: hidden; flex: 0 0 auto;
+    border: 1px solid var(--border-strong); background: #06070A;
+  }
+  .brand-dot img { width: 100%; height: 100%; display: block; }
+  .brand-meta { min-width: 0; }
+  .brand-title { font-size: 14px; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .brand-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    background: rgba(48, 209, 88, 0.14); border: 1px solid rgba(48, 209, 88, 0.34); color: #8EF5AA;
+    white-space: nowrap; flex: 0 0 auto;
+  }
+  .status-pill.warn { background: rgba(255, 190, 40, 0.14); border-color: rgba(255, 190, 40, 0.34); color: #FFD97D; }
+  .sdot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+
+  .bento-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  @media (min-width: 720px) {
+    .bento-grid.two { grid-template-columns: 1.12fr 0.88fr; align-items: start; }
+  }
+  .card {
+    background: linear-gradient(180deg, rgba(255,255,255,0.075), rgba(255,255,255,0.04));
+    border: 1px solid var(--border);
     border-radius: 22px;
-    padding: 16px;
-    margin-bottom: 12px;
-    box-shadow: 0 3px 10px rgba(0,0,0,0.18), inset 0 1px 0 var(--card-spec);
-  }
-
-  /* SVG Icons */
-  svg.ico { display: block; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
-  svg.ico .f { fill: currentColor; stroke: none; }
-
-  /* Press feedback matching attachPressFeedback */
-  .pressable { transition: transform 0.12s cubic-bezier(0.2, 0.8, 0.2, 1); cursor: pointer; }
-  .pressable:active { transform: scale(0.965); }
-
-  /* NOW TAB */
-  .now-wrap { display: flex; flex-direction: column; align-items: center; }
-  .art-card {
-    width: min(242px, 60vw); height: min(242px, 60vw);
-    border-radius: 24px;
-    border: 1px solid rgba(255,255,255,0.16);
-    background: rgba(18, 22, 29, 0.74);
-    box-shadow: 0 14px 36px rgba(0,0,0,0.42);
-    display: flex; align-items: center; justify-content: center;
-    overflow: hidden; margin-top: 8px; margin-bottom: 22px;
-    position: relative;
-  }
-  body.light-surface .art-card { background: rgba(226, 230, 238, 0.85); }
-  .art-card img { width: 100%; height: 100%; object-fit: cover; display: none; }
-  .art-card.has-art img { display: block; }
-  .art-card.has-art .art-fallback { display: none; }
-  .media-title {
-    width: 100%; text-align: center; padding: 0 8px 4px;
-    font-size: 20.5px; font-weight: 600; letter-spacing: -0.022em;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .media-artist {
-    width: 100%; text-align: center;
-    font-size: 13.5px; font-weight: 400; color: var(--muted);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-
-  /* LiquidSliderView replica */
-  .liq-slider {
-    position: relative; width: 100%; height: 38px;
-    display: flex; align-items: center; touch-action: none; cursor: pointer;
-    padding: 0 12px;
-  }
-  .liq-track {
-    position: relative; width: 100%; height: 5px; border-radius: 99px;
-    background: rgba(255,255,255,0.18);
-  }
-  body.light-surface .liq-track { background: rgba(26,32,42,0.14); }
-  .liq-fill {
-    position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px;
-    background: var(--accent); pointer-events: none;
-  }
-  .liq-thumb {
-    position: absolute; top: 50%; width: 22px; height: 22px; border-radius: 50%;
-    transform: translate(-50%, -50%) scale(1);
-    background: #ffffff;
-    border: 1px solid rgba(255,255,255,0.75);
-    box-shadow: 0 2px 6px rgba(0,0,0,0.28);
-    transition: transform 0.14s ease, background 0.14s ease;
-    pointer-events: none;
-  }
-  .liq-slider.dragging .liq-thumb {
-    transform: translate(-50%, -50%) scale(1.1);
-    background: rgba(242, 248, 255, 0.56);
-    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-  }
-  .time-row {
-    width: 100%; display: flex; justify-content: space-between;
-    padding: 0 12px; font-size: 11.5px; color: var(--muted); margin-top: -2px;
-  }
-
-  /* Transport Row */
-  .transport {
-    display: flex; align-items: center; justify-content: center;
-    gap: 22px; padding: 18px 0 20px;
-  }
-  .circle-btn {
-    border-radius: 50%; border: 1px solid var(--neutral-rim);
-    background: var(--neutral-fill); color: var(--ink);
-    display: flex; align-items: center; justify-content: center;
+    padding: 15px;
     backdrop-filter: blur(var(--blur)); -webkit-backdrop-filter: blur(var(--blur));
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 12px 30px rgba(0,0,0,0.34);
   }
-  .circle-side { width: 52px; height: 52px; }
-  .circle-play {
-    width: 68px; height: 68px;
-    background: var(--inverse-bg); color: var(--inverse-ink); border-color: transparent;
-    box-shadow: 0 8px 22px rgba(0,0,0,0.28);
-  }
-  .vol-row {
-    width: 100%; display: flex; align-items: center; gap: 6px; padding: 0 2px 8px;
-  }
-  .vol-btn { width: 38px; height: 38px; flex-shrink: 0; }
-  .vol-val { width: 32px; text-align: right; font-size: 12.5px; color: var(--muted); }
+  .card-hd { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .card-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  .tab-pane { display: none; }
+  .tab-pane.active { display: block; animation: fadeUp .16s ease-out; }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
-  /* LiquidStatCardView 3-up row */
-  .stats-row {
-    width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
-    margin: 12px 0 10px;
+  .np-wrap { display: flex; gap: 13px; align-items: center; }
+  .np-art {
+    width: 68px; height: 68px; border-radius: 16px; overflow: hidden; flex: 0 0 auto;
+    background: rgba(255,255,255,0.08); border: 1px solid var(--border-strong);
+    display: flex; align-items: center; justify-content: center; font-size: 24px;
   }
-  .stat-card {
-    height: 82px; border-radius: 18px;
-    background: var(--neutral-fill);
-    border: 1px solid var(--neutral-rim);
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 4px;
+  .np-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .np-info { min-width: 0; flex: 1; }
+  .np-track { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np-artist { font-size: 13px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np-lyric { font-size: 12px; color: var(--accent); margin-top: 5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .media-ctrls { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 12px 0 8px; }
+  .icon-btn {
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--ink);
+    width: 44px; height: 44px; border-radius: 50%; font-size: 16px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    transition: transform .1s ease, background .15s ease;
   }
-  .stat-val { font-size: 21px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.05; }
-  .stat-sub { font-size: 10.5px; color: var(--muted); }
+  .icon-btn:active { transform: scale(0.92); background: rgba(255,255,255,0.18); }
+  .icon-btn.primary { width: 52px; height: 52px; background: var(--ink); color: #06070A; border-color: transparent; }
 
-  /* Now widget deck switcher */
-  .w-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 10px; }
-  .w-tab-btn {
-    height: 38px; border-radius: 14px; border: none;
-    background: var(--row-fill); color: var(--ink);
-    display: flex; align-items: center; justify-content: center; gap: 6px;
-    font-size: 11px; font-weight: 500; cursor: pointer;
+  .slider-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  input[type=range] {
+    flex: 1; accent-color: var(--accent); height: 6px; border-radius: 99px; background: rgba(255,255,255,0.16);
+    touch-action: none;
   }
-  .w-tab-btn.active { background: var(--accent); color: rgb(10,12,16); font-weight: 600; }
-  .w-row {
-    display: flex; align-items: center; gap: 9px;
-    background: var(--row-fill); border: 1px solid var(--row-rim);
-    border-radius: 12px; padding: 9px 12px; margin-bottom: 6px;
-    font-size: 13px; color: var(--ink); cursor: pointer;
+  .chip-strip { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 10px; }
+  .chip {
+    padding: 7px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+    cursor: pointer; transition: all .14s ease; white-space: nowrap;
   }
-  .w-row.done { background: rgba(48,209,88,0.12); color: var(--muted); text-decoration: line-through; }
-  .w-row.done svg.ico { color: rgb(48,209,88); }
-  .w-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-  .w-empty { font-size: 12px; color: var(--muted); padding: 4px; }
+  .chip.active { background: rgba(43,228,234,0.16); border-color: rgba(43,228,234,0.48); color: var(--accent); }
+  .chip:active { transform: scale(0.96); }
 
-  .shelf-row {
-    display: flex; align-items: center; gap: 10px;
-    background: var(--neutral-fill); border: 1px solid var(--neutral-rim);
-    border-radius: 14px; padding: 8px 12px 8px 8px; margin-bottom: 7px; cursor: pointer;
+  .macro-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .macro-btn {
+    display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between;
+    min-height: 70px; padding: 11px; border-radius: 16px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--ink);
+    cursor: pointer; text-align: left; font-size: 12px; font-weight: 600;
+    transition: transform .1s ease, background .15s ease;
   }
-  .shelf-thumb {
-    width: 44px; height: 44px; border-radius: 10px; object-fit: cover; flex-shrink: 0;
-  }
-  .shelf-badge {
-    width: 44px; height: 44px; border-radius: 10px; flex-shrink: 0;
-    background: rgba(43,228,234,0.24); border: 1px solid rgba(255,255,255,0.18);
-    display: flex; align-items: center; justify-content: center;
-    font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; color: #fff;
-  }
-  .shelf-meta { min-width: 0; flex: 1; }
-  .shelf-name { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .shelf-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .macro-btn:active { transform: scale(0.95); background: rgba(255,255,255,0.14); }
+  .macro-btn .sub { font-size: 10px; color: var(--muted); font-weight: 500; margin-top: 2px; }
 
-  /* PAD TAB */
-  .pad-wrap {
-    position: relative; width: 100%; height: min(390px, 50vh); min-height: 250px;
-    border-radius: 24px;
-    background: rgba(255,255,255,0.125);
-    border: 1.2px solid rgba(255,255,255,0.19);
-    overflow: hidden; margin-bottom: 10px; touch-action: none;
-  }
-  body.light-surface .pad-wrap {
-    background: rgba(250,252,255,0.82); border-color: rgba(25,35,50,0.25);
-  }
-  .pad-wrap.drag-lock { border-color: rgb(255, 198, 60); }
-  #padCanvas { width: 100%; height: 100%; display: block; }
+  .stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .stat-box { background: rgba(255,255,255,0.04); border: 1px solid var(--border); border-radius: 14px; padding: 9px 10px; }
+  .stat-k { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat-v { font-size: 16px; font-weight: 700; margin-top: 2px; }
 
-  .pad-actions { display: grid; grid-template-columns: 1fr 1fr 54px; gap: 8px; margin-bottom: 10px; }
-  .pad-btn {
-    height: 50px; border-radius: 16px; border: 1px solid var(--neutral-rim);
-    background: var(--neutral-fill); color: var(--ink);
-    font-size: 13px; font-weight: 500; display: flex; align-items: center; justify-content: center;
-  }
-  .kb-bar { display: none; gap: 8px; align-items: center; margin-bottom: 10px; }
-  .kb-bar.open { display: flex; }
-  .kb-pill {
-    flex: 1; height: 44px; display: flex; align-items: center;
-    background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.22);
-    border-radius: 22px; padding: 0 10px 0 14px;
-  }
-  body.light-surface .kb-pill { background: rgba(255,255,255,0.9); border-color: rgba(16,20,28,0.16); }
-  .kb-pill input {
-    flex: 1; background: none; border: none; outline: none; color: var(--ink); font-size: 15px;
-  }
-  .kb-pill input::placeholder { color: var(--muted); }
-  .kb-clear { font-size: 20px; color: var(--muted); padding: 4px 6px; cursor: pointer; }
-  .kb-send {
-    height: 44px; border-radius: 22px; border: none; padding: 0 18px;
-    background: #fff; color: rgb(14,16,20); font-weight: 600; font-size: 13px; cursor: pointer;
-  }
-  body.light-surface .kb-send { background: rgb(18,20,26); color: #fff; }
-
-  .clip3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
-  .h-btn {
-    height: 40px; border-radius: 14px; border: 1px solid var(--neutral-rim);
-    background: var(--neutral-fill); color: var(--ink);
-    display: flex; align-items: center; justify-content: center; gap: 6px;
-    font-size: 11.5px; font-weight: 500;
-  }
-  .sec-cap { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-  .seg4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-bottom: 10px; }
-  .seg-btn {
-    padding: 9px 4px; border-radius: 10px; border: none;
-    background: var(--row-fill); color: var(--ink);
-    font-size: 11.5px; font-weight: 500; cursor: pointer;
-  }
-  .seg-btn.sel { background: var(--accent); color: rgb(8,12,16); font-weight: 600; }
-
-  /* LiquidToggleView replica */
-  .toggle-row {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 7px 0 3px; font-size: 13px; color: var(--ink);
-  }
-  .liq-switch {
-    position: relative; width: 50px; height: 30px; border-radius: 99px;
-    background: rgba(236, 240, 248, 0.29);
-    border: 1px solid rgba(0, 0, 0, 0.12);
-    transition: background 0.25s ease; cursor: pointer; flex-shrink: 0;
-  }
-  body.light-surface .liq-switch { background: rgba(22, 26, 34, 0.18); }
-  .liq-switch.on { background: var(--accent); }
-  .liq-switch .knob {
-    position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 50%;
-    background: #fff; border: 1px solid rgba(255,255,255,0.7);
-    box-shadow: 0 2px 5px rgba(0,0,0,0.22);
-    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .liq-switch.on .knob { transform: translateX(20px); }
-
-  /* APPS TAB */
-  .apps-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-  .apps-hdr-title { font-size: 15px; font-weight: 600; }
-  .pill-mini {
-    height: 36px; padding: 0 11px; border-radius: 14px;
-    background: var(--neutral-fill); border: 1px solid var(--neutral-rim);
-    color: var(--ink); display: inline-flex; align-items: center; gap: 6px;
-    font-size: 11px; font-weight: 500;
-  }
-  .deck-split { display: flex; gap: 10px; align-items: center; }
-  .apps-grid { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
-  .deck-key {
-    height: 100px; border-radius: 18px; padding: 10px 6px;
-    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.13);
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
-    color: var(--muted);
-  }
-  .deck-key.cfg {
-    background: var(--neutral-fill); color: var(--ink);
-  }
-  body.deck-landscape .deck-key { height: 86px; }
-  .deck-badge {
-    width: 44px; height: 44px; border-radius: 12px;
-    border: 1px solid rgba(255,255,255,0.22);
-    display: flex; align-items: center; justify-content: center; color: #fff;
-    overflow: hidden;
-  }
-  .deck-badge img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; }
-  .deck-lbl {
-    width: 100%; text-align: center; font-size: 11px; font-weight: 500;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .deck-sidebar { display: none; width: 138px; flex-direction: column; gap: 7px; }
-  body.deck-landscape .top-pill-wrap,
-  body.deck-landscape .bottom-dock-wrap,
-  body.deck-landscape .apps-hdr,
-  body.deck-landscape #btnPinApp { display: none; }
-  body.deck-landscape .deck-sidebar { display: flex; }
-  .side-btn {
-    height: 44px; border-radius: 14px; border: 1px solid var(--neutral-rim);
-    background: var(--neutral-fill); color: var(--ink); padding: 0 10px;
-    display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 500;
-  }
-  .btn-primary-full {
-    width: 100%; height: 44px; border-radius: 14px; margin-top: 14px; border: none;
-    background: var(--accent); color: rgb(9,11,14);
-    display: flex; align-items: center; justify-content: center; gap: 8px;
-    font-size: 12.5px; font-weight: 600;
-  }
-
-  /* MODES TAB */
-  .mode-seg {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px;
-    background: var(--neutral-fill); border: 1px solid var(--neutral-rim);
-    border-radius: 16px; margin-bottom: 14px;
-  }
-  .mode-seg button {
-    padding: 9px 4px; border-radius: 12px; border: none;
-    background: transparent; color: var(--muted);
-    font-size: 12.5px; font-weight: 500; cursor: pointer;
-  }
-  .mode-seg button.sel {
-    background: rgba(255,255,255,0.26); color: #fff;
-  }
-  body.light-surface .mode-seg button.sel { background: rgb(18,20,26); color: #fff; }
-  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
-  .grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
-  .deck-tile {
-    height: 92px; border-radius: 18px; padding: 8px;
-    background: var(--neutral-fill); border: 1px solid var(--neutral-rim);
-    color: var(--ink); display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 8px;
-    font-size: 11.5px; font-weight: 500;
-  }
-  .deck-tile.rec-on {
-    background: rgba(212,66,66,0.48); border-color: rgba(255,130,130,0.4); color: rgb(255,138,132);
-  }
-  .deck-tile.danger {
-    background: var(--danger-bg); border-color: var(--danger-rim); color: var(--danger-ink);
-  }
-  .present-clock {
-    text-align: center; font-size: 42px; font-weight: 600;
-    letter-spacing: -0.025em; padding: 10px 0 16px;
-  }
-  .present-hero {
-    height: 168px; width: 100%; border-radius: 22px; margin-bottom: 12px;
-    background: var(--neutral-fill); border: 1px solid var(--neutral-rim);
-    color: var(--ink); display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 16px;
-    font-size: 13.5px; font-weight: 500;
-  }
-  .present-row4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-  .present-row4 .deck-tile { height: 84px; font-size: 10.5px; }
-
-  /* PC TAB */
-  .pc-heading {
-    font-size: 22px; font-weight: 600; letter-spacing: -0.022em;
-    padding: 2px 2px 10px;
-  }
-  .power-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .hold-tile {
-    position: relative; height: 88px; border-radius: 18px; overflow: hidden;
-    background: var(--neutral-fill); border: 1px solid var(--neutral-rim);
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 10px; font-size: 12px; font-weight: 500; cursor: pointer; touch-action: manipulation;
-  }
-  .hold-tile .hold-bar {
-    position: absolute; left: 14px; right: 14px; bottom: 7px; height: 2.5px;
-    border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden;
-  }
-  body.light-surface .hold-tile .hold-bar { background: rgba(18,24,32,0.09); }
-  .hold-tile .hold-fill { height: 100%; width: 0%; border-radius: 99px; transition: none; }
-  .hint-cap { font-size: 11.5px; color: var(--muted); line-height: 1.38; padding: 8px 2px 14px; }
-
-  .look-pill {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px;
-    background: var(--neutral-fill); border: 1px solid var(--neutral-rim); border-radius: 16px;
-  }
-  .look-pill button {
-    padding: 9px 4px; border-radius: 12px; border: none;
-    background: transparent; color: var(--muted); font-size: 12px; font-weight: 500; cursor: pointer;
-  }
-  .look-pill button.sel { background: rgba(255,255,255,0.26); color: #fff; }
-  body.light-surface .look-pill button.sel { background: rgb(16,18,22); color: #fff; }
-
-  .forget-btn {
-    width: 100%; height: 48px; border-radius: 16px; margin-bottom: 16px;
-    background: var(--danger-bg); border: 1px solid var(--danger-rim); color: var(--danger-ink);
-    display: flex; align-items: center; justify-content: center; gap: 8px;
-    font-size: 12.5px; font-weight: 500;
-  }
-  .card-hdr { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; margin: 12px 0 8px; }
-  .card-hdr-row { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 6px; }
-  .grad5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin: 6px 0 10px; }
-  .grad5 button {
-    padding: 8px 2px; border-radius: 10px; border: none;
-    background: var(--row-fill); color: var(--muted); font-size: 10.5px; font-weight: 500;
-  }
-  .grad5 button.sel { background: var(--accent); color: rgb(10,12,16); font-weight: 600; }
-  .summary-text { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin-top: 10px; }
-  .otp-in {
-    width: 100%; border-radius: 12px; border: 1px solid var(--neutral-rim);
-    background: var(--row-fill); color: var(--ink);
-    padding: 10px 12px; font-size: 16px; outline: none; margin-bottom: 9px;
-  }
-  .otp-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .otp-btn {
-    padding: 10px; border-radius: 14px; border: 1px solid var(--neutral-rim);
-    background: var(--neutral-fill); color: var(--ink); font-size: 12.5px; font-weight: 600; text-align: center;
-  }
-  .otp-btn.primary { background: rgb(239,237,232); color: rgb(12,12,14); border-color: transparent; }
-  .code-snippet {
-    font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; color: var(--muted);
-    background: rgba(0,0,0,0.24); border-radius: 10px; padding: 8px 10px;
-    margin-top: 8px; word-break: break-all;
-  }
-  .ver-footer {
-    text-align: center; font-size: 11.5px; font-weight: 500; letter-spacing: 0.02em;
-    color: var(--muted); padding: 14px 0 22px;
-  }
-
-  /* Kyant0-style Sliding Liquid Glass Bottom Bar */
-  .bottom-dock-wrap { flex-shrink: 0; padding-top: 8px; }
-  .bottom-dock {
-    position: relative; width: 100%; height: 62px; border-radius: 31px;
-    background: var(--dock-bg);
-    backdrop-filter: blur(var(--blur)); -webkit-backdrop-filter: blur(var(--blur));
-    border: 1px solid var(--dock-rim);
-    box-shadow: 0 10px 28px rgba(0,0,0,0.34), inset 0 1px 0 rgba(255,255,255,0.28);
-    padding: 5px 6px;
-    display: grid; grid-template-columns: repeat(5, 1fr);
-    touch-action: none; user-select: none; overflow: hidden;
-  }
-  .dock-pill {
-    position: absolute; top: 5px; bottom: 5px; left: 6px;
+  .pad-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  .pad-surface {
+    position: relative; width: 100%; height: min(56vh, 420px); min-height: 270px;
     border-radius: 26px;
-    background: var(--dock-pill-bg);
-    border: 1px solid var(--dock-pill-rim);
-    box-shadow: 0 2px 10px rgba(0,0,0,0.16);
-    pointer-events: none;
-    will-change: transform;
+    background: radial-gradient(80% 70% at 50% 45%, rgba(43,228,234,0.07), rgba(255,255,255,0.02));
+    border: 1px solid var(--border-strong);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), inset 0 0 60px rgba(0,0,0,0.45);
+    touch-action: none; overscroll-behavior: none; user-select: none; -webkit-user-select: none;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
   }
-  .dock-item {
-    position: relative; z-index: 1;
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-    color: var(--muted); font-size: 9.5px; font-weight: 500; letter-spacing: 0.04em;
-    cursor: pointer; pointer-events: none;
+  .pad-hint { text-align: center; pointer-events: none; padding: 18px; color: var(--muted); font-size: 12px; line-height: 1.55; }
+  .pad-hint strong { color: var(--ink); display: block; font-size: 14px; margin-bottom: 4px; }
+  .pad-ripple {
+    position: absolute; width: 46px; height: 46px; border-radius: 50%; pointer-events: none;
+    border: 2px solid var(--accent); transform: translate(-50%,-50%) scale(0.4); opacity: 0.9;
+    animation: rip .38s ease-out forwards;
   }
-  .dock-item.active { color: var(--ink); }
-  .dock-item.active svg.ico { color: var(--accent); stroke-width: 2.15; transform: scale(1.06); }
+  @keyframes rip { to { transform: translate(-50%,-50%) scale(1.8); opacity: 0; } }
+  .pad-paddles { display: grid; grid-template-columns: 1.3fr 0.7fr 1.3fr; gap: 9px; margin-top: 10px; }
+  .paddle {
+    height: 48px; border-radius: 16px; border: 1px solid var(--border); background: var(--surface-2);
+    color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer;
+    touch-action: manipulation;
+  }
+  .paddle:active { background: rgba(255,255,255,0.2); transform: scale(0.97); }
+  .kbd-drawer {
+    margin-top: 10px; display: none; flex-direction: column; gap: 8px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 12px;
+  }
+  .kbd-drawer.open { display: flex; }
+  .kbd-keys { display: flex; flex-wrap: wrap; gap: 6px; }
+  .kbtn {
+    padding: 8px 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2);
+    color: var(--ink); font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .kbtn:active { background: rgba(43,228,234,0.22); }
+  .text-bar { display: flex; gap: 8px; }
+  .text-in {
+    flex: 1; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border-strong);
+    background: rgba(0,0,0,0.45); color: var(--ink); font-size: 14px; outline: none;
+  }
+  .btn-solid {
+    padding: 10px 15px; border-radius: 12px; border: none; background: var(--ink); color: #06070A;
+    font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap;
+  }
+  .btn-accent {
+    padding: 11px 16px; border-radius: 14px; border: 1px solid rgba(43,228,234,0.45);
+    background: rgba(43,228,234,0.18); color: var(--accent); font-size: 13px; font-weight: 700;
+    cursor: pointer; white-space: nowrap;
+  }
 
-  /* PIN Screen & Modals */
-  .pin-overlay {
-    position: fixed; inset: 0; z-index: 50; background: rgba(9,10,14,0.88);
-    backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
-    display: none; align-items: center; justify-content: center; padding: 20px;
+  .list-col { display: flex; flex-direction: column; gap: 8px; }
+  .item-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 11px 12px; border-radius: 15px; background: rgba(255,255,255,0.045); border: 1px solid var(--border);
   }
-  .pin-overlay.open { display: flex; }
-  .modal-back {
-    position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.58);
-    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
-    display: none; align-items: flex-end; justify-content: center; padding: 14px;
+  .item-main { min-width: 0; flex: 1; }
+  .item-txt { font-size: 13px; font-weight: 500; word-break: break-word; }
+  .item-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .mini-act {
+    padding: 7px 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2);
+    color: var(--ink); font-size: 11px; font-weight: 700; text-decoration: none; cursor: pointer; flex: 0 0 auto;
   }
-  .modal-back.open { display: flex; }
-  .modal-sheet {
-    width: 100%; max-width: 440px; border-radius: 24px;
-    background: rgb(22, 25, 32); border: 1px solid rgba(255,255,255,0.2);
-    padding: 18px; color: #f5f7fa;
-    box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+  .thumb-sm { width: 42px; height: 42px; border-radius: 10px; object-fit: cover; flex: 0 0 auto; border: 1px solid var(--border); }
+
+  .dock-wrap {
+    position: fixed; left: 0; right: 0; bottom: calc(var(--safe-bot) + 6px); z-index: 50;
+    display: flex; justify-content: center; padding: 0 14px; pointer-events: none;
   }
-  body.light-surface .modal-sheet { background: #fff; color: #121318; }
+  .dock {
+    pointer-events: auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+    width: 100%; max-width: 460px; padding: 6px;
+    border-radius: 26px;
+    background: rgba(15, 17, 24, 0.82);
+    backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 18px 40px rgba(0,0,0,0.62);
+  }
+  .dock-btn {
+    border: none; background: transparent; color: var(--muted); border-radius: 20px;
+    padding: 9px 4px; font-size: 11px; font-weight: 600; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+  }
+  .dock-btn.active { background: rgba(255,255,255,0.14); color: var(--ink); }
+  .dock-ico { font-size: 16px; line-height: 1; }
+
   .toast {
-    position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 86px);
-    transform: translate(-50%, 10px); opacity: 0; pointer-events: none;
-    background: rgba(16,18,24,0.92); color: #fff; border: 1px solid rgba(255,255,255,0.18);
-    padding: 9px 16px; border-radius: 99px; font-size: 12.5px; font-weight: 500;
-    z-index: 80; transition: opacity 0.18s, transform 0.18s;
+    position: fixed; left: 50%; top: calc(var(--safe-top) + 64px); transform: translateX(-50%);
+    z-index: 90; padding: 9px 16px; border-radius: 999px;
+    background: rgba(20, 24, 34, 0.94); border: 1px solid var(--border-strong); color: var(--ink);
+    font-size: 12px; font-weight: 600; display: none; box-shadow: 0 12px 28px rgba(0,0,0,0.55);
   }
-  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .modal-bg {
+    position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,0.78);
+    backdrop-filter: blur(12px); display: none; align-items: center; justify-content: center; padding: 18px;
+  }
+  .modal-card {
+    width: 100%; max-width: 560px; background: #0C0E14; border: 1px solid var(--border-strong);
+    border-radius: 24px; padding: 16px; text-align: center;
+  }
+  .modal-card img { width: 100%; max-height: 62vh; object-fit: contain; border-radius: 14px; border: 1px solid var(--border); }
 </style>
 </head>
 <body>
-<div id="ambientBackdrop"></div>
-<canvas id="waveCanvas"></canvas>
-
-<div class="app-shell">
-  <!-- Top Dynamic-Island Pill -->
-  <div class="top-pill-wrap">
-    <div class="top-pill" id="topPill" onclick="onTopPillClick()">
-      <span class="status-dot" id="topDot"></span>
-      <span id="topStatus">{{safePc}}</span>
-    </div>
-  </div>
-
-  <div class="ios-install-bar" id="iosTip">
-    Install as an App: tap Safari <strong>Share</strong> &rarr; <strong>Add to Home Screen</strong>
-  </div>
-  <div class="banner-notice" id="bannerNotice"></div>
-
-  <div class="scroll-host">
-    <!-- TAB 0: NOW -->
-    <div class="tab-pane active" id="tab-0">
-      <div class="now-wrap">
-        <div class="art-card" id="nowArtCard">
-          <img id="nowArtImg" alt="">
-          <div class="art-fallback" id="nowArtIcon"></div>
-        </div>
-        <div class="media-title" id="mediaTitle">Nothing playing</div>
-        <div class="media-artist" id="mediaArtist">Play music or video on your PC</div>
-
-        <div class="liq-slider" id="seekSlider" style="margin-top:16px">
-          <div class="liq-track"><div class="liq-fill" id="seekFill" style="width:0%"></div><div class="liq-thumb" id="seekThumb" style="left:0%"></div></div>
-        </div>
-        <div class="time-row tnum"><span id="mediaTime">0:00</span><span id="mediaDur">0:00</span></div>
-
-        <div class="transport">
-          <div class="circle-btn circle-side pressable" id="btnPrev" onclick="act('prev')"></div>
-          <div class="circle-btn circle-play pressable" id="btnPlayPause" onclick="togglePlay()"></div>
-          <div class="circle-btn circle-side pressable" id="btnNext" onclick="act('next')"></div>
-        </div>
-
-        <div class="vol-row">
-          <div class="circle-btn vol-btn pressable" id="btnMuteVol" onclick="toggleMuteOut()"></div>
-          <div class="liq-slider" id="volSlider" style="flex:1">
-            <div class="liq-track"><div class="liq-fill" id="volFill" style="width:50%"></div><div class="liq-thumb" id="volThumb" style="left:50%"></div></div>
-          </div>
-          <div class="vol-val tnum" id="volLabel">--</div>
-        </div>
-
-        <div class="stats-row">
-          <div class="stat-card"><div class="stat-val tnum" id="nowCpu">0%</div><div class="stat-sub" id="nowCpuSub">CPU</div></div>
-          <div class="stat-card"><div class="stat-val tnum" id="nowGpu">0%</div><div class="stat-sub" id="nowGpuSub">GPU</div></div>
-          <div class="stat-card"><div class="stat-val tnum" id="nowRam">0%</div><div class="stat-sub">RAM</div></div>
-        </div>
-
-        <div class="glass-card" style="width:100%;margin-bottom:10px">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
-            <span style="font-size:12.5px;font-weight:600">meniq Link &middot; Clip &amp; Drop</span>
-            <span id="wsBadge" style="font-size:10.5px;color:var(--accent);font-weight:600">Connecting...</span>
-          </div>
-          <div id="latestClipCard" style="display:flex;align-items:center;gap:8px;background:var(--row-fill);border-radius:12px;padding:8px 10px;margin-bottom:8px">
-            <span id="latestClipText" style="flex:1;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)">Waiting for PC clipboard...</span>
-            <button class="pill-mini pressable" style="height:28px;font-size:11px;background:var(--accent);color:#090b0e;border:none;font-weight:600" onclick="copyLatestPcClip()">Copy</button>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-            <button class="h-btn pressable" onclick="pasteFromIphoneToPc()" style="font-size:12px">Paste iPhone &rarr; PC</button>
-            <label class="h-btn pressable" style="font-size:12px;margin:0;cursor:pointer">
-              Send Files / Photos
-              <input type="file" multiple id="quickFileIn" style="display:none" onchange="uploadSelectedFiles(this.files);this.value=''">
-            </label>
-          </div>
-          <div id="uploadProgWrap" style="display:none;margin-top:8px">
-            <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:4px">
-              <span id="uploadProgText">Uploading...</span>
-              <span id="uploadProgPct" class="tnum">0%</span>
-            </div>
-            <div style="height:4px;border-radius:99px;background:rgba(255,255,255,0.12);overflow:hidden">
-              <div id="uploadProgFill" style="height:100%;width:0%;background:var(--accent)"></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="glass-card" style="width:100%">
-          <div class="w-tabs" id="nowWidgetTabs"></div>
-          <div id="nowWidgetContent"></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- TAB 1: PAD -->
-    <div class="tab-pane" id="tab-1">
-      <div class="pad-wrap" id="padWrap"><canvas id="padCanvas"></canvas></div>
-
-      <div class="pad-actions">
-        <div class="pad-btn pressable" onclick="padCmd('lclick')">Left</div>
-        <div class="pad-btn pressable" onclick="padCmd('rclick')">Right</div>
-        <div class="pad-btn pressable" id="btnKbToggle" onclick="toggleKbRow()"></div>
-      </div>
-
-      <div class="kb-bar" id="kbBar">
-        <div class="kb-pill">
-          <input id="padTypeIn" placeholder="Type to PC" onkeydown="if(event.key==='Enter')sendPadText()">
-          <span class="kb-clear" onclick="document.getElementById('padTypeIn').value=''">&times;</span>
-        </div>
-        <button class="kb-send pressable" onclick="sendPadText()">Send</button>
-      </div>
-
-      <div class="glass-card">
-        <div class="clip3" id="padClipRow"></div>
-        <div class="sec-cap">Pointer speed</div>
-        <div class="seg4" id="padSpeedRow"></div>
-        <div class="sec-cap">Two-finger scroll speed</div>
-        <div class="seg4" id="scrollSpeedRow"></div>
-        <div class="toggle-row"><span>Dot-matrix pointer trail</span><div class="liq-switch" id="swTrail" onclick="togglePref('trail')"><div class="knob"></div></div></div>
-        <div class="toggle-row"><span>Subtle touch haptics</span><div class="liq-switch" id="swHaptics" onclick="togglePref('haptics')"><div class="knob"></div></div></div>
-      </div>
-    </div>
-
-    <!-- TAB 2: APPS -->
-    <div class="tab-pane" id="tab-2">
-      <div class="glass-card">
-        <div class="apps-hdr">
-          <div class="apps-hdr-title">Stream Deck</div>
-          <div class="pill-mini pressable" id="btnLandscape" onclick="toggleDeckFullscreen()"></div>
-        </div>
-        <div class="deck-split">
-          <div class="apps-grid" id="appsGrid"></div>
-          <div class="deck-sidebar" id="deckSidebar"></div>
-        </div>
-        <button class="btn-primary-full pressable" id="btnPinApp" onclick="openPinAppModal()"></button>
-      </div>
-    </div>
-
-    <!-- TAB 3: MODES -->
-    <div class="tab-pane" id="tab-3">
-      <div class="mode-seg" id="modeSeg">
-        <button class="sel" onclick="switchModeSub(0)">Game</button>
-        <button onclick="switchModeSub(1)">Present</button>
-        <button onclick="switchModeSub(2)">Movie</button>
-        <button onclick="switchModeSub(3)">Work</button>
-      </div>
-      <div id="modeSubHost"></div>
-    </div>
-
-    <!-- TAB 4: PC -->
-    <div class="tab-pane" id="tab-4">
-      <div class="pc-heading" id="pcHeading">{{safePc}}</div>
-
-      <div class="stats-row" style="margin-top:0;margin-bottom:14px">
-        <div class="stat-card"><div class="stat-val tnum" id="pcCpu">0%</div><div class="stat-sub" id="pcCpuSub">CPU</div></div>
-        <div class="stat-card"><div class="stat-val tnum" id="pcGpu">0%</div><div class="stat-sub" id="pcGpuSub">GPU</div></div>
-        <div class="stat-card"><div class="stat-val tnum" id="pcRam">0%</div><div class="stat-sub">RAM</div></div>
-      </div>
-
-      <div class="sec-cap">Power</div>
-      <div class="power-grid" id="powerGrid"></div>
-      <div class="hint-cap">
-        Restart and Shut down wait 30 seconds on the PC, so you can save your work. Hold to use them.
-        <span id="abortShutdownLink" style="display:inline-block;margin-left:6px;color:var(--accent);text-decoration:underline;cursor:pointer" onclick="act('power_abort');toast('Shutdown / Restart cancelled')">Abort timer</span>
-      </div>
-
-      <div class="sec-cap">Look</div>
-      <div class="look-pill" id="lookPill">
-        <button onclick="setLookMode('Frosted')">Frosted</button>
-        <button onclick="setLookMode('Auto')">Auto</button>
-        <button onclick="setLookMode('Dark')">Dark</button>
-        <button onclick="setLookMode('Light')">Light</button>
-      </div>
-      <div class="hint-cap">Frosted shows what's playing behind the deck. Auto follows your phone's dark mode.</div>
-
-      <div class="forget-btn pressable" id="btnForgetPc" onclick="confirmForgetPc()"></div>
-
-      <div class="glass-card">
-        <div style="display:flex;gap:8px;margin-bottom:8px">
-          <button class="btn-primary-full pressable" style="margin-top:0;flex:1" id="btnWakePc" onclick="wakePcInfo()"></button>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
-          <div class="h-btn pressable" onclick="act('clean_ram');toast('Cleaning PC RAM...')">Clean RAM <span id="ramFreePill" style="color:var(--muted)"></span></div>
-          <div class="h-btn pressable" onclick="act('clean_storage');toast('Cleaning PC Temp files...')">Clean Temp</div>
-        </div>
-
-        <div class="card-hdr-row">
-          <span class="card-hdr" style="margin:0">PC Shelf &amp; File Drop</span>
-          <label class="pill-mini pressable" style="height:28px;cursor:pointer">+ Send to PC<input type="file" multiple style="display:none" onchange="uploadSelectedFiles(this.files);this.value=''"></label>
-        </div>
-        <div id="pcShelfBox"></div>
-
-        <div class="card-hdr">PC Clipboard &middot; tap to copy</div>
-        <div id="pcClipBox"></div>
-        <div style="display:flex;gap:8px;margin-top:6px">
-          <input class="otp-in" id="pcClipIn" style="margin:0;flex:1" placeholder="Send text to PC clipboard..." onkeydown="if(event.key==='Enter')sendPcClip()">
-          <button class="h-btn pressable" style="padding:0 14px;width:auto" onclick="sendPcClip()">Send</button>
-        </div>
-
-        <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.1)">
-          <div style="font-size:12.5px;font-weight:600;margin-bottom:4px">Apple Shortcuts Clipboard Sync</div>
-          <div style="font-size:11px;color:var(--muted);line-height:1.35">Assign to Back-Tap or Action Button: Get Clipboard &rarr; Get Contents of URL (POST JSON/Text)</div>
-          <div class="code-snippet" id="clipShortcutUrl">Loading...</div>
-          <div style="margin-top:6px;display:flex;justify-content:flex-end">
-            <span class="pill-mini pressable" style="height:28px;font-size:11px" onclick="copyClipShortcutUrl()">Copy Clipboard Shortcut URL</span>
-          </div>
-        </div>
-
-        <div class="card-hdr-row">
-          <span class="card-hdr" style="margin:0">PC To-Do</span>
-          <span class="pill-mini pressable" style="height:30px" id="btnAddTodo" onclick="openAddTodoModal()"></span>
-        </div>
-        <div id="pcTodoBox"></div>
-      </div>
-
-      <div class="glass-card">
-        <div class="sec-cap">Background tint</div>
-        <div class="grad5" id="grad5"></div>
-        <div class="toggle-row"><span>Lock-screen media notification</span><div class="liq-switch" id="swMediaNotif" onclick="togglePref('mediaNotif')"><div class="knob"></div></div></div>
-        <div class="toggle-row"><span>Smooth audio wave backdrop (Now)</span><div class="liq-switch" id="swAudioWave" onclick="togglePref('audioWave')"><div class="knob"></div></div></div>
-        <div class="toggle-row"><span>Reflect playing music color</span><div class="liq-switch" id="swSyncColor" onclick="togglePref('syncColor')"><div class="knob"></div></div></div>
-        <div class="toggle-row"><span>Mirror phone notifications to PC notch</span><div class="liq-switch" id="swNotifMirror" onclick="togglePref('notifMirror')"><div class="knob"></div></div></div>
-        <div class="hint-cap" style="padding:2px 0 4px">Verification codes always appear on your PC notch even when phone notification mirroring is off.</div>
-        <div class="summary-text" id="pairedSummary">Connecting to Windows PC...</div>
-      </div>
-
-      <div class="glass-card">
-        <div style="font-size:14px;font-weight:600;margin-bottom:6px">Verification Codes (SMS &amp; All Emails)</div>
-        <div style="font-size:12px;color:var(--muted);line-height:1.4;margin-bottom:10px" id="otpStatusLine">
-          Send an SMS/Email code straight to your PC notch (auto-copied on PC), or automate it with Apple Shortcuts.
-        </div>
-        <input class="otp-in" id="otpIn" placeholder="Paste code or message (e.g. 482910)...">
-        <div class="otp-btns">
-          <div class="otp-btn primary pressable" onclick="sendManualOtp(true)">Sync Now / Copy</div>
-          <div class="otp-btn pressable" onclick="sendTestCode()">Send Test Code</div>
-        </div>
-        <div class="otp-btn pressable" style="margin-top:8px" onclick="sendManualOtp(false)">Mirror as Phone Notification</div>
-        <div class="code-snippet" id="shortcutUrl">Shortcut Webhook: loading...</div>
-        <div style="margin-top:6px;display:flex;justify-content:flex-end">
-          <span class="pill-mini pressable" style="height:28px;font-size:11px" onclick="copyShortcutUrl()">Copy Shortcuts URL</span>
-        </div>
-      </div>
-
-      <div class="ver-footer">meniq Link &middot; iOS &amp; Desktop Companion</div>
-    </div>
-  </div>
-
-  <!-- Kyant0-style Sliding Liquid Glass Bottom Dock -->
-  <div class="bottom-dock-wrap">
-    <div class="bottom-dock" id="bottomDock">
-      <div class="dock-pill" id="dockPill"></div>
+<div id="toast" class="toast"></div>
+<div id="shotModal" class="modal-bg" onclick="if(event.target===this)this.style.display='none'">
+  <div class="modal-card">
+    <div class="card-hd"><span class="card-title">PC Screenshot</span><button class="mini-act" onclick="document.getElementById('shotModal').style.display='none'">Close</button></div>
+    <img id="shotImg" src="" alt="PC Screenshot">
+    <div style="display:flex;gap:8px;justify-content:center;margin-top:12px;">
+      <a id="shotDl" class="btn-solid" download="meniq-screen.jpg" href="#">Save Photo</a>
     </div>
   </div>
 </div>
 
-<!-- Pairing PIN Overlay -->
-<div class="pin-overlay" id="pinOverlay">
-  <div class="glass-card" style="width:100%;max-width:340px;text-align:center;padding:24px 18px">
-    <div style="font-size:18px;font-weight:600;margin-bottom:6px">Pair with Windows PC</div>
-    <div style="font-size:12.5px;color:var(--muted);margin-bottom:14px">Enter the 6-digit code shown in meniq's Phone tab or rescan the QR code</div>
-    <input id="pinInput" type="tel" maxlength="6" placeholder="000000" style="width:180px;text-align:center;font-size:26px;letter-spacing:6px;padding:10px;border-radius:14px;border:1px solid var(--card-rim);background:rgba(0,0,0,0.35);color:#fff;margin-bottom:12px">
-    <button class="btn-primary-full pressable" style="margin-top:0" onclick="submitPin()">Connect</button>
-    <div id="pinErr" style="color:var(--danger-ink);font-size:12px;margin-top:8px"></div>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand-row">
+      <div class="brand-dot"><img src="/icons/icon-192.png?v=meniq3" alt="meniq"></div>
+      <div class="brand-meta">
+        <div class="brand-title">meniq Link &middot; {{safePc}}</div>
+        <div id="subMeta" class="brand-sub">Connecting...</div>
+      </div>
+    </div>
+    <div id="connPill" class="status-pill warn"><span class="sdot"></span><span id="connTxt">Syncing</span></div>
+  </header>
+
+  <section id="tab-deck" class="tab-pane active">
+    <div class="bento-grid two">
+      <div class="card">
+        <div class="card-hd"><span class="card-title">Now Playing &amp; Audio</span><span id="npApp" class="brand-sub">Media</span></div>
+        <div class="np-wrap">
+          <div id="npArt" class="np-art">&#9835;</div>
+          <div class="np-info">
+            <div id="npTitle" class="np-track">Nothing Playing</div>
+            <div id="npArtist" class="np-artist">Start playback on PC</div>
+            <div id="npLyric" class="np-lyric"></div>
+          </div>
+        </div>
+        <div class="media-ctrls">
+          <button class="icon-btn" onclick="act('prev')">&#9198;</button>
+          <button id="playBtn" class="icon-btn primary" onclick="act('playpause')">&#9654;</button>
+          <button class="icon-btn" onclick="act('next')">&#9197;</button>
+          <button id="muteOutBtn" class="icon-btn" onclick="act('mute_out')">&#128266;</button>
+        </div>
+        <div class="slider-row">
+          <span>Vol</span>
+          <input id="volSlider" type="range" min="0" max="100" value="50" oninput="setVol(this.value)">
+          <span id="volNum" style="width:34px;text-align:right">50%</span>
+        </div>
+        <div id="audioDevChips" class="chip-strip"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><span class="card-title">Quick Actions</span><span id="micBadge" class="brand-sub">Mic Live</span></div>
+        <div class="macro-grid">
+          <button class="macro-btn" onclick="captureShot()"><span>&#128247; Screen</span><span class="sub">Save to phone</span></button>
+          <button class="macro-btn" onclick="act('mute_mic')"><span id="micBtnLbl">&#127908; Mic</span><span class="sub">Mute toggle</span></button>
+          <button class="macro-btn" onclick="cycleTemplate()"><span>&#10022; Template</span><span class="sub">Next layout</span></button>
+          <button class="macro-btn" onclick="act('power_lock')"><span>&#128274; Lock</span><span class="sub">Lock screen</span></button>
+          <button class="macro-btn" onclick="act('power_sleep')"><span>&#9790; Sleep</span><span class="sub">Display off</span></button>
+          <button class="macro-btn" onclick="act('clean_ram')"><span>&#9889; Trim</span><span class="sub">Free RAM</span></button>
+        </div>
+        <div class="stat-row">
+          <div class="stat-box"><div class="stat-k">CPU</div><div id="stCpu" class="stat-v">0%</div></div>
+          <div class="stat-box"><div class="stat-k">GPU</div><div id="stGpu" class="stat-v">0%</div></div>
+          <div class="stat-box"><div class="stat-k">RAM</div><div id="stRam" class="stat-v">0%</div></div>
+        </div>
+        <div id="appSlots" class="chip-strip"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-pad" class="tab-pane">
+    <div class="card">
+      <div class="pad-bar">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button id="invScrollBtn" class="chip" onclick="toggleInvertScroll()">Invert Scroll: OFF</button>
+          <button id="sensBtn" class="chip active" onclick="cycleSens()">Speed: 1.4x</button>
+          <button id="kbdToggleBtn" class="chip" onclick="toggleKbd()">Keyboard</button>
+        </div>
+        <span class="brand-sub">2-finger tap = Right Click &middot; 3-finger swipe = Alt+Tab</span>
+      </div>
+      <div id="padSurface" class="pad-surface">
+        <div class="pad-hint">
+          <strong>Precision Glass Trackpad</strong>
+          1-finger move / tap / double-tap drag<br>
+          2-finger inertial scroll &amp; pinch zoom &middot; 2-finger tap right click<br>
+          3-finger swipe left/right Alt+Tab &middot; up Task View
+        </div>
+      </div>
+      <div class="pad-paddles">
+        <button class="paddle" onclick="sendPad('lclick')">Left Click</button>
+        <button class="paddle" onclick="sendPad('mclick')">Middle</button>
+        <button class="paddle" onclick="sendPad('rclick')">Right Click</button>
+      </div>
+      <div id="kbdDrawer" class="kbd-drawer">
+        <div class="kbd-keys">
+          <button class="kbtn" onclick="sendPad('key',0,0,'esc')">Esc</button>
+          <button class="kbtn" onclick="sendPad('key',0,0,'tab')">Tab</button>
+          <button class="kbtn" onclick="sendPad('key',0,0,'ctrl_c')">Ctrl+C</button>
+          <button class="kbtn" onclick="sendPad('key',0,0,'ctrl_v')">Ctrl+V</button>
+          <button class="kbtn" onclick="sendPad('key',0,0,'ctrl_z')">Ctrl+Z</button>
+          <button class="kbtn" onclick="sendPad('key',0,0,'win')">Win</button>
+          <button class="kbtn" onclick="sendPad('key',0,0,'enter')">Enter</button>
+          <button class="kbtn" onclick="sendPad('key',0,0,'backspace')">&#9003;</button>
+        </div>
+        <div class="text-bar">
+          <input id="padTypeIn" class="text-in" type="text" placeholder="Type directly on laptop..." onkeydown="if(event.key==='Enter'){sendTypedText();}">
+          <button class="btn-solid" onclick="sendTypedText()">Send</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-clip" class="tab-pane">
+    <div class="bento-grid two">
+      <div class="card">
+        <div class="card-hd">
+          <span class="card-title">Mobile &harr; Laptop Clipboard</span>
+          <button id="autoPastePill" class="chip active" onclick="toggleAutoPaste()">Auto-Paste Ctrl+V: ON</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <button class="btn-accent" style="flex:1" onclick="pasteFromIphone()">Paste to Laptop</button>
+          <button class="mini-act" onclick="copyShortcutUrl()">Copy Back-Tap URL</button>
+        </div>
+        <div class="text-bar" style="margin-bottom:12px;">
+          <input id="clipInput" class="text-in" type="text" placeholder="Paste text/image here or tap Paste..." onpaste="handleDirectPaste(event)">
+          <button class="btn-solid" onclick="sendManualClip()">Send</button>
+        </div>
+        <div id="clipList" class="list-col"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd">
+          <span class="card-title">Notch File Shelf</span>
+          <button class="mini-act" onclick="document.getElementById('filePick').click()">+ Send Files</button>
+        </div>
+        <input id="filePick" type="file" multiple style="display:none" onchange="uploadPickedFiles(this.files)">
+        <div id="upStatus" class="brand-sub" style="margin-bottom:8px;display:none;"></div>
+        <div id="shelfList" class="list-col"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-mix" class="tab-pane">
+    <div class="bento-grid two">
+      <div class="card">
+        <div class="card-hd"><span class="card-title">App Volume Mixer</span><span class="brand-sub">Per-App Live</span></div>
+        <div id="mixerList" class="list-col"></div>
+      </div>
+      <div class="card">
+        <div class="card-hd"><span class="card-title">Desktop Templates</span><span class="brand-sub">1-Tap Style</span></div>
+        <div id="tplList" class="list-col"></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<nav class="dock-wrap">
+  <div class="dock">
+    <button class="dock-btn active" onclick="switchTab('deck',this)"><span class="dock-ico">&#8962;</span><span>Deck</span></button>
+    <button class="dock-btn" onclick="switchTab('pad',this)"><span class="dock-ico">&#9635;</span><span>Trackpad</span></button>
+    <button class="dock-btn" onclick="switchTab('clip',this)"><span class="dock-ico">&#9094;</span><span>Clip &amp; Files</span></button>
+    <button class="dock-btn" onclick="switchTab('mix',this)"><span class="dock-ico">&#9776;</span><span>Mixer</span></button>
   </div>
-</div>
-
-<!-- Reusable Frosted Action Modal -->
-<div class="modal-back" id="modalBack" onclick="if(event.target===this)closeModal()">
-  <div class="modal-sheet" id="modalSheet"></div>
-</div>
-
-<div class="toast" id="toastEl"></div>
+</nav>
 
 <script>
-const IS_LOCAL = {{localFlag}};
-const _qp = new URLSearchParams(location.search);
-let tok = '{{safeTok}}' || _qp.get('token') || _qp.get('tok') || localStorage.getItem('meniq_tok') || localStorage.getItem('op_ios_tok') || '';
+const URL_PARAMS = new URLSearchParams(location.search);
+let tok = URL_PARAMS.get('token') || URL_PARAMS.get('tok') || localStorage.getItem('meniq_tok') || "{{safeTok}}";
 if (tok) {
   localStorage.setItem('meniq_tok', tok);
-  localStorage.setItem('op_ios_tok', tok);
-  const ml = document.getElementById('manifestLink');
-  if (ml) ml.href = '/ios/manifest.json?token=' + encodeURIComponent(tok);
+  document.getElementById('manifestLink').href = '/manifest.webmanifest?v=meniq3&token=' + encodeURIComponent(tok);
 }
-if (location.search.includes('pin=') || location.search.includes('tok=') || location.search.includes('token=')) history.replaceState(null, '', '/ios');
-
-const isIosSafari = /iPhone|iPad|iPod/i.test(navigator.userAgent) && !window.navigator.standalone;
-if (isIosSafari) document.getElementById('iosTip').style.display = 'block';
-
-/* Exact 24x24 vector SVG paths from Android Icons.java */
-const ICONS = {
-  'play': '<polygon class="f" points="7.8,5.1 19,12 7.8,18.9"/>',
-  'pause': '<rect class="f" x="7.4" y="5.2" width="3.6" height="13.6" rx="1.4"/><rect class="f" x="13" y="5.2" width="3.6" height="13.6" rx="1.4"/>',
-  'prev': '<rect class="f" x="5.8" y="5.6" width="2.1" height="12.8" rx="1"/><polygon class="f" points="18.4,5.7 9.9,12 18.4,18.3"/>',
-  'next': '<rect class="f" x="16.1" y="5.6" width="2.1" height="12.8" rx="1"/><polygon class="f" points="5.6,5.7 14.1,12 5.6,18.3"/>',
-  'volume': '<polygon points="4,9.2 7.2,9.2 11.2,5.2 11.2,18.8 7.2,14.8 4,14.8"/><path d="M13.6 8.3a5 5 0 0 1 0 7.4"/><path d="M16.4 5.5a8.8 8.8 0 0 1 0 13"/>',
-  'volume-off': '<polygon points="4,9.2 7.2,9.2 11.2,5.2 11.2,18.8 7.2,14.8 4,14.8"/><line x1="15" y1="9.4" x2="19.4" y2="13.8"/><line x1="19.4" y1="9.4" x2="15" y2="13.8"/>',
-  'mic': '<rect x="9" y="2.6" width="6" height="9.8" rx="3"/><path d="M6.2 11.5a5.8 5.8 0 0 0 11.6 0"/><line x1="12" y1="16.4" x2="12" y2="20.2"/><line x1="8.8" y1="20.2" x2="15.2" y2="20.2"/>',
-  'mic-off': '<rect x="9" y="2.6" width="6" height="9.8" rx="3"/><path d="M6.2 11.5a5.8 5.8 0 0 0 11.6 0"/><line x1="12" y1="16.4" x2="12" y2="20.2"/><line x1="8.8" y1="20.2" x2="15.2" y2="20.2"/><line x1="4.4" y1="3.4" x2="19.6" y2="20.6"/>',
-  'music': '<line x1="5" y1="10" x2="5" y2="14"/><line x1="8.5" y1="6.4" x2="8.5" y2="17.6"/><line x1="12" y1="8.8" x2="12" y2="15.2"/><line x1="15.5" y1="4.8" x2="15.5" y2="19.2"/><line x1="19" y1="10.6" x2="19" y2="13.4"/>',
-  'trackpad': '<rect x="3.4" y="5.4" width="17.2" height="13.2" rx="3.4"/><circle class="f" cx="12" cy="13.4" r="2.2"/>',
-  'grid': '<rect x="4" y="4" width="6.8" height="6.8" rx="2.2"/><rect x="13.2" y="4" width="6.8" height="6.8" rx="2.2"/><rect x="4" y="13.2" width="6.8" height="6.8" rx="2.2"/><rect x="13.2" y="13.2" width="6.8" height="6.8" rx="2.2"/>',
-  'layers': '<rect x="3.4" y="4.6" width="17.2" height="3.8" rx="1.9"/><rect x="3.4" y="10.1" width="13.8" height="3.8" rx="1.9"/><rect x="3.4" y="15.6" width="17.2" height="3.8" rx="1.9"/>',
-  'monitor': '<rect x="3.2" y="4.6" width="17.6" height="11.8" rx="2.4"/><line x1="12" y1="16.4" x2="12" y2="19.8"/><line x1="8.6" y1="19.8" x2="15.4" y2="19.8"/>',
-  'clipboard': '<rect x="5.8" y="4.6" width="12.4" height="15.8" rx="2.8"/><rect x="9.4" y="2.8" width="5.2" height="3.6" rx="1.4"/><line x1="9.2" y1="11.2" x2="14.8" y2="11.2"/><line x1="9.2" y1="14.8" x2="14.8" y2="14.8"/>',
-  'file': '<polygon points="6.4,3.6 13.6,3.6 17.8,7.8 17.8,20.4 6.4,20.4"/><polyline points="13.6,3.6 13.6,7.8 17.8,7.8"/>',
-  'square': '<rect x="4" y="4" width="16" height="16" rx="4.6"/>',
-  'check-square': '<rect x="3.8" y="3.8" width="16.4" height="16.4" rx="4.8"/><polyline points="8,12.2 11,15.2 16.2,9.4"/>',
-  'bookmark': '<polygon points="7,4.2 17,4.2 17,20.2 12,16.2 7,20.2"/>',
-  'expand': '<polyline points="4,9.5 4,4 9.5,4"/><polyline points="14.5,4 20,4 20,9.5"/><polyline points="20,14.5 20,20 14.5,20"/><polyline points="9.5,20 4,20 4,14.5"/>',
-  'collapse': '<polyline points="9.5,4 9.5,9.5 4,9.5"/><polyline points="14.5,4 14.5,9.5 20,9.5"/><polyline points="9.5,20 9.5,14.5 4,14.5"/><polyline points="14.5,20 14.5,14.5 20,14.5"/>',
-  'close': '<line x1="6.4" y1="6.4" x2="17.6" y2="17.6"/><line x1="17.6" y1="6.4" x2="6.4" y2="17.6"/>',
-  'plus': '<line x1="12" y1="5.6" x2="12" y2="18.4"/><line x1="5.6" y1="12" x2="18.4" y2="12"/>',
-  'camera': '<rect x="3.2" y="7" width="17.6" height="13" rx="3.2"/><polyline points="8.6,7 10,4.2 14,4.2 15.4,7"/><circle cx="12" cy="13.4" r="3.4"/>',
-  'gamepad': '<rect x="2.6" y="8.2" width="18.8" height="10.2" rx="5"/><line x1="6.8" y1="13.3" x2="10.6" y2="13.3"/><line x1="8.7" y1="11.4" x2="8.7" y2="15.2"/><circle cx="15.7" cy="12.5" r="1.2"/><circle cx="18.3" cy="14.5" r="1.1"/>',
-  'record': '<circle cx="12" cy="12" r="8"/><circle class="f" cx="12" cy="12" r="3.9"/>',
-  'present': '<rect x="3.2" y="4.4" width="17.6" height="11.2" rx="2.2"/><line x1="12" y1="15.6" x2="12" y2="19.4"/><line x1="8.8" y1="19.4" x2="15.2" y2="19.4"/><line x1="7.6" y1="13" x2="7.6" y2="10.6"/><line x1="12" y1="13" x2="12" y2="8.6"/><line x1="16.4" y1="13" x2="16.4" y2="11.2"/>',
-  'film': '<rect x="2.8" y="5.2" width="18.4" height="13.6" rx="2.6"/><line x1="7.6" y1="5.2" x2="7.6" y2="18.8"/><line x1="16.4" y1="5.2" x2="16.4" y2="18.8"/>',
-  'lock': '<rect x="5" y="10.4" width="14" height="9.8" rx="3"/><path d="M7.6 10.4V7.8a4.4 4.4 0 0 1 8.8 0v2.6"/><circle class="f" cx="12" cy="15" r="1.3"/><line x1="12" y1="15.4" x2="12" y2="17.4"/>',
-  'moon': '<path class="f" d="M19.2 14.3A7.8 7.8 0 0 1 9.7 4.8a8 8 0 1 0 9.5 9.5z"/>',
-  'restart': '<path d="M19.4 12a7.4 7.4 0 1 1-2.2-5.2"/><polygon class="f" points="14,2.8 19.6,5.6 14.4,8.6"/>',
-  'power': '<path d="M17.2 6.8a7.2 7.2 0 1 1-10.4 0"/><line x1="12" y1="3.2" x2="12" y2="11.4"/>',
-  'copy': '<path d="M15.6 3.4H5.4a2 2 0 0 0-2 2v10.2"/><rect x="8.4" y="8.4" width="12" height="12" rx="2.6"/>',
-  'paste': '<rect x="5.8" y="4.6" width="12.4" height="15.8" rx="2.8"/><rect x="9.4" y="2.8" width="5.2" height="3.6" rx="1.4"/><rect x="8.8" y="9.6" width="6.4" height="7.8" rx="1.4"/>',
-  'undo': '<line x1="19" y1="12" x2="5.2" y2="12"/><polyline points="10.8,5.8 5,12 10.8,18.2"/>',
-  'keyboard': '<rect x="2.6" y="6.2" width="18.8" height="11.6" rx="2.6"/><circle class="f" cx="6" cy="9.6" r="1"/><circle class="f" cx="9.2" cy="9.6" r="1"/><circle class="f" cx="12.4" cy="9.6" r="1"/><circle class="f" cx="15.6" cy="9.6" r="1"/><circle class="f" cx="18.8" cy="9.6" r="1"/><line x1="9.2" y1="13.4" x2="14.8" y2="13.4"/>',
-  'chevron-left': '<polyline points="14.4,5.6 9,12 14.4,18.4"/>',
-  'chevron-right': '<polyline points="9.6,5.6 15,12 9.6,18.4"/>'
-};
-function ico(name, sz = 20) {
-  return `<svg class="ico" width="${sz}" height="${sz}" viewBox="0 0 24 24">${ICONS[name] || ''}</svg>`;
-}
-
-/* Preferences matching Android SecurePairingStore */
-const prefs = {
-  look: localStorage.getItem('op_look') || 'Frosted',
-  grad: localStorage.getItem('op_grad') || 'None',
-  padSpeed: parseInt(localStorage.getItem('op_pad_spd') || '1', 10),
-  scrollSpeed: parseInt(localStorage.getItem('op_scr_spd') || '1', 10),
-  trail: localStorage.getItem('op_trail') !== '0',
-  haptics: localStorage.getItem('op_haptics') !== '0',
-  mediaNotif: localStorage.getItem('op_mnotif') !== '0',
-  audioWave: localStorage.getItem('op_wave') !== '0',
-  syncColor: localStorage.getItem('op_sync') !== '0',
-  notifMirror: localStorage.getItem('op_nmirror') !== '0'
-};
-function savePrefs() {
-  localStorage.setItem('op_look', prefs.look);
-  localStorage.setItem('op_grad', prefs.grad);
-  localStorage.setItem('op_pad_spd', prefs.padSpeed);
-  localStorage.setItem('op_scr_spd', prefs.scrollSpeed);
-  localStorage.setItem('op_trail', prefs.trail ? '1' : '0');
-  localStorage.setItem('op_haptics', prefs.haptics ? '1' : '0');
-  localStorage.setItem('op_mnotif', prefs.mediaNotif ? '1' : '0');
-  localStorage.setItem('op_wave', prefs.audioWave ? '1' : '0');
-  localStorage.setItem('op_sync', prefs.syncColor ? '1' : '0');
-  localStorage.setItem('op_nmirror', prefs.notifMirror ? '1' : '0');
-}
-
-/* App State */
-let activeTab = 0; // 0=Now, 1=Pad, 2=Apps, 3=Modes, 4=PC
-let activeNowWidget = 0; // 0=Clipboard, 1=Files, 2=To-Do
-let activeModeSub = 0; // 0=Game, 1=Present, 2=Movie, 3=Work
-let deckFullscreen = false;
-let presentingActive = false;
-let presentStartMs = 0;
-let lastState = null;
-let isSeeking = false;
-let isDraggingVol = false;
-let activeAccent = '#2BE4EA';
-let lastScSig = '';
-let lastAppsSig = '';
-let lastModeRec = null;
+let st = null;
+let ws = null;
+let wsConnected = false;
+let latencyMs = 0;
+let invertScroll = localStorage.getItem('meniq_inv_scroll') === '1';
+let autoPaste = localStorage.getItem('meniq_autopaste') !== '0';
+const speeds = [1.0, 1.4, 2.0, 2.6];
+let speedIdx = parseInt(localStorage.getItem('meniq_speed_idx') || '1', 10) % speeds.length;
 
 function toast(msg) {
-  const el = document.getElementById('toastEl');
-  el.textContent = msg;
-  el.classList.add('show');
-  clearTimeout(window._tTimer);
-  window._tTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.style.display = 'block';
+  clearTimeout(el._t); el._t = setTimeout(() => el.style.display = 'none', 2300);
 }
-function fmtSec(s) {
-  const n = Math.max(0, Math.round(s || 0));
-  return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+function esc(s) {
+  const m = { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' };
+  return (s||'').replace(/[&<>"']/g, ch => m[ch]);
 }
-function esc(str) {
-  return String(str || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+function tokQS() { return tok ? ('token=' + encodeURIComponent(tok)) : ''; }
+async function api(url, opts) {
+  const sep = url.includes('?') ? '&' : '?';
+  return fetch(url + (tok ? sep + tokQS() : ''), opts);
 }
-function haptic() {
-  if (prefs.haptics && navigator.vibrate) try { navigator.vibrate(10); } catch {}
+async function act(cmd, val='', extra='') {
+  try { await api('/ios/api/action?cmd=' + encodeURIComponent(cmd) + '&val=' + encodeURIComponent(val) + '&extra=' + encodeURIComponent(extra)); } catch {}
+}
+function sendPad(a, dx=0, dy=0, text='') {
+  const msg = { type: 'pad', a, dx: Math.round(dx), dy: Math.round(dy), text };
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try { ws.send(JSON.stringify(msg)); return; } catch {}
+  }
+  api('/ios/api/pad?a=' + encodeURIComponent(a) + '&dx=' + Math.round(dx) + '&dy=' + Math.round(dy) + '&text=' + encodeURIComponent(text)).catch(()=>{});
+}
+function switchTab(id, btn) {
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.dock-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + id).classList.add('active');
+  if (btn) btn.classList.add('active');
+}
+function updatePrefPills() {
+  document.getElementById('invScrollBtn').textContent = 'Invert Scroll: ' + (invertScroll ? 'ON' : 'OFF');
+  document.getElementById('invScrollBtn').classList.toggle('active', invertScroll);
+  document.getElementById('sensBtn').textContent = 'Speed: ' + speeds[speedIdx] + 'x';
+  document.getElementById('autoPastePill').textContent = 'Auto-Paste Ctrl+V: ' + (autoPaste ? 'ON' : 'OFF');
+  document.getElementById('autoPastePill').classList.toggle('active', autoPaste);
+}
+function toggleInvertScroll() { invertScroll = !invertScroll; localStorage.setItem('meniq_inv_scroll', invertScroll ? '1' : '0'); updatePrefPills(); }
+function cycleSens() { speedIdx = (speedIdx + 1) % speeds.length; localStorage.setItem('meniq_speed_idx', String(speedIdx)); updatePrefPills(); }
+function toggleAutoPaste() { autoPaste = !autoPaste; localStorage.setItem('meniq_autopaste', autoPaste ? '1' : '0'); updatePrefPills(); }
+function toggleKbd() {
+  const d = document.getElementById('kbdDrawer');
+  d.classList.toggle('open');
+  document.getElementById('kbdToggleBtn').classList.toggle('active', d.classList.contains('open'));
+  if (d.classList.contains('open')) setTimeout(() => document.getElementById('padTypeIn').focus(), 60);
+}
+function sendTypedText() {
+  const inp = document.getElementById('padTypeIn');
+  if (!inp.value) return;
+  sendPad('type', 0, 0, inp.value);
+  inp.value = '';
+}
+function setVol(v) {
+  document.getElementById('volNum').textContent = v + '%';
+  clearTimeout(window._vt);
+  window._vt = setTimeout(() => act('vol', v), 45);
 }
 
-/* Inject static SVG icons */
-document.getElementById('nowArtIcon').innerHTML = ico('music', 46);
-document.getElementById('btnPrev').innerHTML = ico('prev', 18);
-document.getElementById('btnPlayPause').innerHTML = ico('play', 22);
-document.getElementById('btnNext').innerHTML = ico('next', 18);
-document.getElementById('btnMuteVol').innerHTML = ico('volume', 16);
-document.getElementById('btnKbToggle').innerHTML = ico('keyboard', 19);
-document.getElementById('btnPinApp').innerHTML = `${ico('plus', 15)} Pin app to deck`;
-document.getElementById('btnForgetPc').innerHTML = `${ico('close', 14)} Forget this PC on this phone`;
-document.getElementById('btnWakePc').innerHTML = `${ico('power', 16)} Wake PC (Wake-on-LAN)`;
-document.getElementById('btnAddTodo').innerHTML = `${ico('plus', 13)} Add`;
-document.getElementById('btnLandscape').innerHTML = `${ico('expand', 14)} Landscape`;
+(function initTrackpad() {
+  const pad = document.getElementById('padSurface');
+  let mode = '';
+  let maxTouches = 0;
+  let t0Ms = 0, lastTapMs = 0;
+  let moved = 0;
+  let lastPt = null, lastMid = null, lastDist = 0, s0Mid = null;
+  let velX = 0, velY = 0, rafId = 0;
+  let moveBufX = 0, moveBufY = 0, moveScheduled = false;
 
-/* 1:1 Interactive Kyant0-style Sliding Liquid Glass Bottom Bar */
-const DOCK_ITEMS = [
-  { icon: 'music', label: 'Now' },
-  { icon: 'trackpad', label: 'Pad' },
-  { icon: 'grid', label: 'Apps' },
-  { icon: 'layers', label: 'Modes' },
-  { icon: 'monitor', label: 'PC' }
-];
-const dockEl = document.getElementById('bottomDock');
-const dockPill = document.getElementById('dockPill');
-let dockPos = 0, dockVel = 0, dockTarget = 0, dockDragging = false, dockDragMoved = false, dockDownX = 0, dockLastX = 0, dockLastVx = 0, dockAnimId = 0;
-
-DOCK_ITEMS.forEach((it, idx) => {
-  const div = document.createElement('div');
-  div.className = 'dock-item' + (idx === 0 ? ' active' : '');
-  div.dataset.idx = idx;
-  div.innerHTML = `${ico(it.icon, 21)}<span>${it.label}</span>`;
-  dockEl.appendChild(div);
-});
-function layoutDockPill() {
-  const pad = 6;
-  const w = dockEl.clientWidth - pad * 2;
-  const slot = w / 5;
-  dockPill.style.width = Math.max(40, slot - 4) + 'px';
-  const cx = pad + (dockPos + 0.5) * slot;
-  const left = Math.max(pad + 2, Math.min(dockEl.clientWidth - pad - (slot - 4) - 2, cx - (slot - 4) / 2));
-  dockPill.style.transform = `translate3d(${left - pad}px, 0, 0) scale(${dockDragging ? 1.015 : 1})`;
-  const nearest = Math.max(0, Math.min(4, Math.round(dockPos)));
-  dockEl.querySelectorAll('.dock-item').forEach((el, i) => el.classList.toggle('active', i === nearest));
-}
-function tickDockSpring() {
-  if (!dockDragging) {
-    const k = 280, d = 26, dt = 0.016;
-    const f = -k * (dockPos - dockTarget) - d * dockVel;
-    dockVel += f * dt;
-    dockPos += dockVel * dt;
-    layoutDockPill();
-    if (Math.abs(dockPos - dockTarget) > 0.002 || Math.abs(dockVel) > 0.01) {
-      dockAnimId = requestAnimationFrame(tickDockSpring);
-    } else {
-      dockPos = dockTarget; dockVel = 0; layoutDockPill(); dockAnimId = 0;
+  function ripple(clientX, clientY) {
+    const r = pad.getBoundingClientRect();
+    const el = document.createElement('div');
+    el.className = 'pad-ripple';
+    el.style.left = (clientX - r.left) + 'px';
+    el.style.top = (clientY - r.top) + 'px';
+    pad.appendChild(el);
+    setTimeout(() => el.remove(), 400);
+  }
+  function flushMove() {
+    moveScheduled = false;
+    if (Math.abs(moveBufX) >= 1 || Math.abs(moveBufY) >= 1) {
+      const dx = Math.trunc(moveBufX), dy = Math.trunc(moveBufY);
+      moveBufX -= dx; moveBufY -= dy;
+      if (dx || dy) sendPad('move', dx, dy);
     }
   }
-}
-dockEl.addEventListener('pointerdown', e => {
-  dockEl.setPointerCapture(e.pointerId);
-  dockDragging = true; dockDragMoved = false; dockDownX = dockLastX = e.clientX; dockLastVx = 0;
-  cancelAnimationFrame(dockAnimId); dockAnimId = 0;
-});
-dockEl.addEventListener('pointermove', e => {
-  if (!dockDragging) return;
-  const rect = dockEl.getBoundingClientRect();
-  const pad = 6, slot = (rect.width - pad * 2) / 5;
-  if (Math.abs(e.clientX - dockDownX) > 7) dockDragMoved = true;
-  dockLastVx = (e.clientX - dockLastX) * 45;
-  dockLastX = e.clientX;
-  if (dockDragMoved) {
-    dockPos = Math.max(0, Math.min(4, (e.clientX - rect.left - pad - slot * 0.5) / slot));
-    layoutDockPill();
-  }
-});
-dockEl.addEventListener('pointerup', e => {
-  if (!dockDragging) return;
-  dockDragging = false;
-  const rect = dockEl.getBoundingClientRect();
-  const pad = 6, slot = (rect.width - pad * 2) / 5;
-  let tgt;
-  if (!dockDragMoved) {
-    tgt = Math.max(0, Math.min(4, Math.floor((e.clientX - rect.left - pad) / slot)));
-  } else {
-    const projected = dockPos + (dockLastVx * 0.12) / slot;
-    tgt = Math.max(0, Math.min(4, Math.round(projected)));
-    dockVel = dockLastVx / slot;
-  }
-  switchTab(tgt);
-});
-window.addEventListener('resize', layoutDockPill);
-setTimeout(layoutDockPill, 30);
-
-function switchTab(idx) {
-  activeTab = idx; dockTarget = idx;
-  if (!dockAnimId) dockAnimId = requestAnimationFrame(tickDockSpring);
-  for (let i = 0; i < 5; i++) document.getElementById('tab-' + i).classList.toggle('active', i === idx);
-  haptic();
-}
-
-function onTopPillClick() {
-  if (!tok && !IS_LOCAL) {
-    document.getElementById('pinOverlay').classList.add('open');
-  } else {
-    switchTab(4);
-  }
-}
-
-/* LiquidSliderView bindings for Seek & Volume */
-function attachLiquidSlider(el, fillEl, thumbEl, onStart, onMove, onEnd) {
-  let active = false;
-  const setPct = clientX => {
-    const r = el.getBoundingClientRect();
-    const pad = 12;
-    const p = Math.max(0, Math.min(1, (clientX - r.left - pad) / Math.max(1, r.width - pad * 2)));
-    const pct = Math.round(p * 100);
-    fillEl.style.width = pct + '%';
-    thumbEl.style.left = pct + '%';
-    return pct;
-  };
-  el.addEventListener('pointerdown', e => {
-    el.setPointerCapture(e.pointerId);
-    active = true; el.classList.add('dragging');
-    onStart();
-    onMove(setPct(e.clientX));
-  });
-  el.addEventListener('pointermove', e => {
-    if (!active) return;
-    onMove(setPct(e.clientX));
-  });
-  const finish = e => {
-    if (!active) return;
-    active = false; el.classList.remove('dragging');
-    onEnd(setPct(e.clientX));
-  };
-  el.addEventListener('pointerup', finish);
-  el.addEventListener('pointercancel', finish);
-}
-
-let lastSeekMs = 0, lastVolMs = 0;
-attachLiquidSlider(
-  document.getElementById('seekSlider'),
-  document.getElementById('seekFill'),
-  document.getElementById('seekThumb'),
-  () => { isSeeking = true; },
-  pct => {
-    const dur = lastState?.media?.durSec || 0;
-    if (dur > 0) {
-      const sec = Math.round(dur * pct / 100);
-      document.getElementById('mediaTime').textContent = fmtSec(sec);
-      if (performance.now() - lastSeekMs > 120) { lastSeekMs = performance.now(); act('seek', sec); }
+  function dist(t1, t2) { return Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY); }
+  function mid(t1, t2) { return { x: (t1.clientX + t2.clientX) * 0.5, y: (t1.clientY + t2.clientY) * 0.5 }; }
+  function stopInertia() { if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } }
+  function startInertia() {
+    stopInertia();
+    function step() {
+      velX *= 0.89; velY *= 0.89;
+      if (Math.abs(velX) < 1.2 && Math.abs(velY) < 1.2) return;
+      const sx = Math.round(velX), sy = Math.round(velY);
+      if (sx || sy) sendPad('fscroll', invertScroll ? -sx : sx, invertScroll ? -sy : sy);
+      rafId = requestAnimationFrame(step);
     }
-  },
-  pct => {
-    const dur = lastState?.media?.durSec || 0;
-    if (dur > 0) act('seek', Math.round(dur * pct / 100));
-    isSeeking = false;
+    if (Math.abs(velX) >= 3 || Math.abs(velY) >= 3) rafId = requestAnimationFrame(step);
   }
-);
-attachLiquidSlider(
-  document.getElementById('volSlider'),
-  document.getElementById('volFill'),
-  document.getElementById('volThumb'),
-  () => { isDraggingVol = true; },
-  pct => {
-    document.getElementById('volLabel').textContent = pct;
-    if (performance.now() - lastVolMs > 85) { lastVolMs = performance.now(); act('vol', pct); }
-  },
-  pct => {
-    document.getElementById('volLabel').textContent = pct;
-    act('vol', pct);
-    isDraggingVol = false;
-  }
-);
 
-function togglePlay() {
-  haptic();
-  if (lastState) {
-    lastState.media.isPlaying = !lastState.media.isPlaying;
-    document.getElementById('btnPlayPause').innerHTML = ico(lastState.media.isPlaying ? 'pause' : 'play', 22);
-  }
-  act('playpause');
-}
-function toggleMuteOut() {
-  haptic();
-  if (lastState) {
-    lastState.muted = !lastState.muted;
-    document.getElementById('btnMuteVol').innerHTML = ico(lastState.muted ? 'volume-off' : 'volume', 16);
-    document.getElementById('volLabel').textContent = lastState.muted ? '0' : lastState.volume;
-  }
-  act('mute_out');
-}
+  pad.addEventListener('touchstart', e => {
+    e.preventDefault();
+    stopInertia();
+    const n = e.touches.length;
+    maxTouches = Math.max(maxTouches, n);
+    if (n === 1 && mode === '') {
+      t0Ms = performance.now(); moved = 0;
+      lastPt = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      if (t0Ms - lastTapMs < 240) { mode = 'drag1'; sendPad('drag_start'); }
+      else mode = 'move1';
+    } else if (n === 2) {
+      if (mode === 'drag1') sendPad('drag_end');
+      mode = 'scroll2'; t0Ms = performance.now(); moved = 0;
+      lastMid = mid(e.touches[0], e.touches[1]);
+      lastDist = dist(e.touches[0], e.touches[1]);
+      velX = 0; velY = 0;
+    } else if (n >= 3) {
+      mode = 'swipe3'; t0Ms = performance.now(); moved = 0;
+      s0Mid = mid(e.touches[0], e.touches[1]);
+    }
+  }, { passive: false });
 
-/* NOW TAB WIDGETS (Clipboard | Files | To-Do) */
-const NOW_W_TABS = [
-  { label: 'Clipboard', icon: 'clipboard' },
-  { label: 'Files', icon: 'file' },
-  { label: 'To-Do', icon: 'check-square' }
-];
-function rebuildNowWidgetTabs() {
-  document.getElementById('nowWidgetTabs').innerHTML = NOW_W_TABS.map((t, i) =>
-    `<button class="w-tab-btn pressable ${activeNowWidget === i ? 'active' : ''}" onclick="activeNowWidget=${i};rebuildNowWidgetTabs();renderNowWidgetBody()">${ico(t.icon, 14)}<span>${t.label}</span></button>`
-  ).join('');
+  pad.addEventListener('touchmove', e => {
+    e.preventDefault();
+    const spd = speeds[speedIdx];
+    if (e.touches.length === 1 && (mode === 'move1' || mode === 'drag1') && lastPt) {
+      const dx = e.touches[0].clientX - lastPt.x;
+      const dy = e.touches[0].clientY - lastPt.y;
+      lastPt = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      moved += Math.hypot(dx, dy);
+      const gain = spd * (1.0 + Math.min(1.6, Math.hypot(dx, dy) * 0.035));
+      moveBufX += dx * gain; moveBufY += dy * gain;
+      if (!moveScheduled) { moveScheduled = true; requestAnimationFrame(flushMove); }
+    } else if (e.touches.length === 2 && mode === 'scroll2' && lastMid) {
+      const curMid = mid(e.touches[0], e.touches[1]);
+      const curDist = dist(e.touches[0], e.touches[1]);
+      const dx = curMid.x - lastMid.x;
+      const dy = curMid.y - lastMid.y;
+      const dd = curDist - lastDist;
+      moved += Math.hypot(dx, dy);
+      lastMid = curMid; lastDist = curDist;
+
+      if (Math.abs(dd) > 7 && Math.abs(dd) > Math.hypot(dx, dy) * 1.35) {
+        sendPad('pinch', 0, Math.round(dd * 4));
+      } else {
+        const wheelY = dy * 4.2;
+        const wheelX = dx * 3.4;
+        velX = wheelX; velY = wheelY;
+        const outY = invertScroll ? -wheelY : wheelY;
+        const outX = invertScroll ? -wheelX : wheelX;
+        if (Math.abs(outY) >= 1 || Math.abs(outX) >= 1)
+          sendPad('fscroll', outX, outY);
+      }
+    }
+  }, { passive: false });
+
+  pad.addEventListener('touchend', e => {
+    e.preventDefault();
+    const dt = performance.now() - t0Ms;
+    if (e.touches.length === 0) {
+      if (mode === 'drag1') sendPad('drag_end');
+      else if (mode === 'move1' && maxTouches === 1 && dt < 220 && moved < 10) {
+        sendPad('lclick');
+        lastTapMs = performance.now();
+        if (e.changedTouches[0]) ripple(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+      } else if (mode === 'scroll2' && maxTouches === 2 && dt < 190 && moved < 18) {
+        sendPad('rclick');
+        if (e.changedTouches[0]) ripple(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+      } else if (mode === 'scroll2') {
+        startInertia();
+      } else if (mode === 'swipe3' && s0Mid && e.changedTouches[0]) {
+        const dx = e.changedTouches[0].clientX - s0Mid.x;
+        const dy = e.changedTouches[0].clientY - s0Mid.y;
+        if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) {
+          sendPad(dx > 0 ? 'app_next' : 'app_prev');
+        } else if (dy < -45) {
+          sendPad('task_view');
+        }
+      }
+      mode = ''; maxTouches = 0; lastPt = null; lastMid = null; s0Mid = null;
+    }
+  }, { passive: false });
+})();
+
+async function pushClipboardText(text, useAutoPaste) {
+  if (!text) return;
+  const r = await api('/api/clipboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, autoPaste: useAutoPaste })
+  });
+  if (r.ok) toast(useAutoPaste ? 'Pasted into laptop app' : 'Copied to laptop');
+  else toast('Clipboard sync failed');
 }
-function renderNowWidgetBody() {
-  const host = document.getElementById('nowWidgetContent');
-  if (!lastState) { host.innerHTML = `<div class="w-empty">Connecting to PC...</div>`; return; }
-  if (activeNowWidget === 0) {
-    const items = (lastState.clipboard || []).slice(0, 5);
-    host.innerHTML = items.length ? items.map((c, idx) => {
-      const thumb = c.imageB64 ? `<img src="data:image/jpeg;base64,${c.imageB64}" style="width:28px;height:28px;border-radius:6px;object-fit:cover;flex-shrink:0">` : ico(c.pinned ? 'bookmark' : 'clipboard', 15);
-      return `<div class="w-row pressable" onclick="copyClipIdx(${idx})">${thumb}<span>${esc((c.imageB64 ? (c.preview || 'Image') : c.text).replace(/\n/g,' '))}</span></div>`;
-    }).join('') : `<div class="w-empty">No PC clipboard items yet</div>`;
-  } else if (activeNowWidget === 1) {
-    const items = (lastState.shelf || []).slice(0, 4);
-    host.innerHTML = items.length ? items.map((s, idx) => renderShelfRowHtml(s, idx)).join('')
-      : `<div class="w-empty">Drop files onto your PC Notch Shelf</div>`;
-  } else {
-    const items = (lastState.todos || []).slice(0, 5);
-    host.innerHTML = items.length ? items.map(t =>
-      `<div class="w-row pressable ${t.done ? 'done' : ''}" onclick="act('todo_toggle',${t.index})">${ico(t.done ? 'check-square' : 'square', 15)}<span>${esc(t.text)}</span></div>`
-    ).join('') : `<div class="w-empty">No PC To-Do tasks yet (add in PC tab)</div>`;
-  }
-}
-function renderShelfRowHtml(s) {
-  const kb = Math.max(1, Math.round((s.sizeBytes || 1024) / 1024));
-  const thumb = (s.isImage && s.thumbB64)
-    ? `<img class="shelf-thumb" src="data:image/jpeg;base64,${s.thumbB64}">`
-    : `<div class="shelf-badge">${esc((s.ext || 'FILE').slice(0,4))}</div>`;
-  return `<div class="shelf-row pressable" onclick="openShelfModal(${s.index})">${thumb}<div class="shelf-meta"><div class="shelf-name">${esc(s.name)}</div><div class="shelf-sub">${s.isImage ? 'Image &middot; ' : ''}${kb} KB &middot; Tap to download or copy</div></div></div>`;
-}
-function openShelfModal(idx) {
-  const s = (lastState?.shelf || []).find(x => x.index === idx);
-  if (!s) return;
-  const kb = Math.max(1, Math.round((s.sizeBytes || 1024) / 1024));
-  const preview = (s.isImage && s.thumbB64)
-    ? `<img src="data:image/jpeg;base64,${s.thumbB64}" style="width:160px;height:130px;object-fit:contain;border-radius:14px;display:block;margin:0 auto 12px">`
-    : '';
-  openModal(`
-    <div style="font-size:17px;font-weight:600;margin-bottom:10px;text-align:center">PC Shelf File</div>
-    ${preview}
-    <div style="font-size:13px;color:var(--muted);text-align:center;margin-bottom:16px;word-break:break-word">${esc(s.name)} (${kb} KB)</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
-      <a class="otp-btn primary pressable" style="text-decoration:none" href="/api/shelf/download?idx=${s.index}&token=${encodeURIComponent(tok)}" download="${esc(s.name)}">Download</a>
-      <div class="otp-btn pressable" onclick="copyText('${esc(s.name).replace(/'/g,"\\'")}');closeModal()">Copy Name</div>
-    </div>
-    <div class="otp-btn pressable" onclick="closeModal()">Cancel</div>
-  `);
-}
-function copyClipIdx(idx) {
-  const item = (lastState?.clipboard || [])[idx];
-  if (item) copyText(item.text);
-}
-function copyText(txt) {
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(txt).then(() => toast('Copied to iPhone clipboard')).catch(() => fallbackCopy(txt));
-  } else {
-    fallbackCopy(txt);
-  }
-}
-function fallbackCopy(txt) {
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
-    document.body.appendChild(ta); ta.focus(); ta.select();
-    document.execCommand('copy'); document.body.removeChild(ta);
-    toast('Copied to iPhone clipboard');
-  } catch { toast('Tap & hold text to copy'); }
-}
-function copyLatestPcClip() {
-  const c = (lastState?.clipboard || [])[0];
-  if (!c) { toast('Nothing in PC clipboard yet'); return; }
-  copyText(c.text || '');
-}
-async function pasteFromIphoneToPc() {
+async function pasteFromIphone() {
   if (navigator.clipboard && navigator.clipboard.readText) {
     try {
       const txt = await navigator.clipboard.readText();
-      if (txt && txt.trim()) {
-        await sendClipboardToPc(txt);
-        return;
-      }
+      if (txt) { await pushClipboardText(txt, autoPaste); return; }
     } catch {}
   }
-  openModal(`
-    <div style="font-size:17px;font-weight:600;margin-bottom:8px">Paste iPhone &rarr; PC</div>
-    <div style="font-size:12.5px;color:var(--muted);margin-bottom:10px">Paste text below (enable Hostel HTTPS mode on PC for 1-tap instant Safari clipboard read).</div>
-    <textarea class="otp-in" id="iphonePasteTa" rows="3" placeholder="Tap here &rarr; Paste..."></textarea>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-      <div class="otp-btn pressable" onclick="closeModal()">Cancel</div>
-      <div class="otp-btn primary pressable" onclick="const v=document.getElementById('iphonePasteTa').value;if(v){sendClipboardToPc(v);}closeModal()">Send to PC</div>
-    </div>
-  `);
-  setTimeout(() => document.getElementById('iphonePasteTa')?.focus(), 70);
+  const inp = document.getElementById('clipInput');
+  inp.focus();
+  toast('Tap Paste inside the input bar');
 }
-async function sendClipboardToPc(txt) {
-  try {
-    await fetch('/api/clipboard?token=' + encodeURIComponent(tok), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: txt })
-    });
-    toast('Sent to PC clipboard');
-    pollState();
-  } catch { toast('Send failed — check connection'); }
-}
-function copyClipShortcutUrl() {
-  const url = `${location.origin}/api/clipboard?token=${encodeURIComponent(tok)}`;
-  copyText(url);
-}
-async function uploadSelectedFiles(fileList) {
-  if (!fileList || !fileList.length) return;
-  const wrap = document.getElementById('uploadProgWrap');
-  const txtEl = document.getElementById('uploadProgText');
-  const pctEl = document.getElementById('uploadProgPct');
-  const fillEl = document.getElementById('uploadProgFill');
-  wrap.style.display = 'block';
-  for (let i = 0; i < fileList.length; ++i) {
-    const file = fileList[i];
-    txtEl.textContent = `Sending ${file.name} (${i + 1}/${fileList.length})`;
-    pctEl.textContent = '0%';
-    fillEl.style.width = '0%';
-    await new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `/api/shelf/upload?token=${encodeURIComponent(tok)}&name=${encodeURIComponent(file.name)}`);
-      xhr.upload.onprogress = e => {
-        if (e.lengthComputable) {
-          const p = Math.min(100, Math.round(e.loaded * 100 / e.total));
-          pctEl.textContent = p + '%';
-          fillEl.style.width = p + '%';
-        }
-      };
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) resolve();
-        else reject(new Error('HTTP ' + xhr.status));
-      };
-      xhr.onerror = () => reject(new Error('Network error'));
-      xhr.send(file);
-    }).catch(() => toast('Upload failed for ' + file.name));
-  }
-  toast(`Sent ${fileList.length} file${fileList.length > 1 ? 's' : ''} to PC Notch Shelf`);
-  setTimeout(() => { wrap.style.display = 'none'; }, 1200);
-  pollState();
-}
-rebuildNowWidgetTabs();
-
-/* PAD TAB: Exact PadCanvasView Dot-Matrix + Tapered Cyan Trail + Multi-Touch */
-const padWrap = document.getElementById('padWrap');
-const padCanvas = document.getElementById('padCanvas');
-const padCtx = padCanvas.getContext('2d');
-let padCurX = -1, padCurY = -1, padLastX = 0, padLastY = 0, padDownMs = 0, padTotalDist = 0;
-let padAccumX = 0, padAccumY = 0, padAccumScr = 0, padFlushAt = 0;
-let padDragLock = false, padHoldTimer = null, padTrail = [];
-const padPointers = new Map();
-let twoFingerStartMs = 0, twoFingerLastY = 0;
-const PAD_MULTS = [0.65, 1.0, 1.55, 2.25];
-const SCR_MULTS = [0.55, 1.0, 1.45, 2.10];
-
-function padCmd(a, dx = 0, dy = 0, text = '') {
-  const q = new URLSearchParams({ a, dx, dy, text, tok });
-  fetch('/ios/api/pad?' + q.toString(), { method: 'POST' }).catch(() => {});
-}
-function hexToRgb(hex) {
-  const h = (hex || '#2BE4EA').replace('#', '');
-  const n = parseInt(h.length === 6 ? h : '2BE4EA', 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-function drawPadCanvas() {
-  const w = padWrap.clientWidth, h = padWrap.clientHeight;
-  if (w > 0 && h > 0 && (padCanvas.width !== w || padCanvas.height !== h)) {
-    padCanvas.width = w; padCanvas.height = h;
-  }
-  padCtx.clearRect(0, 0, padCanvas.width, padCanvas.height);
-  const [ar, ag, ab] = hexToRgb(activeAccent);
-  const touching = padCurX >= 0 && padCurY >= 0;
-  const cx = touching ? padCurX : padCanvas.width * 0.62;
-  const cy = touching ? padCurY : padCanvas.height * 0.54;
-  const [cr, cg, cb] = padDragLock ? [255, 198, 60] : (touching ? [ar, ag, ab] : [77, 232, 244]);
-  const dotStep = 8.5, maxDist = dotStep * 3.1;
-
-  for (let gy = -3; gy <= 3; gy++) {
-    for (let gx = -3; gx <= 3; gx++) {
-      const dx = gx * dotStep, dy = gy * dotStep;
-      const dist = Math.hypot(dx, dy);
-      if (dist > maxDist) continue;
-      const falloff = Math.max(0, 1 - dist / maxDist);
-      const a = Math.round(falloff * falloff * 235 * (touching ? 1 : 0.68)) / 255;
-      if (a < 0.03) continue;
-      const dotR = 1.15 + 1.15 * falloff;
-      const dr = Math.round(255 + (cr - 255) * falloff);
-      const dg = Math.round(255 + (cg - 255) * falloff);
-      const db = Math.round(255 + (cb - 255) * falloff);
-      padCtx.fillStyle = `rgba(${dr},${dg},${db},${a})`;
-      padCtx.beginPath(); padCtx.arc(cx + dx, cy + dy, dotR, 0, Math.PI * 2); padCtx.fill();
-    }
-  }
-  const now = performance.now();
-  padTrail = padTrail.filter(p => now - p.t < 320);
-  if (prefs.trail && padTrail.length >= 2) {
-    padCtx.lineCap = 'round'; padCtx.lineJoin = 'round';
-    for (let i = 1; i < padTrail.length; i++) {
-      const p0 = padTrail[i - 1], p1 = padTrail[i];
-      const age = (now - p1.t) / 280;
-      if (age >= 1) continue;
-      const fade = (1 - age) * (0.25 + 0.75 * (i / (padTrail.length - 1)));
-      padCtx.strokeStyle = `rgba(${cr},${cg},${cb},${fade * 0.68})`;
-      padCtx.lineWidth = 1.4 + 2.8 * fade;
-      padCtx.beginPath(); padCtx.moveTo(p0.x, p0.y); padCtx.lineTo(p1.x, p1.y); padCtx.stroke();
-    }
-  }
-  requestAnimationFrame(drawPadCanvas);
-}
-requestAnimationFrame(drawPadCanvas);
-
-padCanvas.addEventListener('pointerdown', e => {
-  padCanvas.setPointerCapture(e.pointerId);
-  const r = padCanvas.getBoundingClientRect();
-  const x = e.clientX - r.left, y = e.clientY - r.top;
-  padPointers.set(e.pointerId, { x, y });
-  if (padPointers.size === 1) {
-    padCurX = padLastX = x; padCurY = padLastY = y;
-    padDownMs = performance.now(); padTotalDist = 0; padDragLock = false;
-    padWrap.classList.remove('drag-lock');
-    padTrail.push({ x, y, t: performance.now() });
-    clearTimeout(padHoldTimer);
-    padHoldTimer = setTimeout(() => {
-      if (padPointers.size === 1 && padTotalDist < 18) {
-        padDragLock = true; padWrap.classList.add('drag-lock');
-        haptic(); padCmd('drag_start');
-      }
-    }, 520);
-  } else if (padPointers.size >= 2) {
-    clearTimeout(padHoldTimer);
-    twoFingerStartMs = performance.now();
-    const pts = [...padPointers.values()];
-    twoFingerLastY = (pts[0].y + pts[1].y) * 0.5;
-  }
-});
-padCanvas.addEventListener('pointermove', e => {
-  if (!padPointers.has(e.pointerId)) return;
-  const r = padCanvas.getBoundingClientRect();
-  const x = e.clientX - r.left, y = e.clientY - r.top;
-  padPointers.set(e.pointerId, { x, y });
-
-  if (padPointers.size >= 2) {
-    const pts = [...padPointers.values()];
-    const midY = (pts[0].y + pts[1].y) * 0.5;
-    const dy = (midY - twoFingerLastY) * SCR_MULTS[prefs.scrollSpeed];
-    twoFingerLastY = midY;
-    padAccumScr += dy;
-    const steps = Math.trunc(padAccumScr / 18);
-    if (steps !== 0) { padAccumScr -= steps * 18; padCmd('scroll', 0, -steps); }
-    padCurX = (pts[0].x + pts[1].x) * 0.5; padCurY = midY;
-    padTrail.push({ x: padCurX, y: padCurY, t: performance.now() });
-    return;
-  }
-  const dx = x - padLastX, dy = y - padLastY;
-  padLastX = x; padLastY = y; padCurX = x; padCurY = y;
-  padTotalDist += Math.hypot(dx, dy);
-  if (padTotalDist > 18) clearTimeout(padHoldTimer);
-  const mult = PAD_MULTS[prefs.padSpeed] * 1.45;
-  padAccumX += dx * mult; padAccumY += dy * mult;
-  const now = performance.now();
-  if (now - padFlushAt > 20) {
-    padFlushAt = now;
-    const sx = Math.trunc(padAccumX), sy = Math.trunc(padAccumY);
-    if (sx || sy) { padAccumX -= sx; padAccumY -= sy; padCmd('move', sx, sy); }
-  }
-  padTrail.push({ x, y, t: now });
-});
-function endPadPointer(e) {
-  padPointers.delete(e.pointerId);
-  clearTimeout(padHoldTimer);
-  if (padPointers.size === 1) {
-    if (performance.now() - twoFingerStartMs < 260 && padTotalDist < 24) {
-      haptic(); padCmd('rclick');
-    }
-    const [rem] = padPointers.values();
-    padLastX = padCurX = rem.x; padLastY = padCurY = rem.y;
-    return;
-  }
-  if (padPointers.size === 0) {
-    padCurX = -1; padCurY = -1;
-    if (padDragLock) {
-      padDragLock = false; padWrap.classList.remove('drag-lock');
-      haptic(); padCmd('drag_end');
-    } else if (performance.now() - padDownMs < 250 && padTotalDist < 16) {
-      haptic(); padCmd('lclick');
-    }
-    padAccumX = padAccumY = padAccumScr = 0;
-  }
-}
-padCanvas.addEventListener('pointerup', endPadPointer);
-padCanvas.addEventListener('pointercancel', endPadPointer);
-
-function toggleKbRow() {
-  const bar = document.getElementById('kbBar');
-  bar.classList.toggle('open');
-  if (bar.classList.contains('open')) document.getElementById('padTypeIn').focus();
-}
-function sendPadText() {
-  const inp = document.getElementById('padTypeIn');
-  const txt = inp.value;
-  if (!txt) return;
-  inp.value = '';
-  padCmd('type', 0, 0, txt);
-}
-
-/* Pad Copy/Paste/Undo + Speed controls */
-document.getElementById('padClipRow').innerHTML = [
-  ['copy', 'Copy'], ['paste', 'Paste'], ['undo', 'Undo']
-].map(([ic, lb]) => `<div class="h-btn pressable" onclick="padCmd('${ic}');toast('${lb}')">${ico(ic, 14)}<span>${lb}</span></div>`).join('');
-
-function refreshPadPrefUi() {
-  const sp = ['Slow', 'Normal', 'Fast', 'Faster'];
-  document.getElementById('padSpeedRow').innerHTML = sp.map((n, i) =>
-    `<button class="seg-btn ${prefs.padSpeed === i ? 'sel' : ''}" onclick="prefs.padSpeed=${i};savePrefs();refreshPadPrefUi()">${n}</button>`
-  ).join('');
-  document.getElementById('scrollSpeedRow').innerHTML = sp.map((n, i) =>
-    `<button class="seg-btn ${prefs.scrollSpeed === i ? 'sel' : ''}" onclick="prefs.scrollSpeed=${i};savePrefs();refreshPadPrefUi()">${n}</button>`
-  ).join('');
-  document.getElementById('swTrail').classList.toggle('on', prefs.trail);
-  document.getElementById('swHaptics').classList.toggle('on', prefs.haptics);
-}
-refreshPadPrefUi();
-
-/* APPS TAB: Stream Deck */
-const DECK_PALETTE = ['#2BB4EA','#7A5CF5','#30D158','#FF9500','#FF4562','#0A84FF'];
-const DECK_GLYPHS = ['gamepad','grid','film','music','present','monitor'];
-function toggleDeckFullscreen() {
-  deckFullscreen = !deckFullscreen;
-  document.body.classList.toggle('deck-landscape', deckFullscreen);
-  rebuildAppsTab(lastState);
-}
-function rebuildAppsTab(st) {
-  const grid = document.getElementById('appsGrid');
-  const slots = st?.apps || [];
-  let html = '';
-  for (let i = 0; i < 6; i++) {
-    const s = slots[i];
-    const cfg = !!(s && s.configured);
-    const lbl = cfg ? s.label : `Slot ${i + 1}`;
-    const col = DECK_PALETTE[i % DECK_PALETTE.length];
-    const badge = (cfg && s.iconB64)
-      ? `<div class="deck-badge" style="border-color:${col}88"><img src="data:image/png;base64,${s.iconB64}"></div>`
-      : `<div class="deck-badge" style="background:${cfg ? col : 'rgba(150,160,176,0.2)'}">${ico(DECK_GLYPHS[i], 22)}</div>`;
-    html += `<div class="deck-key pressable ${cfg ? 'cfg' : ''}" style="${cfg ? `border-color:${col}66` : ''}" onclick="${cfg ? `act('launch_app',${i})` : 'openPinAppModal()'}">${badge}<div class="deck-lbl">${esc(lbl)}</div></div>`;
-  }
-  if (!deckFullscreen) {
-    const micOff = !(st?.micMuted);
-    const muted = !!(st?.muted);
-    html += `
-      <div class="deck-key cfg pressable" style="border-color:rgba(214,66,82,0.55)" onclick="act('mute_mic')"><div class="deck-badge" style="background:rgb(214,66,82)">${ico(micOff ? 'mic-off' : 'mic', 22)}</div><div class="deck-lbl">${st?.micMuted ? 'Unmute mic' : 'Mute mic'}</div></div>
-      <div class="deck-key cfg pressable" style="border-color:rgba(56,148,226,0.55)" onclick="act('screenshot')"><div class="deck-badge" style="background:rgb(56,148,226)">${ico('camera', 22)}</div><div class="deck-lbl">Screenshot</div></div>
-      <div class="deck-key cfg pressable" style="border-color:rgba(230,156,48,0.55)" onclick="act('mute_out')"><div class="deck-badge" style="background:rgb(230,156,48)">${ico(muted ? 'volume' : 'volume-off', 22)}</div><div class="deck-lbl">${muted ? 'Unmute audio' : 'Mute audio'}</div></div>`;
-  }
-  grid.innerHTML = html;
-
-  document.getElementById('deckSidebar').innerHTML = `
-    <div class="side-btn pressable" onclick="act('mute_out')">${ico(st?.muted ? 'volume-off' : 'volume', 15)}<span>${st?.muted ? 'Unmute audio' : 'Mute audio'}</span></div>
-    <div class="side-btn pressable" onclick="act('mute_mic')">${ico(st?.micMuted ? 'mic' : 'mic-off', 15)}<span>${st?.micMuted ? 'Unmute mic' : 'Mute mic'}</span></div>
-    <div class="side-btn pressable" onclick="act('test_audio')">${ico('music', 15)}<span>Test audio</span></div>
-    <div class="side-btn pressable" onclick="toggleDeckFullscreen()">${ico('close', 15)}<span>Exit deck</span></div>`;
-}
-rebuildAppsTab(null);
-
-function openPinAppModal() {
-  openModal(`
-    <div style="font-size:17px;font-weight:600;margin-bottom:12px">Pin App to PC Launcher</div>
-    <input class="otp-in" id="pinAppName" placeholder="Display Name (e.g. VS Code)">
-    <input class="otp-in" id="pinAppPath" placeholder="Executable or URL (e.g. notepad.exe)">
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-      <div class="otp-btn pressable" onclick="closeModal()">Cancel</div>
-      <div class="otp-btn primary pressable" onclick="submitPinApp()">Add</div>
-    </div>
-  `);
-}
-async function submitPinApp() {
-  const lbl = document.getElementById('pinAppName').value.trim();
-  const pth = document.getElementById('pinAppPath').value.trim();
-  if (!pth) return;
-  closeModal();
-  const r = await act('add_app', lbl, pth);
-  toast(r?.ok ? 'Pinned to Stream Deck' : (r?.error || 'Slots full'));
-}
-
-/* MODES TAB: Game | Present | Movie | Work */
-function switchModeSub(idx) {
-  activeModeSub = idx;
-  document.querySelectorAll('#modeSeg button').forEach((b, i) => b.classList.toggle('sel', i === idx));
-  renderModeSub();
-}
-function renderModeSub() {
-  const host = document.getElementById('modeSubHost');
-  const recOn = !!(lastState?.recording);
-  const recSec = lastState?.recordingSec || 0;
-  if (activeModeSub === 0) {
-    host.innerHTML = `<div class="grid3">
-      <div class="deck-tile pressable" onclick="act('gamebar')">${ico('gamepad', 21)}<span>Game Bar</span></div>
-      <div class="deck-tile pressable" onclick="act('screenshot')">${ico('camera', 21)}<span>Screenshot</span></div>
-      <div class="deck-tile pressable" onclick="act('clip')">${ico('file', 21)}<span>Save clip</span></div>
-      <div class="deck-tile pressable ${recOn ? 'rec-on' : ''}" id="recTile" onclick="act('record')">${ico('record', 21)}<span id="recTileLbl">${recOn ? 'Stop ' + fmtSec(recSec) : 'Record'}</span></div>
-      <div class="deck-tile pressable" onclick="act('switch')">${ico('monitor', 21)}<span>Switch</span></div>
-      <div class="deck-tile pressable" onclick="act('mic')">${ico('mic-off', 21)}<span>Mic</span></div>
-    </div>`;
-  } else if (activeModeSub === 1) {
-    const el = presentingActive ? Math.floor((Date.now() - presentStartMs) / 1000) : 0;
-    const clockTxt = presentingActive ? `Elapsed  ${fmtSec(el)}` : `${String(Math.floor(el/60)).padStart(2,'0')}:${String(el%60).padStart(2,'0')}`;
-    host.innerHTML = `
-      <div class="present-clock tnum" id="presentClock">${clockTxt}</div>
-      <div class="present-hero pressable" onclick="act('slide_next')">${ico('chevron-right', 30)}<span>Next slide</span></div>
-      <div class="present-row4">
-        <div class="deck-tile pressable" onclick="presentingActive=true;presentStartMs=Date.now();act('slide_start');renderModeSub()">${ico('play', 20)}<span>Start</span></div>
-        <div class="deck-tile pressable" onclick="act('slide_prev')">${ico('chevron-left', 20)}<span>Back</span></div>
-        <div class="deck-tile pressable" onclick="act('slide_black')">${ico('moon', 20)}<span>Black screen</span></div>
-        <div class="deck-tile danger pressable" onclick="presentingActive=false;act('slide_end');renderModeSub()">${ico('close', 20)}<span>End</span></div>
-      </div>`;
-  } else if (activeModeSub === 2) {
-    host.innerHTML = `<div class="grid2">
-      <div class="deck-tile pressable" onclick="act('movie_play')">${ico('play', 21)}<span>Play / pause</span></div>
-      <div class="deck-tile pressable" onclick="act('movie_full')">${ico('expand', 21)}<span>Fullscreen</span></div>
-      <div class="deck-tile pressable" onclick="act('movie_back')">${ico('prev', 21)}<span>Back 10s</span></div>
-      <div class="deck-tile pressable" onclick="act('movie_fwd')">${ico('next', 21)}<span>Forward 10s</span></div>
-      <div class="deck-tile pressable" onclick="act('movie_mute')">${ico('volume-off', 21)}<span>Mute audio</span></div>
-    </div>`;
-  } else {
-    host.innerHTML = `<div class="grid2">
-      <div class="deck-tile pressable" onclick="act('work_copy')">${ico('copy', 21)}<span>Copy</span></div>
-      <div class="deck-tile pressable" onclick="act('work_paste')">${ico('paste', 21)}<span>Paste</span></div>
-      <div class="deck-tile pressable" onclick="act('work_undo')">${ico('undo', 21)}<span>Undo</span></div>
-      <div class="deck-tile pressable" onclick="act('screenshot')">${ico('camera', 21)}<span>Screenshot</span></div>
-      <div class="deck-tile pressable" onclick="act('mic')">${ico('mic-off', 21)}<span>Mute mic</span></div>
-    </div>`;
-  }
-}
-renderModeSub();
-setInterval(() => {
-  if (activeTab === 3 && activeModeSub === 1 && presentingActive) {
-    const el = Math.floor((Date.now() - presentStartMs) / 1000);
-    const c = document.getElementById('presentClock');
-    if (c) c.textContent = `Elapsed  ${fmtSec(el)}`;
-  }
-}, 500);
-
-/* PC TAB: Power 2x2 HoldPowerButtons + Look + Grad + Synced Shelf/Clip/ToDo + OTP */
-const POWER_DEFS = [
-  { id: 'lock', label: 'Lock', icon: 'lock', color: '', hold: false },
-  { id: 'sleep', label: 'Sleep', icon: 'moon', color: '#ffffff', hold: true },
-  { id: 'restart', label: 'Restart', icon: 'restart', color: 'rgb(245,158,11)', hold: true },
-  { id: 'shutdown', label: 'Shut down', icon: 'power', color: 'rgb(248,113,113)', hold: true }
-];
-const pGrid = document.getElementById('powerGrid');
-POWER_DEFS.forEach(p => {
-  const el = document.createElement('div');
-  el.className = 'hold-tile pressable';
-  if (p.color && p.color !== '#ffffff') el.style.color = p.color;
-  const barColor = p.color || '#ffffff';
-  el.innerHTML = `${ico(p.icon, 20)}<span class="hold-lbl">${p.label}</span><div class="hold-bar"><div class="hold-fill" style="background:${barColor}"></div></div>`;
-  if (!p.hold) {
-    el.onclick = () => { haptic(); act('power_lock'); toast('PC Locked'); };
-  } else {
-    const fill = el.querySelector('.hold-fill'), lbl = el.querySelector('.hold-lbl');
-    let raf = 0, downAt = 0, holding = false, fired = false;
-    const tick = () => {
-      if (!holding) return;
-      const pct = Math.min(1, (performance.now() - downAt) / 900);
-      fill.style.width = (pct * 100) + '%';
-      if (pct >= 1 && !fired) {
-        fired = true; holding = false; haptic();
-        act('power_' + p.id);
-        toast(p.id === 'sleep' ? 'PC going to sleep' : `${p.label} scheduled (30s)`);
-        setTimeout(() => { fill.style.width = '0%'; lbl.textContent = p.label; }, 280);
+async function handleDirectPaste(ev) {
+  const cd = ev.clipboardData || window.clipboardData;
+  if (!cd) return;
+  if (cd.items) {
+    for (const it of cd.items) {
+      if (it.type && it.type.startsWith('image/')) {
+        ev.preventDefault();
+        const blob = it.getAsFile();
+        const fr = new FileReader();
+        fr.onload = async () => {
+          const r = await api('/api/clipboard', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ imageDataUrl: fr.result, autoPaste })
+          });
+          toast(r.ok ? 'Image sent to laptop clipboard' : 'Image send failed');
+        };
+        fr.readAsDataURL(blob);
         return;
       }
-      raf = requestAnimationFrame(tick);
-    };
-    el.addEventListener('pointerdown', e => {
-      el.setPointerCapture(e.pointerId);
-      holding = true; fired = false; downAt = performance.now();
-      lbl.textContent = 'Hold to ' + p.label.toLowerCase();
-      haptic(); raf = requestAnimationFrame(tick);
-    });
-    const cancelHold = () => {
-      holding = false; cancelAnimationFrame(raf);
-      fill.style.width = '0%'; lbl.textContent = p.label;
-    };
-    el.addEventListener('pointerup', cancelHold);
-    el.addEventListener('pointercancel', cancelHold);
-  }
-  pGrid.appendChild(el);
-});
-
-/* Background tint 5-way selector */
-const GRADS = ['None', 'Midnight', 'Crimson', 'Aurora', 'Emerald'];
-function rebuildGrad5() {
-  document.getElementById('grad5').innerHTML = GRADS.map(g =>
-    `<button class="${prefs.grad === g ? 'sel' : ''}" onclick="prefs.grad='${g}';savePrefs();rebuildGrad5();applyLookTheme()">${g}</button>`
-  ).join('');
-}
-rebuildGrad5();
-
-function togglePref(k) {
-  prefs[k] = !prefs[k]; savePrefs(); haptic();
-  refreshPcToggleUi();
-  if (k === 'audioWave' || k === 'syncColor') applyLookTheme();
-}
-function refreshPcToggleUi() {
-  document.getElementById('swMediaNotif').classList.toggle('on', prefs.mediaNotif);
-  document.getElementById('swAudioWave').classList.toggle('on', prefs.audioWave);
-  document.getElementById('swSyncColor').classList.toggle('on', prefs.syncColor);
-  document.getElementById('swNotifMirror').classList.toggle('on', prefs.notifMirror);
-  document.querySelectorAll('#lookPill button').forEach(b => b.classList.toggle('sel', b.textContent === prefs.look));
-}
-function setLookMode(m) { prefs.look = m; savePrefs(); refreshPcToggleUi(); applyLookTheme(); }
-
-/* Exact applyLookTheme() gradient + light/dark + glass sync from MainActivity.java */
-function applyLookTheme() {
-  let light = false, glass = true, accent = '#2BE4EA';
-  const th = lastState?.theme;
-  if ((prefs.look === 'Frosted' || prefs.look === 'Auto') && th && th.name) {
-    light = !!th.isLight;
-    glass = prefs.look === 'Frosted' || !!th.isGlass;
-    accent = th.accentHex || '#2BE4EA';
-  } else if (prefs.look === 'Auto') {
-    light = window.matchMedia('(prefers-color-scheme: light)').matches;
-    glass = true;
-  } else {
-    light = prefs.look === 'Light';
-    glass = prefs.look === 'Frosted';
-  }
-  const hasMusic = prefs.syncColor && lastState?.media?.hasSession && lastState?.media?.accentHex;
-  if (hasMusic) accent = lastState.media.accentHex;
-  activeAccent = accent;
-  document.documentElement.style.setProperty('--accent', accent);
-  document.body.classList.toggle('light-surface', light);
-  document.body.classList.toggle('flat-surface', !glass);
-
-  const [r, g, b] = hexToRgb(hasMusic ? lastState.media.accentHex : accent);
-  let bgCss;
-  if (prefs.grad === 'Midnight') bgCss = 'linear-gradient(155deg, rgb(14,24,58) 0%, rgb(22,16,48) 55%, rgb(8,10,18) 100%)';
-  else if (prefs.grad === 'Crimson') bgCss = 'linear-gradient(155deg, rgb(62,14,26) 0%, rgb(36,12,24) 55%, rgb(12,8,12) 100%)';
-  else if (prefs.grad === 'Aurora') bgCss = 'linear-gradient(155deg, rgb(14,48,56) 0%, rgb(36,18,62) 55%, rgb(10,12,20) 100%)';
-  else if (prefs.grad === 'Emerald') bgCss = 'linear-gradient(155deg, rgb(12,52,38) 0%, rgb(14,34,42) 55%, rgb(8,12,14) 100%)';
-  else if (light) bgCss = `linear-gradient(180deg, rgb(${Math.min(255,226+Math.round(r/10))},${Math.min(255,228+Math.round(g/10))},${Math.min(255,234+Math.round(b/10))}) 0%, rgb(244,246,250) 50%, rgb(233,236,243) 100%)`;
-  else if (hasMusic) bgCss = `linear-gradient(145deg, rgb(${18+Math.round(r*0.42)},${20+Math.round(g*0.42)},${24+Math.round(b*0.42)}) 0%, rgb(${13+Math.round(r*0.24)},${15+Math.round(g*0.24)},${19+Math.round(b*0.24)}) 55%, rgb(${9+Math.round(r*0.10)},${10+Math.round(g*0.10)},${14+Math.round(b*0.10)}) 100%)`;
-  else if (glass) bgCss = `linear-gradient(180deg, rgb(${15+Math.round(r/9)},${17+Math.round(g/9)},${23+Math.round(b/9)}) 0%, rgb(${11+Math.round(r/14)},${13+Math.round(g/14)},${18+Math.round(b/14)}) 55%, rgb(9,10,13) 100%)`;
-  else bgCss = 'rgb(10,11,14)';
-  document.documentElement.style.setProperty('--bg', bgCss);
-}
-refreshPcToggleUi();
-applyLookTheme();
-
-/* Exact AudioWaveBackgroundView.java 2-layer smooth bottom waveform (Now tab only) */
-const waveCv = document.getElementById('waveCanvas');
-const waveCtx = waveCv.getContext('2d');
-let wavePhase = 0, waveLevel = 0, waveLastMs = 0;
-function drawAudioWave() {
-  const show = activeTab === 0 && !deckFullscreen && prefs.audioWave;
-  if (waveCv.width !== innerWidth || waveCv.height !== innerHeight) {
-    waveCv.width = innerWidth; waveCv.height = innerHeight;
-  }
-  const w = waveCv.width, h = waveCv.height;
-  waveCtx.clearRect(0, 0, w, h);
-  if (show) {
-    const now = performance.now();
-    const dt = waveLastMs ? Math.min(0.05, Math.max(0.004, (now - waveLastMs) / 1000)) : 0.016;
-    waveLastMs = now;
-    const lvl0 = lastState?.media?.audioLevel || 0;
-    const isPlaying = !!(lastState?.media?.isPlaying || lvl0 > 8);
-    const target = isPlaying ? Math.max(0.22, Math.min(1, lvl0 / 100)) : 0;
-    waveLevel += (target - waveLevel) * (1 - Math.exp(-dt * (isPlaying ? 7 : 5.5)));
-
-    if (waveLevel > 0.006) {
-      wavePhase += dt * (0.55 + 0.35 * waveLevel);
-      const colHex = (lastState?.media?.hasSession && lastState?.media?.accentHex) ? lastState.media.accentHex : activeAccent;
-      const [r, g, b] = hexToRgb(colHex);
-      const vis = Math.min(1, waveLevel / 0.14);
-      const baseY = [0.80, 0.90], speed = [1, -1.35], alphas = [46/255, 28/255], tops = [0.62, 0.74];
-      const steps = 16, stepX = w / steps;
-      for (let layer = 0; layer < 2; layer++) {
-        const amp = h * (0.018 + 0.05 * waveLevel) * (1 - layer * 0.22);
-        const y0 = h * baseY[layer] - waveLevel * h * 0.02;
-        const grad = waveCtx.createLinearGradient(0, h * tops[layer], 0, h);
-        grad.addColorStop(0, `rgba(${r},${g},${b},${alphas[layer] * vis})`);
-        grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
-        waveCtx.beginPath();
-        waveCtx.moveTo(0, h);
-        let prevX = 0, prevY = y0 + Math.sin(wavePhase * speed[layer] + layer) * amp;
-        waveCtx.lineTo(prevX, prevY);
-        for (let i = 1; i <= steps; i++) {
-          const x = i * stepX, norm = i / steps, env = Math.sin(norm * Math.PI);
-          const y = y0 + Math.sin(norm * Math.PI * 2 + wavePhase * speed[layer] + layer * 1.3) * amp * (0.4 + 0.6 * env);
-          waveCtx.quadraticCurveTo(prevX, prevY, (prevX + x) * 0.5, (prevY + y) * 0.5);
-          prevX = x; prevY = y;
-        }
-        waveCtx.lineTo(w, prevY); waveCtx.lineTo(w, h); waveCtx.closePath();
-        waveCtx.fillStyle = grad; waveCtx.fill();
-      }
     }
   }
-  requestAnimationFrame(drawAudioWave);
-}
-requestAnimationFrame(drawAudioWave);
-
-/* PC Modals: Add To-Do, Forget PC, Wake-on-LAN info */
-function openAddTodoModal() {
-  openModal(`
-    <div style="font-size:17px;font-weight:600;margin-bottom:12px">Add PC To-Do</div>
-    <input class="otp-in" id="todoNewIn" placeholder="New task for PC To-Do..." onkeydown="if(event.key==='Enter')submitNewTodo()">
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-      <div class="otp-btn pressable" onclick="closeModal()">Cancel</div>
-      <div class="otp-btn primary pressable" onclick="submitNewTodo()">Add</div>
-    </div>
-  `);
-  setTimeout(() => document.getElementById('todoNewIn')?.focus(), 60);
-}
-function submitNewTodo() {
-  const v = document.getElementById('todoNewIn').value.trim();
-  if (v) act('todo_add', v);
-  closeModal();
-}
-async function sendPcClip() {
-  const el = document.getElementById('pcClipIn');
-  const v = el.value.trim();
-  if (!v) return;
-  el.value = '';
-  await sendClipboardToPc(v);
-}
-function confirmForgetPc() {
-  openModal(`
-    <div style="font-size:17px;font-weight:600;margin-bottom:8px">Forget paired PC?</div>
-    <div style="font-size:13px;color:var(--muted);line-height:1.45;margin-bottom:16px">Removes the saved pairing token from this browser session. Rescan the PC QR code anytime to reconnect.</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-      <div class="otp-btn pressable" onclick="closeModal()">Cancel</div>
-      <div class="otp-btn pressable" style="background:var(--danger-bg);color:var(--danger-ink)" onclick="localStorage.removeItem('meniq_tok');localStorage.removeItem('op_ios_tok');tok='';closeModal();document.getElementById('pinOverlay').classList.add('open')">Forget PC</div>
-    </div>
-  `);
-}
-function wakePcInfo() {
-  const mac = lastState?.mac || 'Unavailable';
-  const ip = lastState?.ip || '';
-  toast(`Your PC is awake (${mac})`);
-  openModal(`
-    <div style="font-size:17px;font-weight:600;margin-bottom:8px">Wake-on-LAN Ready</div>
-    <div style="font-size:13px;color:var(--muted);line-height:1.5;margin-bottom:14px">
-      meniq PC stays reachable over Wi-Fi when you use <strong>Sleep</strong> (lid-close standby). For cold boot, your PC's Magic Packet details are:<br><br>
-      <strong>MAC:</strong> <code>${esc(mac)}</code><br>
-      <strong>Local IP:</strong> <code>${esc(ip)}</code>
-    </div>
-    <div class="otp-btn primary pressable" onclick="closeModal()">Done</div>
-  `);
-}
-function openModal(html) {
-  document.getElementById('modalSheet').innerHTML = html;
-  document.getElementById('modalBack').classList.add('open');
-}
-function closeModal() { document.getElementById('modalBack').classList.remove('open'); }
-
-/* OTP / SMS / Notifications */
-async function sendManualOtp(isOtp) {
-  const el = document.getElementById('otpIn');
-  const txt = el.value.trim();
-  if (!txt) { toast('Enter a code or notification first'); return; }
-  const ep = isOtp ? '/ios/api/otp' : '/ios/api/notify';
-  const q = new URLSearchParams(isOtp ? { text: txt, sender: 'iPhone', source: 'SMS / Mail', tok } : { title: 'iPhone', body: txt, tok });
-  await fetch(ep + '?' + q.toString(), { method: 'POST' });
-  el.value = '';
-  toast(isOtp ? 'Code sent & copied on PC' : 'Notification sent to Notch');
-}
-async function sendTestCode() {
-  const q = new URLSearchParams({ code: '482910', sender: 'Google', source: 'Gmail', tok });
-  await fetch('/ios/api/otp?' + q.toString(), { method: 'POST' });
-  toast('Test code 482910 sent to Notch!');
-}
-function copyShortcutUrl() {
-  const url = `${location.origin}/ios/api/otp?tok=${encodeURIComponent(tok)}&sender=iPhone&text=`;
-  copyText(url);
-}
-
-/* API Helper + Pairing */
-async function act(cmd, val = '', extra = '') {
-  try {
-    const q = new URLSearchParams({ cmd, val, extra, tok });
-    const r = await fetch('/ios/api/action?' + q.toString(), { method: 'POST' });
-    setTimeout(pollState, 110);
-    return await r.json();
-  } catch { return { ok: false }; }
-}
-async function submitPin() {
-  const pin = document.getElementById('pinInput').value.trim();
-  const r = await fetch('/ios/api/pair?pin=' + encodeURIComponent(pin), { method: 'POST' });
-  const j = await r.json().catch(() => ({}));
-  if (j.ok && j.token) {
-    tok = j.token; localStorage.setItem('op_ios_tok', tok);
-    const ml = document.getElementById('manifestLink');
-    if (ml) ml.href = '/ios/manifest.json?tok=' + encodeURIComponent(tok);
-    document.getElementById('pinOverlay').classList.remove('open');
-    pollState();
-  } else {
-    document.getElementById('pinErr').textContent = j.error || 'Invalid 6-digit code';
+  const txt = cd.getData('text');
+  if (txt) {
+    ev.preventDefault();
+    document.getElementById('clipInput').value = '';
+    await pushClipboardText(txt, autoPaste);
   }
 }
+async function sendManualClip() {
+  const inp = document.getElementById('clipInput');
+  if (!inp.value.trim()) return;
+  const t = inp.value; inp.value = '';
+  await pushClipboardText(t, autoPaste);
+}
+function copyShortcutUrl() {
+  const url = location.origin + '/api/clipboard?autoPaste=true&' + tokQS();
+  if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast('Shortcut URL copied')).catch(() => prompt('Copy Shortcut URL:', url));
+  else prompt('Copy Shortcut URL:', url);
+}
+async function copyPcClip(idx) {
+  if (!st || !st.clipboard[idx]) return;
+  const txt = st.clipboard[idx].text || '';
+  if (navigator.clipboard) {
+    try { await navigator.clipboard.writeText(txt); toast('Copied to iPhone'); return; } catch {}
+  }
+  prompt('Copy from PC:', txt);
+}
 
-/* Live State Sync (WebSocket real-time push + automatic reconnect + 1.5s HTTP fallback) */
-let lastMediaKey = '';
-let ws = null;
-let wsConnected = false;
-let wsReconnectDelay = 1000;
+async function uploadPickedFiles(files) {
+  if (!files || !files.length) return;
+  const stEl = document.getElementById('upStatus');
+  stEl.style.display = 'block';
+  for (let i = 0; i < files.length; ++i) {
+    const f = files[i];
+    stEl.textContent = `Uploading ${i+1}/${files.length}: ${f.name}...`;
+    await api('/api/shelf/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
+  }
+  stEl.style.display = 'none';
+  toast(`Sent ${files.length} file(s) to Notch Shelf`);
+  pollState();
+}
 
+async function captureShot() {
+  toast('Capturing PC screen...');
+  const url = '/api/shot?' + tokQS() + '&t=' + Date.now();
+  document.getElementById('shotImg').src = url;
+  document.getElementById('shotDl').href = url;
+  document.getElementById('shotModal').style.display = 'flex';
+}
+async function selectAudioDev(id) {
+  await api('/api/audio/select?id=' + encodeURIComponent(id));
+  toast('Audio output switched');
+  pollState();
+}
+async function setMixer(pid, proc, vol) {
+  await api('/api/mixer/set?pid=' + pid + '&proc=' + encodeURIComponent(proc) + '&vol=' + vol);
+}
+async function muteMixer(pid, proc) {
+  await api('/api/mixer/set?pid=' + pid + '&proc=' + encodeURIComponent(proc) + '&act=mute');
+  pollState();
+}
+async function applyTemplate(id) {
+  await api('/api/template/apply?id=' + encodeURIComponent(id));
+  toast('Desktop template applied');
+  pollState();
+}
+async function cycleTemplate() {
+  if (!st || !st.templates || !st.templates.length) return;
+  const cur = st.templates.findIndex(t => t.id === st.activeTemplateId);
+  const next = st.templates[(cur + 1) % st.templates.length];
+  await applyTemplate(next.id);
+}
+
+function renderState(data) {
+  st = data;
+  document.getElementById('subMeta').textContent = `${data.adapter || 'LAN'} · ${data.ip}:${data.port}`;
+  const m = data.media || {};
+  document.getElementById('npTitle').textContent = m.hasSession && m.title ? m.title : 'Nothing Playing';
+  document.getElementById('npArtist').textContent = m.hasSession && m.artist ? m.artist : 'Start playback on PC';
+  document.getElementById('npLyric').textContent = m.lyricLine || '';
+  document.getElementById('npApp').textContent = m.app || 'Media';
+  document.getElementById('playBtn').innerHTML = m.isPlaying ? '&#10074;&#10074;' : '&#9654;';
+  document.getElementById('muteOutBtn').innerHTML = data.muted ? '&#128263;' : '&#128266;';
+  document.getElementById('volSlider').value = data.volume || 0;
+  document.getElementById('volNum').textContent = (data.volume || 0) + '%';
+  document.getElementById('npArt').innerHTML = m.albumArtB64 ? `<img src="data:image/jpeg;base64,${m.albumArtB64}">` : '&#9835;';
+  document.getElementById('micBadge').textContent = data.micMuted ? 'Mic Muted' : 'Mic Live';
+  document.getElementById('micBtnLbl').innerHTML = data.micMuted ? '&#128263; Unmute' : '&#127908; Mic';
+  document.getElementById('stCpu').textContent = (data.cpu || 0) + '%';
+  document.getElementById('stGpu').textContent = (data.gpu || 0) + '%';
+  document.getElementById('stRam').textContent = (data.ram || 0) + '%';
+
+  document.getElementById('audioDevChips').innerHTML = (data.audioDevices || []).map(d =>
+    `<button class="chip ${d.active ? 'active' : ''}" onclick="selectAudioDev('${esc(d.id)}')">${esc(d.name)}</button>`
+  ).join('');
+
+  document.getElementById('appSlots').innerHTML = (data.apps || []).filter(a => a.configured).map(a =>
+    `<button class="chip" onclick="act('launch_app','${a.index}')">${esc(a.label || 'App')}</button>`
+  ).join('');
+
+  document.getElementById('clipList').innerHTML = (data.clipboard || []).slice(0, 8).map((c, idx) =>
+    `<div class="item-row">
+      ${c.imageB64 ? `<img class="thumb-sm" src="data:image/jpeg;base64,${c.imageB64}">` : ''}
+      <div class="item-main"><div class="item-txt">${esc((c.text || c.preview || 'Image').slice(0,110))}</div><div class="item-sub">${esc(c.source || '')}</div></div>
+      <button class="mini-act" onclick="copyPcClip(${idx})">Copy</button>
+    </div>`
+  ).join('') || `<div class="brand-sub">Clipboard empty</div>`;
+
+  document.getElementById('shelfList').innerHTML = (data.shelf || []).map(s =>
+    `<div class="item-row">
+      ${s.thumbB64 ? `<img class="thumb-sm" src="data:image/jpeg;base64,${s.thumbB64}">` : ''}
+      <div class="item-main"><div class="item-txt">${esc(s.name)}</div><div class="item-sub">${esc(s.size)} &middot; ${esc(s.ext)}</div></div>
+      <a class="mini-act" href="/api/shelf/download?idx=${s.index}&${tokQS()}" download="${esc(s.name)}">Save</a>
+    </div>`
+  ).join('') || `<div class="brand-sub">Drop files from phone or drag onto PC Notch</div>`;
+
+  document.getElementById('mixerList').innerHTML = (data.mixerApps || []).map(a =>
+    `<div class="item-row" style="flex-direction:column;align-items:stretch;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span class="item-txt">${esc(a.name)}</span>
+        <button class="mini-act" onclick="muteMixer(${a.pid},'${esc(a.proc)}')">${a.muted ? 'Unmute' : 'Mute'}</button>
+      </div>
+      <div class="slider-row"><input type="range" min="0" max="100" value="${a.vol}" oninput="setMixer(${a.pid},'${esc(a.proc)}',this.value)"><span style="width:34px;text-align:right">${a.vol}%</span></div>
+    </div>`
+  ).join('') || `<div class="brand-sub">No active audio apps</div>`;
+
+  document.getElementById('tplList').innerHTML = (data.templates || []).map(t =>
+    `<div class="item-row">
+      <div class="item-main"><div class="item-txt">${esc(t.name)}</div><div class="item-sub">${esc(t.tag)}</div></div>
+      <button class="chip ${t.id === data.activeTemplateId ? 'active' : ''}" onclick="applyTemplate('${esc(t.id)}')">${t.id === data.activeTemplateId ? 'Active' : 'Apply'}</button>
+    </div>`
+  ).join('');
+}
+
+async function pollState() {
+  try {
+    const r = await api('/ios/api/state');
+    if (r.ok) renderState(await r.json());
+  } catch {}
+}
+function updateConnPill() {
+  const pill = document.getElementById('connPill');
+  const txt = document.getElementById('connTxt');
+  if (wsConnected) {
+    pill.classList.remove('warn');
+    txt.textContent = latencyMs > 0 ? `Connected · ${latencyMs}ms` : 'Connected';
+  } else {
+    pill.classList.add('warn');
+    txt.textContent = 'Reconnecting';
+  }
+}
 function connectWs() {
-  if (!tok) return;
-  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   try {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const b = document.getElementById('wsBadge');
-    if (b) { b.textContent = 'Connecting...'; b.style.color = 'var(--muted)'; }
-    ws = new WebSocket(`${proto}//${location.host}/ws?token=${encodeURIComponent(tok)}`);
-    ws.onopen = () => {
-      wsConnected = true;
-      wsReconnectDelay = 1000;
-      const b2 = document.getElementById('wsBadge');
-      if (b2) { b2.textContent = 'Live WS'; b2.style.color = 'rgb(48,209,88)'; }
-    };
+    ws = new WebSocket(`${proto}//${location.host}/ws?${tokQS()}`);
+    ws.onopen = () => { wsConnected = true; updateConnPill(); ws.send(JSON.stringify({ type: 'ping', ts: Date.now() })); };
     ws.onmessage = ev => {
       try {
         const msg = JSON.parse(ev.data);
-        if (msg.type === 'sync' && msg.state) {
-          applyStatePayload(msg.state);
+        if (msg.type === 'pong' && msg.ts) {
+          latencyMs = Math.max(1, Date.now() - msg.ts);
+          updateConnPill();
+        } else if (msg.type === 'sync' && msg.state) {
+          renderState(msg.state);
         }
       } catch {}
     };
     ws.onclose = () => {
-      wsConnected = false;
-      const b3 = document.getElementById('wsBadge');
-      if (b3) { b3.textContent = 'Polling'; b3.style.color = 'var(--muted)'; }
-      setTimeout(connectWs, wsReconnectDelay);
-      wsReconnectDelay = Math.min(8000, Math.round(wsReconnectDelay * 1.5));
+      wsConnected = false; updateConnPill();
+      setTimeout(connectWs, 1500);
     };
-    ws.onerror = () => { try { ws.close(); } catch {} };
-  } catch {}
+  } catch { setTimeout(connectWs, 2500); }
 }
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) {
-    pollState();
-    connectWs();
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      try { ws.send(JSON.stringify({ type: 'request_sync' })); } catch {}
-    }
+  if (document.visibilityState === 'visible') {
+    if (!ws || ws.readyState !== WebSocket.OPEN) connectWs();
+    else ws.send(JSON.stringify({ type: 'request_sync' }));
   }
 });
-
-async function pollState() {
-  try {
-    const res = await fetch('/ios/api/state?tok=' + encodeURIComponent(tok), { cache: 'no-store' });
-    if (res.status === 401) {
-      document.getElementById('topDot').className = 'status-dot off';
-      document.getElementById('topStatus').textContent = 'Pair PC';
-      document.getElementById('pinOverlay').classList.add('open');
-      return;
-    }
-    const st = await res.json();
-    applyStatePayload(st);
-    if (!wsConnected) connectWs();
-  } catch {
-    document.getElementById('topDot').className = 'status-dot off';
-    const b = document.getElementById('bannerNotice');
-    b.textContent = 'Reconnecting to meniq PC...';
-    b.style.display = 'block';
-  }
-}
-
-function applyStatePayload(st) {
-    if (!st) return;
-    lastState = st;
-    document.getElementById('bannerNotice').style.display = 'none';
-    document.getElementById('pcHeading').textContent = st.pcName || 'Desk PC';
-
-    // Update top quick clipboard hero
-    const latestEl = document.getElementById('latestClipText');
-    if (latestEl) {
-      const topC = (st.clipboard || [])[0];
-      latestEl.textContent = topC ? (topC.imageB64 ? (topC.preview || 'Image copied on PC') : (topC.text || '').replace(/\n/g, ' ')) : 'Copy anything on PC to sync here';
-    }
-
-    // Top pill
-    const dot = document.getElementById('topDot');
-    const topTxt = document.getElementById('topStatus');
-    if (st.recording) {
-      dot.className = 'status-dot rec';
-      topTxt.textContent = 'Recording ' + fmtSec(st.recordingSec);
-    } else {
-      dot.className = 'status-dot';
-      topTxt.textContent = st.pcName || 'Desk PC';
-    }
-
-    applyLookTheme();
-
-    // Now tab media
-    const m = st.media || {};
-    document.getElementById('mediaTitle').textContent = m.hasSession ? (m.title || 'Playing') : 'Nothing playing';
-    document.getElementById('mediaArtist').textContent = m.hasSession ? (m.artist || 'Windows media session') : 'Play music or video on your PC';
-    document.getElementById('btnPlayPause').innerHTML = ico((m.hasSession && m.isPlaying) ? 'pause' : 'play', 22);
-
-    const artCard = document.getElementById('nowArtCard');
-    const artImg = document.getElementById('nowArtImg');
-    if (m.hasSession && m.albumArtB64) {
-      artImg.src = 'data:image/jpeg;base64,' + m.albumArtB64;
-      artCard.classList.add('has-art');
-    } else {
-      artCard.classList.remove('has-art');
-    }
-
-    if (!isSeeking) {
-      const pct = m.durSec > 0 ? Math.min(100, Math.round((m.posSec || 0) * 100 / m.durSec)) : 0;
-      document.getElementById('seekFill').style.width = pct + '%';
-      document.getElementById('seekThumb').style.left = pct + '%';
-      document.getElementById('mediaTime').textContent = fmtSec(m.posSec || 0);
-      document.getElementById('mediaDur').textContent = fmtSec(m.durSec || 0);
-    }
-    if (!isDraggingVol) {
-      document.getElementById('volFill').style.width = st.volume + '%';
-      document.getElementById('volThumb').style.left = st.volume + '%';
-      document.getElementById('volLabel').textContent = st.muted ? '0' : st.volume;
-    }
-    document.getElementById('btnMuteVol').innerHTML = ico(st.muted ? 'volume-off' : 'volume', 16);
-
-    // Lock screen MediaSession sync
-    if (prefs.mediaNotif && 'mediaSession' in navigator && m.hasSession) {
-      const mk = `${m.title}|${m.artist}|${!!m.isPlaying}`;
-      if (mk !== lastMediaKey) {
-        lastMediaKey = mk;
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: m.title || 'Playing on PC',
-          artist: m.artist || st.pcName,
-          artwork: m.albumArtB64 ? [{ src: 'data:image/jpeg;base64,' + m.albumArtB64, type: 'image/jpeg' }] : []
-        });
-        navigator.mediaSession.playbackState = m.isPlaying ? 'playing' : 'paused';
-        navigator.mediaSession.setActionHandler('play', togglePlay);
-        navigator.mediaSession.setActionHandler('pause', togglePlay);
-        navigator.mediaSession.setActionHandler('previoustrack', () => act('prev'));
-        navigator.mediaSession.setActionHandler('nexttrack', () => act('next'));
-      }
-    }
-
-    // Telemetry cards (both Now & PC tabs)
-    const cpuSub = (st.cpuTempAvailable && st.cpuTempC > 0) ? `CPU &middot; ${st.cpuTempC}&deg;C` : 'CPU';
-    const gpuSub = (st.gpuTempAvailable && st.gpuTempC > 0) ? `GPU &middot; ${st.gpuTempC}&deg;C` : 'GPU';
-    document.getElementById('nowCpu').textContent = st.cpu + '%';
-    document.getElementById('nowGpu').textContent = st.gpu + '%';
-    document.getElementById('nowRam').textContent = st.ram + '%';
-    document.getElementById('nowCpuSub').innerHTML = cpuSub;
-    document.getElementById('nowGpuSub').innerHTML = gpuSub;
-    document.getElementById('pcCpu').textContent = st.cpu + '%';
-    document.getElementById('pcGpu').textContent = st.gpu + '%';
-    document.getElementById('pcRam').textContent = st.ram + '%';
-    document.getElementById('pcCpuSub').innerHTML = cpuSub;
-    document.getElementById('pcGpuSub').innerHTML = gpuSub;
-    document.getElementById('ramFreePill').textContent = st.ramFree ? `(${st.ramFree} free)` : '';
-
-    // Apps tab signature check
-    const appsSig = `${st.micMuted}|${st.muted}|${deckFullscreen}|` + (st.apps || []).map(a => `${a.label}:${a.configured}:${(a.iconB64||'').length}`).join('|');
-    if (appsSig !== lastAppsSig) { lastAppsSig = appsSig; rebuildAppsTab(st); }
-
-    // Recording button live update on Modes -> Game
-    if (activeTab === 3 && activeModeSub === 0) {
-      const rt = document.getElementById('recTile'), rl = document.getElementById('recTileLbl');
-      if (rt && rl) {
-        rt.classList.toggle('rec-on', !!st.recording);
-        rl.textContent = st.recording ? ('Stop ' + fmtSec(st.recordingSec)) : 'Record';
-      }
-    }
-
-    // Shelf / Clipboard / To-Do signature check
-    const scSig = JSON.stringify({ s: st.shelf.map(x => x.name + x.sizeBytes), c: st.clipboard, t: st.todos });
-    if (scSig !== lastScSig) {
-      lastScSig = scSig;
-      renderNowWidgetBody();
-      document.getElementById('pcShelfBox').innerHTML = st.shelf.length
-        ? st.shelf.map(s => renderShelfRowHtml(s)).join('')
-        : `<div class="w-empty">No files on the PC shelf yet</div>`;
-      document.getElementById('pcClipBox').innerHTML = st.clipboard.length
-        ? st.clipboard.map((c, idx) => `<div class="w-row pressable" onclick="copyClipIdx(${idx})">${ico(c.pinned ? 'bookmark' : 'clipboard', 15)}<span>${esc(c.text.replace(/\n/g,' '))}</span></div>`).join('')
-        : `<div class="w-empty">No PC clipboard history yet</div>`;
-      document.getElementById('pcTodoBox').innerHTML = st.todos.length
-        ? st.todos.map(t => `<div class="w-row pressable ${t.done ? 'done' : ''}" onclick="act('todo_toggle',${t.index})">${ico(t.done ? 'check-square' : 'square', 15)}<span>${esc(t.text)}</span></div>`).join('')
-        : `<div class="w-empty">No PC to-do items yet &mdash; tap Add</div>`;
-    }
-
-    document.getElementById('pairedSummary').textContent = `Connected: ${st.pcName} (${st.adapter || 'LAN'} · ${st.ip}:${st.port})`;
-    document.getElementById('shortcutUrl').textContent = `${location.origin}/ios/api/otp?tok=${tok}&sender=iPhone&text=`;
-    const clipSc = document.getElementById('clipShortcutUrl');
-    if (clipSc) clipSc.textContent = `${location.origin}/api/clipboard?token=${tok}`;
-}
+updatePrefPills();
 pollState();
 connectWs();
-setInterval(() => { if (!wsConnected) pollState(); }, 1200);
-setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) { try { ws.send('{"type":"ping"}'); } catch {} } }, 20000);
+setInterval(() => { if (!wsConnected) pollState(); }, 2500);
+setInterval(() => {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try { ws.send(JSON.stringify({ type: 'ping', ts: Date.now() })); } catch {}
+  }
+}, 8000);
 </script>
 </body>
 </html>
