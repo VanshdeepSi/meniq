@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, ImagePlus, Plus, Trash2, Zap } from 'lucide-react';
+import { CloudUpload, Download, ImagePlus, Plus, Trash2, Zap } from 'lucide-react';
 import {
   DesktopTemplateSpec,
   LYRICS_PRESET_NAMES,
@@ -10,6 +10,7 @@ import {
   hexToArgbInt32,
 } from '../types';
 import { DesktopStage } from './DesktopStage';
+import { publishTemplateToSupabase } from '../lib/supabase';
 
 const PROCEDURAL_THEMES = [
   { id: 0, label: 'Custom / Backdrop Image' },
@@ -21,9 +22,14 @@ const PROCEDURAL_THEMES = [
   { id: 6, label: 'Album Chameleon (Shader)' },
 ];
 
-export const TemplateBuilder: React.FC = () => {
+export const TemplateBuilder: React.FC<{ onPublished?: () => void }> = ({ onPublished }) => {
   const [name, setName] = useState('Cassini Obsidian Custom');
   const [wallpaperUrl, setWallpaperUrl] = useState('/wallpapers/saturn-cassini-4k-preview.webp');
+  const [wallpaperFile, setWallpaperFile] = useState<File | null>(null);
+  const [publishState, setPublishState] = useState<{ busy: boolean; msg: string; ok?: boolean }>({
+    busy: false,
+    msg: '',
+  });
   const [proceduralTheme, setProceduralTheme] = useState<number>(0);
   const [surfaceMode, setSurfaceMode] = useState<'dark' | 'light'>('dark');
   const [accentHex, setAccentHex] = useState('#2BE4EA');
@@ -86,8 +92,29 @@ export const TemplateBuilder: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     const objUrl = URL.createObjectURL(file);
+    setWallpaperFile(file);
     setWallpaperUrl(objUrl);
     setProceduralTheme(0);
+  };
+
+  const handlePublishToSupabase = async () => {
+    setPublishState({ busy: true, msg: 'Publishing template to Supabase...' });
+    const res = await publishTemplateToSupabase({
+      item: {
+        id: builtSpec.Id,
+        name: builtSpec.Name,
+        category: 'Gaming & Minimal',
+        tagline: builtSpec.Description,
+        accentHex,
+        surfaceMode,
+        fontFamily: '"Space Grotesk", "Segoe UI", sans-serif',
+        spec: builtSpec,
+      },
+      wallpaperFile,
+      fallbackWallpaperUrl: wallpaperUrl,
+    });
+    setPublishState({ busy: false, msg: res.message, ok: res.ok });
+    if (res.ok) onPublished?.();
   };
 
   const handleAddWidget = (kind: WidgetKindId) => {
@@ -331,6 +358,26 @@ export const TemplateBuilder: React.FC = () => {
             <Zap className="h-3.5 w-3.5 text-[#2BE4EA]" />
             Export &amp; Launch meniq://
           </button>
+          <button
+            type="button"
+            disabled={publishState.busy}
+            onClick={handlePublishToSupabase}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#2BE4EA]/35 bg-[#2BE4EA]/10 px-4 py-2 text-xs font-medium text-[#2BE4EA] transition hover:bg-[#2BE4EA]/20 disabled:opacity-60"
+          >
+            <CloudUpload className="h-3.5 w-3.5" />
+            <span>{publishState.busy ? 'Publishing...' : 'Publish Directly to Supabase'}</span>
+          </button>
+          {publishState.msg && (
+            <div
+              className={`rounded-xl border px-3 py-2 text-[11px] ${
+                publishState.ok
+                  ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300'
+                  : 'border-amber-400/35 bg-amber-500/12 text-amber-200'
+              }`}
+            >
+              {publishState.msg}
+            </div>
+          )}
         </div>
       </aside>
     </div>

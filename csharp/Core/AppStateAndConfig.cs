@@ -262,6 +262,8 @@ namespace OpenPixel.Core
         public string TemplatesDirectory { get; set; } = "";
         public bool DeletePhoneShelfOnClear { get; set; } = true;
         public string MeniqHubUrl { get; set; } = "http://localhost:5173";
+        public string SupabaseUrl { get; set; } = "";
+        public string SupabaseAnonKey { get; set; } = "";
 
         // 10. Built-in tools (Terminal, GitHub, AI chat/usage, Discord, conversion, wallpapers)
         public string GitHubUsername { get; set; } = "";

@@ -4807,6 +4807,15 @@ namespace OpenPixel.UI
                     }
                     catch { }
                 });
+                ToolPill("tpl-sync-online", DesktopTemplateService.OnlineFetchInFlight ? "Syncing..." : "Sync Cloud Catalog", false, () =>
+                {
+                    _ = System.Threading.Tasks.Task.Run(async () =>
+                    {
+                        await DesktopTemplateService.FetchOnlineTemplatesAsync(_state).ConfigureAwait(false);
+                        IslandMainForm.InvokeOnUiThread(() => { if (!IsDisposed) RenderNow(); });
+                    });
+                    RenderNow();
+                });
                 py = rowY + btnH + 12.0f;
             }
 
@@ -4863,6 +4872,48 @@ namespace OpenPixel.UI
             }
 
             py += 8.0f;
+            var onlineList = DesktopTemplateService.GetOnlineTemplatesSnapshot();
+            if (onlineList.Count > 0 || !string.IsNullOrWhiteSpace(DesktopTemplateService.OnlineStatusNote))
+            {
+                Section($"ONLINE 4K CATALOG ({onlineList.Count})", paneX, ref py, contentTheme);
+                if (!string.IsNullOrWhiteSpace(DesktopTemplateService.OnlineStatusNote))
+                {
+                    _renderer.DrawTextStr(DesktopTemplateService.OnlineStatusNote, new RectangleF(paneX, py, paneW, 18), 9.2f, false, contentTheme.TextMuted);
+                    py += 22.0f;
+                }
+                foreach (var ot in onlineList)
+                {
+                    bool act = string.Equals(s.ActiveDesktopTemplateId, ot.Id, StringComparison.OrdinalIgnoreCase);
+                    const float rowH = 52.0f;
+                    if (IsRowVisible(py, rowH))
+                    {
+                        float textW = Math.Max(140.0f, paneW - 102.0f);
+                        _renderer.DrawTextStr($"{ot.Name}  \u00B7  {ot.Category}", new RectangleF(paneX, py + 4, textW, 20), 10.6f, true,
+                            act ? contentTheme.Accent : contentTheme.TextPrimary);
+                        _renderer.DrawTextStr(ot.Tagline ?? "", new RectangleF(paneX, py + 24, textW, 24), 8.8f, false, contentTheme.TextMuted);
+                        var appRect = new RectangleF(paneX + paneW - 90, py + 11, 90, 28);
+                        float appHov = GetHover($"tpl-onl-{ot.Id}", _renderer.IsHovered(appRect, _mouseX, _mouseY));
+                        _renderer.FillRoundedRect(appRect, 8.0f, act ? contentTheme.Accent : Color.FromArgb((int)(28 + 20 * appHov), 255, 255, 255));
+                        _renderer.DrawTextStr(act ? "Active" : "Apply", appRect, 9.6f, true,
+                            act ? ThemeSpec.AdaptiveInkForBackground(contentTheme.Accent) : contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                        if (ControlVisible(appRect) && ot.Spec != null)
+                        {
+                            var capSpec = ot.Spec;
+                            _renderer.AddHitRegion($"tpl-onl-{ot.Id}", appRect, () =>
+                            {
+                                _ = DesktopTemplateService.ApplyTemplateFromHubPayloadAwaitableAsync(
+                                    _state,
+                                    capSpec.Id,
+                                    System.Text.Json.JsonSerializer.Serialize(capSpec));
+                            });
+                        }
+                    }
+                    py += rowH;
+                    _renderer.DrawLine(paneX, py, paneX + paneW, py, Color.FromArgb(255, 30, 30, 32), 1.0f);
+                    py += 6.0f;
+                }
+                py += 8.0f;
+            }
             Section("BUILT-IN LIVE SHADERS (GPU-LIGHT)", paneX, ref py, contentTheme);
             {
                 (int Id, string Label)[] shaderModes =

@@ -25,9 +25,10 @@ import { applyTemplateToDesktop } from '../utils/desktopBridge';
 interface DesktopSimulatorProps {
   item: HubTemplateItem;
   onClose: () => void;
+  onApplied?: (id: string) => void;
 }
 
-export const DesktopSimulator: React.FC<DesktopSimulatorProps> = ({ item, onClose }) => {
+export const DesktopSimulator: React.FC<DesktopSimulatorProps> = ({ item, onClose, onApplied }) => {
   const [aspect, setAspect] = useState<'16:9' | '21:9'>('16:9');
   const [surfaceMode, setSurfaceMode] = useState<'dark' | 'light'>(item.surfaceMode);
   const [lyricsPreset, setLyricsPreset] = useState<number>(item.spec.Lyrics?.Preset ?? 0);
@@ -80,6 +81,7 @@ export const DesktopSimulator: React.FC<DesktopSimulatorProps> = ({ item, onClos
 
   const handleApply = async () => {
     const mode = await applyTemplateToDesktop(previewSpec, item.templateUrl);
+    onApplied?.(item.id);
     setApplyStatus(mode);
     setTimeout(() => setApplyStatus('idle'), 2600);
   };

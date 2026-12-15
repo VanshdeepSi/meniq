@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, Check, Download, Eye, Search, Sparkles, Zap } from 'lucide-react';
+import { ArrowRight, Check, Cloud, Download, Eye, Heart, Search, Sparkles, Zap } from 'lucide-react';
 import { HUB_TEMPLATES } from './data/templates';
+import { fetchLiveTemplates, incrementTemplateStat, isSupabaseConfigured } from './lib/supabase';
 import { HubCategory, HubTemplateItem, downloadMeniqTemplate } from './types';
 import { DesktopSimulator } from './components/DesktopSimulator';
 import { TemplateBuilder } from './components/TemplateBuilder';
@@ -155,14 +156,30 @@ function renderUniqueCardComposition(item: HubTemplateItem) {
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<HubCategory>('All');
   const [query, setQuery] = useState('');
+  const [sortBy, setSortBy] = useState<'featured' | 'applies' | 'newest'>('featured');
+  const [templates, setTemplates] = useState<HubTemplateItem[]>(HUB_TEMPLATES);
+  const [loadingCloud, setLoadingCloud] = useState<boolean>(isSupabaseConfigured());
+  const [catalogSource, setCatalogSource] = useState<'supabase' | 'catalog'>('catalog');
+  const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [simulatedItem, setSimulatedItem] = useState<HubTemplateItem | null>(null);
   const [appliedId, setAppliedId] = useState<string | null>(null);
   const [desktopConn, setDesktopConn] = useState<MeniqPingResult>({ connected: false, port: 47821 });
   const [heroIdx, setHeroIdx] = useState(0);
 
+  const loadCatalog = async () => {
+    const res = await fetchLiveTemplates();
+    setTemplates(res.items);
+    setCatalogSource(res.source);
+    setLoadingCloud(false);
+  };
+
+  useEffect(() => {
+    void loadCatalog();
+  }, []);
+
   const spotlights = useMemo(
-    () => SPOTLIGHT_IDS.map((id) => HUB_TEMPLATES.find((t) => t.id === id)).filter((x): x is HubTemplateItem => !!x),
-    [],
+    () => SPOTLIGHT_IDS.map((id) => templates.find((t) => t.id === id)).filter((x): x is HubTemplateItem => !!x),
+    [templates],
   );
 
   useEffect(() => {
@@ -189,7 +206,7 @@ export const App: React.FC = () => {
 
   const filteredTemplates = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return HUB_TEMPLATES.filter((item) => {
+    const list = templates.filter((item) => {
       if (activeTab !== 'All' && activeTab !== 'Template Builder' && activeTab !== 'How to Install') {
         if (item.category !== activeTab) return false;
       }
@@ -201,13 +218,35 @@ export const App: React.FC = () => {
         item.badgeText.toLowerCase().includes(q)
       );
     });
-  }, [activeTab, query]);
+    if (sortBy === 'applies') {
+      return [...list].sort((a, b) => (b.applies_count || 0) - (a.applies_count || 0));
+    }
+    if (sortBy === 'newest') {
+      return [...list].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+    }
+    return [...list].sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
+  }, [activeTab, query, sortBy, templates]);
+
+  const bumpStat = (id: string, field: 'applies_count' | 'likes_count') => {
+    setTemplates((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, [field]: (t[field] || 0) + 1 } : t)),
+    );
+    void incrementTemplateStat(id, field);
+  };
 
   const handleDirectApply = async (item: HubTemplateItem, e: React.MouseEvent) => {
     e.stopPropagation();
     await applyTemplateToDesktop(item.spec, item.templateUrl);
+    bumpStat(item.id, 'applies_count');
     setAppliedId(item.id);
     setTimeout(() => setAppliedId(null), 2400);
+  };
+
+  const handleLike = (item: HubTemplateItem, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (likedIds[item.id]) return;
+    setLikedIds((prev) => ({ ...prev, [item.id]: true }));
+    bumpStat(item.id, 'likes_count');
   };
 
   const handleDownload = (item: HubTemplateItem, e: React.MouseEvent) => {
@@ -215,7 +254,7 @@ export const App: React.FC = () => {
     downloadMeniqTemplate(item.spec, item.id);
   };
 
-  const heroItem = spotlights[heroIdx] || HUB_TEMPLATES[0];
+  const heroItem = spotlights[heroIdx] || templates[0] || HUB_TEMPLATES[0];
 
   return (
     <div className="min-h-screen bg-[#06070A] text-[#F5F7FA]">
@@ -345,40 +384,81 @@ export const App: React.FC = () => {
           </section>
         )}
 
-        {/* Spring Category Navigation Bar */}
-        <nav
-          aria-label="Template Categories"
-          className="mb-8 flex items-center gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-white/[0.025] p-1.5 backdrop-blur-xl"
-        >
-          {TABS.map((tab) => {
-            const active = activeTab === tab;
-            return (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setActiveTab(tab)}
-                className={`relative whitespace-nowrap rounded-xl px-4 py-2 text-xs font-medium transition-colors ${
-                  active ? 'text-[#06070A]' : 'text-zinc-400 hover:text-zinc-100'
-                }`}
+        {/* Spring Category Navigation Bar + Sort / Cloud Status */}
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
+          <nav
+            aria-label="Template Categories"
+            className="flex max-w-full flex-1 items-center gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-white/[0.025] p-1.5 backdrop-blur-xl"
+          >
+            {TABS.map((tab) => {
+              const active = activeTab === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setActiveTab(tab)}
+                  className={`relative whitespace-nowrap rounded-xl px-4 py-2 text-xs font-medium transition-colors ${
+                    active ? 'text-[#06070A]' : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="hubTabPill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-xl bg-[#2BE4EA] shadow-[0_0_20px_rgba(43,228,234,0.35)]"
+                    />
+                  )}
+                  <span className="relative z-10">{tab}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {activeTab !== 'Template Builder' && activeTab !== 'How to Install' && (
+            <div className="flex items-center gap-2">
+              <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.03] p-1 text-[11px]">
+                {(['featured', 'applies', 'newest'] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setSortBy(s)}
+                    className={`rounded-lg px-2.5 py-1 capitalize transition ${
+                      sortBy === s ? 'bg-white/14 font-semibold text-white' : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {s === 'applies' ? 'Most Applied' : s}
+                  </button>
+                ))}
+              </div>
+              <span
+                title={catalogSource === 'supabase' ? 'Synced live from Supabase Cloud' : 'Serving bundled UHD 4K catalog'}
+                className="hidden items-center gap-1 rounded-xl border border-white/10 bg-white/[0.02] px-2.5 py-1.5 text-[11px] text-zinc-400 xl:inline-flex"
               >
-                {active && (
-                  <motion.span
-                    layoutId="hubTabPill"
-                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="absolute inset-0 rounded-xl bg-[#2BE4EA] shadow-[0_0_20px_rgba(43,228,234,0.35)]"
-                  />
-                )}
-                <span className="relative z-10">{tab}</span>
-              </button>
-            );
-          })}
-        </nav>
+                <Cloud className={`h-3 w-3 ${catalogSource === 'supabase' ? 'text-[#2BE4EA]' : 'text-zinc-500'}`} />
+                <span>{catalogSource === 'supabase' ? 'Supabase CDN' : `${templates.length} 4K`}</span>
+              </span>
+            </div>
+          )}
+        </div>
 
         {/* Active View */}
         {activeTab === 'Template Builder' ? (
-          <TemplateBuilder />
+          <TemplateBuilder onPublished={() => void loadCatalog()} />
         ) : activeTab === 'How to Install' ? (
           <InstallGuide />
+        ) : loadingCloud ? (
+          <section className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div key={idx} className="overflow-hidden rounded-2xl border border-white/10 bg-[#0A0C12]">
+                <div className="aspect-video w-full animate-pulse bg-white/[0.04]" />
+                <div className="space-y-3 p-5">
+                  <div className="h-4 w-2/3 animate-pulse rounded bg-white/[0.06]" />
+                  <div className="h-3 w-full animate-pulse rounded bg-white/[0.04]" />
+                  <div className="h-8 w-full animate-pulse rounded-xl bg-white/[0.05]" />
+                </div>
+              </div>
+            ))}
+          </section>
         ) : (
           <section className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {filteredTemplates.map((item) => (
@@ -431,16 +511,28 @@ export const App: React.FC = () => {
                       className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#2BE4EA] hover:text-[#06070A]"
                     >
                       {appliedId === item.id ? <Check className="h-3.5 w-3.5" /> : <Zap className="h-3.5 w-3.5" />}
-                      <span>{appliedId === item.id ? 'Applied!' : 'Apply to meniq'}</span>
+                      <span>{appliedId === item.id ? 'Applied!' : 'Apply'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleLike(item, e)}
+                      title="Upvote template"
+                      className={`flex items-center justify-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-medium transition ${
+                        likedIds[item.id]
+                          ? 'border-rose-400/40 bg-rose-500/15 text-rose-300'
+                          : 'border-white/12 bg-white/[0.03] text-zinc-300 hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      <Heart className={`h-3.5 w-3.5 ${likedIds[item.id] ? 'fill-rose-400 text-rose-400' : ''}`} />
+                      <span>{item.likes_count || 0}</span>
                     </button>
                     <button
                       type="button"
                       onClick={(e) => handleDownload(item, e)}
                       title="Download .meniqtemplate"
-                      className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.03] px-3 py-2 text-xs font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.03] px-2.5 py-2 text-xs font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      <span>Save</span>
                     </button>
                   </div>
                 </div>
@@ -474,7 +566,13 @@ export const App: React.FC = () => {
 
       {/* Proportional Live Desktop Simulator Modal */}
       <AnimatePresence>
-        {simulatedItem && <DesktopSimulator item={simulatedItem} onClose={() => setSimulatedItem(null)} />}
+        {simulatedItem && (
+          <DesktopSimulator
+            item={simulatedItem}
+            onClose={() => setSimulatedItem(null)}
+            onApplied={(id) => bumpStat(id, 'applies_count')}
+          />
+        )}
       </AnimatePresence>
     </div>
   );

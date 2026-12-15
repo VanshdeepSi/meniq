@@ -752,6 +752,183 @@ namespace OpenPixel.Services
             return 0;
         }
 
+        public sealed class OnlineHubTemplateEntry
+        {
+            public string Id { get; set; } = "";
+            public string Name { get; set; } = "";
+            public string Category { get; set; } = "";
+            public string Tagline { get; set; } = "";
+            public string Source { get; set; } = "";
+            public DesktopTemplateSpec Spec { get; set; }
+        }
+
+        private static readonly object OnlineLock = new();
+        private static List<OnlineHubTemplateEntry> _cachedOnline = new();
+        public static bool OnlineFetchInFlight { get; private set; }
+        public static string OnlineStatusNote { get; private set; } = "";
+
+        public static List<OnlineHubTemplateEntry> GetOnlineTemplatesSnapshot()
+        {
+            lock (OnlineLock) return new List<OnlineHubTemplateEntry>(_cachedOnline);
+        }
+
+        private static (string Url, string AnonKey) ResolveSupabaseConfig(GlobalAppState state)
+        {
+            string url = state?.Settings?.SupabaseUrl ?? "";
+            string key = state?.Settings?.SupabaseAnonKey ?? "";
+            if (string.IsNullOrWhiteSpace(url) || url.Contains("YOUR_PROJECT_ID", StringComparison.OrdinalIgnoreCase))
+            {
+                string[] searchDirs =
+                {
+                    AppContext.BaseDirectory,
+                    Directory.GetCurrentDirectory(),
+                    Path.Combine(Directory.GetCurrentDirectory(), "meniq-hub"),
+                    @"d:\projects\OpenPixel-Ultimate\meniq-hub"
+                };
+                foreach (string d in searchDirs)
+                {
+                    foreach (string fn in new[] { ".env.local", ".env.local.txt" })
+                    {
+                        string p = Path.Combine(d, fn);
+                        if (!File.Exists(p)) continue;
+                        try
+                        {
+                            foreach (string rawLine in File.ReadAllLines(p))
+                            {
+                                string line = rawLine.Trim();
+                                if (line.StartsWith("VITE_SUPABASE_URL="))
+                                    url = line.Substring("VITE_SUPABASE_URL=".Length).Trim('"', '\'', ' ');
+                                else if (line.StartsWith("VITE_SUPABASE_ANON_KEY="))
+                                    key = line.Substring("VITE_SUPABASE_ANON_KEY=".Length).Trim('"', '\'', ' ');
+                            }
+                        }
+                        catch { }
+                    }
+                    if (!string.IsNullOrWhiteSpace(url) && !url.Contains("YOUR_PROJECT_ID", StringComparison.OrdinalIgnoreCase))
+                        break;
+                }
+            }
+            return (url?.Trim().TrimEnd('/') ?? "", key?.Trim() ?? "");
+        }
+
+        public static async System.Threading.Tasks.Task<List<OnlineHubTemplateEntry>> FetchOnlineTemplatesAsync(GlobalAppState state)
+        {
+            if (OnlineFetchInFlight) return GetOnlineTemplatesSnapshot();
+            OnlineFetchInFlight = true;
+            OnlineStatusNote = "Syncing catalog...";
+            var results = new List<OnlineHubTemplateEntry>();
+            try
+            {
+                using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+                var (sbUrl, sbKey) = ResolveSupabaseConfig(state);
+                bool validSb = sbUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+                               !sbUrl.Contains("YOUR_PROJECT_ID", StringComparison.OrdinalIgnoreCase) &&
+                               !string.IsNullOrWhiteSpace(sbKey) &&
+                               !sbKey.Contains("YOUR_", StringComparison.OrdinalIgnoreCase);
+
+                if (validSb)
+                {
+                    try
+                    {
+                        using var req = new System.Net.Http.HttpRequestMessage(
+                            System.Net.Http.HttpMethod.Get,
+                            $"{sbUrl}/rest/v1/templates?select=id,name,category,tagline,wallpaper_4k_url,layout_blueprint&order=featured.desc,applies_count.desc");
+                        req.Headers.TryAddWithoutValidation("apikey", sbKey);
+                        req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {sbKey}");
+                        using var resp = await http.SendAsync(req).ConfigureAwait(false);
+                        if (resp.IsSuccessStatusCode)
+                        {
+                            string json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            using var doc = JsonDocument.Parse(json);
+                            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var el in doc.RootElement.EnumerateArray())
+                                {
+                                    if (!el.TryGetProperty("layout_blueprint", out var bp)) continue;
+                                    var spec = JsonSerializer.Deserialize<DesktopTemplateSpec>(bp.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                                    if (spec == null) continue;
+                                    string w4k = el.TryGetProperty("wallpaper_4k_url", out var wp) ? wp.GetString() ?? "" : "";
+                                    if (!string.IsNullOrWhiteSpace(w4k))
+                                    {
+                                        spec.Wallpaper ??= new TemplateWallpaperSpec();
+                                        spec.Wallpaper.CustomWallpaperPath = w4k;
+                                    }
+                                    results.Add(new OnlineHubTemplateEntry
+                                    {
+                                        Id = el.TryGetProperty("id", out var idP) ? idP.GetString() ?? spec.Id : spec.Id,
+                                        Name = el.TryGetProperty("name", out var nP) ? nP.GetString() ?? spec.Name : spec.Name,
+                                        Category = el.TryGetProperty("category", out var cP) ? cP.GetString() ?? "" : "",
+                                        Tagline = el.TryGetProperty("tagline", out var tP) ? tP.GetString() ?? "" : "",
+                                        Source = "Supabase Cloud",
+                                        Spec = spec
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    catch (Exception ex) { LogTemplateApply($"Supabase fetch fallback: {ex.Message}"); }
+                }
+
+                if (results.Count == 0)
+                {
+                    string hubBase = (state?.Settings?.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
+                    string[] bases = hubBase.Contains("localhost", StringComparison.OrdinalIgnoreCase)
+                        ? new[] { hubBase, hubBase.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase) }
+                        : new[] { hubBase };
+                    foreach (string b in bases)
+                    {
+                        try
+                        {
+                            string json = await http.GetStringAsync($"{b}/catalog.json").ConfigureAwait(false);
+                            using var doc = JsonDocument.Parse(json);
+                            if (doc.RootElement.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var el in arr.EnumerateArray())
+                                {
+                                    if (!el.TryGetProperty("spec", out var spEl)) continue;
+                                    var spec = JsonSerializer.Deserialize<DesktopTemplateSpec>(spEl.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                                    if (spec == null) continue;
+                                    string w4k = el.TryGetProperty("wallpaper4k", out var wp) ? wp.GetString() ?? "" : "";
+                                    if (!string.IsNullOrWhiteSpace(w4k))
+                                    {
+                                        spec.Wallpaper ??= new TemplateWallpaperSpec();
+                                        spec.Wallpaper.CustomWallpaperPath = w4k.StartsWith("/", StringComparison.Ordinal) ? $"{b}{w4k}" : w4k;
+                                    }
+                                    results.Add(new OnlineHubTemplateEntry
+                                    {
+                                        Id = el.TryGetProperty("id", out var idP) ? idP.GetString() ?? spec.Id : spec.Id,
+                                        Name = el.TryGetProperty("name", out var nP) ? nP.GetString() ?? spec.Name : spec.Name,
+                                        Category = el.TryGetProperty("category", out var cP) ? cP.GetString() ?? "" : "",
+                                        Tagline = el.TryGetProperty("tagline", out var tP) ? tP.GetString() ?? "" : "",
+                                        Source = "meniq Hub",
+                                        Spec = spec
+                                    });
+                                }
+                                if (results.Count > 0)
+                                {
+                                    if (state?.Settings != null) state.Settings.MeniqHubUrl = b;
+                                    break;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+
+                lock (OnlineLock) _cachedOnline = results;
+                OnlineStatusNote = results.Count > 0 ? $"Loaded {results.Count} 4K templates ({results[0].Source})" : "Online Hub unreachable — run meniq-hub or configure Supabase";
+            }
+            catch (Exception ex)
+            {
+                OnlineStatusNote = "Sync failed: " + ex.Message;
+            }
+            finally
+            {
+                OnlineFetchInFlight = false;
+            }
+            return GetOnlineTemplatesSnapshot();
+        }
+
         private static string SanitizeSlug(string name)
         {
             var sb = new StringBuilder();
