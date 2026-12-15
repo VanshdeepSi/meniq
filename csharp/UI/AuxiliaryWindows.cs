@@ -1263,6 +1263,8 @@ namespace OpenPixel.UI
         private readonly GlobalAppState _state;
         private readonly TaskbarBackdropCache _backdropCache = new();
         private readonly DwmGlassBackingForm _dwmBacking = new();
+        private int _backingOffX;
+        private int _backingOffY;
         private bool _appBarRegistered;
         private Rectangle _appBarMonitor = Rectangle.Empty;
 
@@ -1741,7 +1743,7 @@ namespace OpenPixel.UI
                     if (!wasVis) Show();
                     Win32Layered.SetWindowPos(Handle, wasVis ? IntPtr.Zero : HWND_TOPMOST, _lastWinX, ny, 0, 0,
                         SWP_NOSIZE | SWP_NOACTIVATE | (wasVis ? SWP_NOZORDER : 0) | SWP_NOREDRAW);
-                    _dwmBacking.SyncPositionOnly(Handle, _lastWinX, ny);
+                    _dwmBacking.SyncPositionOnly(Handle, _lastWinX + _backingOffX, ny + _backingOffY);
                 }
             }
 
@@ -3001,10 +3003,11 @@ namespace OpenPixel.UI
 
             if (wantsHwGlass)
             {
-                using GraphicsPath gdiDockPath = BuildPhysicalDockGdiPath(
-                    barRect.X * tbScale, barRect.Y * tbScale,
-                    barRect.Width * tbScale, barRect.Height * tbScale,
-                    notchR * tbScale, _waveX * tbScale, _waveAmp * tbScale, FlarePad * tbScale);
+                _backingOffX = Math.Max(0, (int)MathF.Round(barRect.X * tbScale) + 1);
+                _backingOffY = Math.Max(0, (int)MathF.Round(barRect.Y * tbScale));
+                int bw = Math.Max(24, (int)MathF.Floor(barRect.Width * tbScale) - 2);
+                int bh = Math.Max(16, (int)MathF.Floor(barRect.Height * tbScale) - 1);
+                var tightDockRect = new Rectangle(Bounds.Left + _backingOffX, Bounds.Top + _backingOffY, bw, bh);
                 uint tintAbgr = theme.IsLight
                     ? DwmGlassBackingForm.PackAbgr(166, 236, 240, 248)
                     : (_state.Settings.Theme == SurfaceTheme.CandyGlass
@@ -3012,12 +3015,10 @@ namespace OpenPixel.UI
                         : (_state.Settings.Theme == SurfaceTheme.Acrylic
                             ? DwmGlassBackingForm.PackAbgr(206, 14, 17, 24)
                             : DwmGlassBackingForm.PackAbgr(174, 11, 14, 20)));
-                long sig = ((long)physW & 0xFFFL)
-                         | (((long)physH & 0x3FFL) << 12)
-                         | (((long)Math.Round(notchR * tbScale) & 0xFFL) << 22)
-                         | (((long)Math.Round(_waveX * tbScale * 2.0f) & 0xFFFL) << 30)
-                         | (((long)Math.Round(_waveAmp * tbScale * 4.0f) & 0xFFL) << 42);
-                _dwmBacking.SyncBehindPath(Handle, Bounds, gdiDockPath, tintAbgr, _state.Settings.HideFromScreenshots, sig);
+                long sig = ((long)bw & 0xFFFL)
+                         | (((long)bh & 0x3FFL) << 12)
+                         | (((long)Math.Round(notchR * tbScale) & 0xFFL) << 22);
+                _dwmBacking.SyncBehindRounded(Handle, tightDockRect, notchR * tbScale, tintAbgr, _state.Settings.HideFromScreenshots, sig);
             }
             else
             {

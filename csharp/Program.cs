@@ -1279,25 +1279,23 @@ namespace OpenPixel
                 {
                     IslandTabsRenderer.ComputeCurrentIslandGeometry(
                         _state, Width, out float gl, out float gt, out float gw, out float gh, out float gr);
-                    if (gw > 1.0f && gh > 1.0f)
+                    bool collapsedShape = gh < 18.0f ||
+                        (_state.IsFullscreenGameActive && !_state.IslandOpen &&
+                         _state.Settings.GameOverlayMasterEnabled &&
+                         _state.Settings.GameOverlayMode == GameOverlayMode.SlimStrip && gh < 20.0f);
+                    if (!collapsedShape && gw >= 32.0f && gh >= 18.0f)
                     {
-                        bool collapsedShape = gh < 12.0f ||
-                            (_state.IsFullscreenGameActive && !_state.IslandOpen &&
-                             _state.Settings.GameOverlayMasterEnabled &&
-                             _state.Settings.GameOverlayMode == GameOverlayMode.SlimStrip);
-                        float shapeNotch = collapsedShape
-                            ? 1.0f
-                            : Math.Clamp(_state.NotchSpring.Value / 100.0f, 0.0f, 1.0f);
-                        using var gPath = _renderer.CreateIslandOrNotchPath(gl, gt, gw, gh, gr, shapeNotch, _state.Settings.Edge);
-                        long sig = ((long)Math.Round(gl) & 0xFFFL)
-                                 | (((long)Math.Round(gt) & 0xFFFL) << 12)
-                                 | (((long)Math.Round(gw) & 0xFFFL) << 24)
-                                 | (((long)Math.Round(gh) & 0xFFFL) << 36)
-                                 | (((long)Math.Round(gr) & 0xFFL) << 48)
-                                 | (collapsedShape ? (1L << 58) : 0L)
-                                 | ((long)_state.Settings.Edge << 60);
-                        _dwmBacking.SyncBehindPath(
-                            Handle, Bounds, gPath,
+                        int bx = Bounds.Left + (int)MathF.Round(gl) + 1;
+                        int by = Bounds.Top + (int)MathF.Round(gt);
+                        int bw = Math.Max(16, (int)MathF.Round(gw) - 2);
+                        int bh = Math.Max(12, (int)MathF.Round(gh) - 1);
+                        var tightRect = new Rectangle(bx, by, bw, bh);
+                        long sig = ((long)bw & 0xFFFL)
+                                 | (((long)bh & 0xFFFL) << 12)
+                                 | (((long)Math.Round(gr * 2.0f) & 0xFFL) << 24)
+                                 | ((long)_state.Settings.Edge << 36);
+                        _dwmBacking.SyncBehindRounded(
+                            Handle, tightRect, gr,
                             GetIslandDwmTint(collapsedShape),
                             _state.Settings.HideFromScreenshots, sig);
                     }

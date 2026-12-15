@@ -652,7 +652,7 @@ namespace OpenPixel.Services
     display: flex; flex-direction: column; overflow: hidden;
   }
   .topbar {
-    flex: 0 0 auto; z-index: 40;
+    flex: 0 0 auto; z-index: 40; min-width: 0; max-width: calc(100% - 28px);
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     padding: 9px 13px;
     margin: max(10px, var(--safe-top)) 14px 8px;
@@ -662,13 +662,13 @@ namespace OpenPixel.Services
     border: 0.5px solid var(--rim);
     box-shadow: inset 0 1px 0 rgba(255,255,255,0.10), 0 12px 32px rgba(0,0,0,0.55);
   }
-  .brand-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand-row { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
   .brand-dot {
     width: 28px; height: 28px; border-radius: 9px; overflow: hidden; flex: 0 0 auto;
     border: 0.5px solid var(--rim-hi); background: #050608;
   }
   .brand-dot img { width: 100%; height: 100%; display: block; object-fit: cover; }
-  .brand-meta { min-width: 0; }
+  .brand-meta { min-width: 0; flex: 1; }
   .brand-title { font-size: 14px; font-weight: 650; letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .brand-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
   .status-pill {
@@ -686,12 +686,13 @@ namespace OpenPixel.Services
   }
   .scroll-body::-webkit-scrollbar { display: none; }
 
-  .bento-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  .bento-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; }
+  .bento-grid > * { min-width: 0; }
   @media (min-width: 740px) {
-    .bento-grid.two { grid-template-columns: 1.08fr 0.92fr; align-items: start; }
+    .bento-grid.two { grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr); align-items: start; }
   }
   .card {
-    position: relative; overflow: hidden;
+    position: relative; overflow: hidden; min-width: 0; max-width: 100%;
     background: linear-gradient(180deg, rgba(25, 28, 36, 0.80), rgba(15, 17, 22, 0.86));
     border: 0.5px solid var(--rim);
     border-radius: 22px;
@@ -757,14 +758,16 @@ namespace OpenPixel.Services
   .chip.danger-on { background: rgba(255,69,58,0.18); border-color: rgba(255,69,58,0.40); color: #FF8A82; }
   .chip:active { transform: scale(0.95); }
 
-  .macro-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .macro-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 100%; }
   .macro-btn {
     display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between;
-    min-height: 72px; padding: 11px 11px; border-radius: 17px;
+    min-width: 0; overflow: hidden;
+    min-height: 70px; padding: 10px 9px; border-radius: 17px;
     border: 0.5px solid var(--rim); background: rgba(255,255,255,0.055); color: var(--ink);
     cursor: pointer; text-align: left; font-size: 12px; font-weight: 600;
     transition: transform .1s ease, background .15s ease;
   }
+  .macro-btn > div { min-width: 0; width: 100%; }
   .macro-top { display: flex; align-items: center; justify-content: space-between; width: 100%; color: var(--ink); }
   .macro-lbl { font-size: 12px; font-weight: 650; letter-spacing: -0.01em; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .macro-btn:active { transform: scale(0.95); background: rgba(255,255,255,0.13); }
@@ -881,14 +884,14 @@ namespace OpenPixel.Services
     border-top: 0.5px solid rgba(255,255,255,0.085);
   }
   .dock {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
-    width: 100%; max-width: 440px; padding: 3px;
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+    width: 100%; max-width: 440px; min-width: 0; padding: 3px;
     border-radius: 20px;
     background: rgba(255,255,255,0.035); border: 0.5px solid rgba(255,255,255,0.075);
   }
   .dock-btn {
     border: none; background: transparent; color: var(--muted); border-radius: 16px;
-    padding: 7px 4px; font-size: 10.5px; font-weight: 600; cursor: pointer;
+    min-width: 0; padding: 7px 4px; font-size: 10.5px; font-weight: 600; cursor: pointer;
     display: flex; flex-direction: column; align-items: center; gap: 3px; white-space: nowrap;
     transition: background .15s ease, color .15s ease;
   }

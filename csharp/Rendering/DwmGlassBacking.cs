@@ -54,6 +54,9 @@ namespace OpenPixel.Rendering
         [DllImport("gdi32.dll")]
         private static extern bool DeleteObject(IntPtr hObject);
 
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
         private Rectangle _lastBounds = Rectangle.Empty;
         private long _lastShapeSig = long.MinValue;
         private uint _lastAbgr = 0;
@@ -240,6 +243,13 @@ namespace OpenPixel.Rendering
 
         private void ApplyAccent(int state, uint abgr)
         {
+            // Ensure Windows 11 DWM rounds native Acrylic backdrop corners cleanly
+            try
+            {
+                int cornerPref = 2; // DWMWCP_ROUND
+                DwmSetWindowAttribute(Handle, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref cornerPref, sizeof(int));
+            }
+            catch { }
             var policy = new AccentPolicy
             {
                 AccentState = state,
