@@ -120,7 +120,7 @@ namespace OpenPixel.UI
 
             // Settled or scene changed: refresh cleanly (rate-limited <= ~4-5 Hz).
             long nowMs = Environment.TickCount64;
-            int minInterval = isNormalBatteryRateLimit ? 320 : 180;
+            int minInterval = isNormalBatteryRateLimit ? 480 : 280;
             bool sizeOrThemeChanged = _liveGlassImg == null ||
                                       _liveW != physW || _liveH != physH ||
                                       _liveTheme != theme ||

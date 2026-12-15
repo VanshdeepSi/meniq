@@ -150,18 +150,18 @@ namespace OpenPixel.Services
             catch { return; }
 
             var cts = new CancellationTokenSource();
+            CancellationToken token = cts.Token;
             Pending.AddOrUpdate(fullPath, cts, (_, prev) =>
             {
                 try { prev.Cancel(); prev.Dispose(); } catch { }
                 return cts;
             });
 
-            _ = Task.Run(() => WaitAndIngestAsync(fullPath, cts), cts.Token);
+            _ = Task.Run(() => WaitAndIngestAsync(fullPath, token, cts), token);
         }
 
-        private static async Task WaitAndIngestAsync(string fullPath, CancellationTokenSource cts)
+        private static async Task WaitAndIngestAsync(string fullPath, CancellationToken ct, CancellationTokenSource cts)
         {
-            CancellationToken ct = cts.Token;
             try
             {
                 // Initial 400ms settle delay for browser rename / write flush

@@ -1350,7 +1350,7 @@ namespace OpenPixel.UI
         private readonly System.Windows.Forms.Timer _safetyTimer = new() { Interval = 500 };
         private readonly System.Windows.Forms.Timer _edgeCheckTimer = new() { Interval = 80 };
         private readonly System.Windows.Forms.Timer _dragHoverTimer = new() { Interval = 450 };
-        private readonly System.Windows.Forms.Timer _reconcileDebounceTimer = new() { Interval = 18 };
+        private readonly System.Windows.Forms.Timer _reconcileDebounceTimer = new() { Interval = 45 };
 
         private List<TaskbarApp> _cachedDockApps = new();
         private IReadOnlyList<TrayEntry> _cachedTray = Array.Empty<TrayEntry>();
@@ -1420,8 +1420,11 @@ namespace OpenPixel.UI
         private int _safetyTickCounter;
 
         private static long _netCheckMs;
-        private static bool _netWired;
-        private static bool _netWireless;
+        private static int _netRefreshInFlight;
+        private static volatile bool _netWired;
+        private static volatile bool _netWireless;
+        private long _lastQunsCheckMs;
+        private bool _cachedQunsD3d;
 
         public BottomTaskbarForm(GlobalAppState state)
         {
@@ -1494,33 +1497,38 @@ namespace OpenPixel.UI
                     Win32Layered.GetWindowThreadProcessId(hwnd, out uint evPid);
                     if (evPid == 0 || evPid == (uint)Environment.ProcessId) return;
 
-                    if (eventType == 0x800B) // EVENT_OBJECT_LOCATIONCHANGE (filtered to top-level app windows)
+                    if (eventType == 0x800B) // EVENT_OBJECT_LOCATIONCHANGE (filtered strictly to top-level app windows)
                     {
                         long now = Environment.TickCount64;
-                        if (now - _lastLocEventMs < 40) return;
+                        if (now - _lastLocEventMs < 60) return;
                         IntPtr root = GetAncestor(hwnd, 2 /* GA_ROOT */);
                         if (root != hwnd) return;
                         if (hwnd != _lastFullscreenHwnd && !IsWindowVisible(hwnd)) return;
                         _lastLocEventMs = now;
-                        SkiaLiquidGlass.NotifySceneChanged();
-                        _backdropCache.Invalidate();
-                        IslandMainForm.ActiveInstance?.RequestGlassRefresh();
+                        if (hwnd == Win32Layered.GetForegroundWindow())
+                        {
+                            SkiaLiquidGlass.NotifySceneChanged();
+                            _backdropCache.Invalidate();
+                            IslandMainForm.ActiveInstance?.RequestGlassRefresh();
+                        }
                         RequestReconcileState();
                         return;
                     }
 
                     if (eventType == 0x8001 || eventType == 0x8003) // DESTROY / HIDE
                     {
+                        if (GetAncestor(hwnd, 2 /* GA_ROOT */) != hwnd) return;
                         SkiaLiquidGlass.NotifySceneChanged();
                         _backdropCache.Invalidate();
-                        TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: true);
+                        TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: eventType == 0x8001);
                         RequestReconcileState();
                         return;
                     }
 
                     if (eventType == 0x8000 || eventType == 0x8002) // CREATE / SHOW
                     {
-                        if (eventType == 0x8002 && !IsWindowVisible(hwnd)) return;
+                        if (!IsWindowVisible(hwnd)) return;
+                        if (GetAncestor(hwnd, 2 /* GA_ROOT */) != hwnd) return;
                         long ex = Win32Layered.GetWindowLongPtr(hwnd, -20).ToInt64();
                         if ((ex & 0x08000080L) != 0) return; // skip tool windows & no-activate overlays
                         SkiaLiquidGlass.NotifySceneChanged();
@@ -1569,7 +1577,7 @@ namespace OpenPixel.UI
 
                     SkiaLiquidGlass.NotifySceneChanged();
                     _backdropCache.Invalidate();
-                    TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: true);
+                    TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: false);
                     RequestReconcileState();
                 };
             }
@@ -1739,6 +1747,8 @@ namespace OpenPixel.UI
         private void StepTaskbarAnimations()
         {
             if (IsDisposed) { StopTaskbarAnimation(); return; }
+            try
+            {
             long nowTicks = Stopwatch.GetTimestamp();
             float dt = _lastAnimTicks > 0
                 ? Math.Clamp((float)Stopwatch.GetElapsedTime(_lastAnimTicks, nowTicks).TotalSeconds, 0.002f, 0.020f)
@@ -1840,6 +1850,8 @@ namespace OpenPixel.UI
             if (!contentMoved && !slideMoved && AreTaskbarAnimationsSettled())
                 StopTaskbarAnimation();
             DiagLogger.RecordUiTickMs(Stopwatch.GetElapsedTime(nowTicks).TotalMilliseconds);
+            }
+            catch (Exception ex) { ConfigManager.LogCrash("BottomTaskbarForm.StepTaskbarAnimations", ex); }
         }
 
         protected override void WndProc(ref Message m)
@@ -2031,13 +2043,17 @@ namespace OpenPixel.UI
                 return false;
             }
 
-            bool qunsD3d = false;
-            try { qunsD3d = SHQueryUserNotificationState(out int q) == 0 && q == 3; } catch { }
+            long nowQuns = Environment.TickCount64;
+            if (nowQuns - _lastQunsCheckMs >= 250)
+            {
+                _lastQunsCheckMs = nowQuns;
+                try { _cachedQunsD3d = SHQueryUserNotificationState(out int q) == 0 && q == 3; } catch { }
+            }
             bool zoomed = IsZoomed(fg);
             long style = Win32Layered.GetWindowLongPtr(fg, -16 /* GWL_STYLE */).ToInt64();
             bool hasCaption = (style & 0x00C00000L) == 0x00C00000L;
 
-            bool isFs = qunsD3d || !zoomed || !hasCaption;
+            bool isFs = _cachedQunsD3d || !zoomed || !hasCaption;
             _lastFullscreenHwnd = isFs ? fg : IntPtr.Zero;
             return isFs;
         }
@@ -2623,6 +2639,15 @@ namespace OpenPixel.UI
             public void RenderNow()
             {
                 if (IsDisposed || !IsHandleCreated) return;
+                try
+                {
+                RenderNowCore();
+                }
+                catch (Exception ex) { ConfigManager.LogCrash("BottomTaskbarForm.RenderNow", ex); }
+            }
+
+            private void RenderNowCore()
+            {
                 _lastPaintTicks = Stopwatch.GetTimestamp();
                 _paintPending = false;
 
@@ -2770,13 +2795,17 @@ namespace OpenPixel.UI
                                        _state.Settings.Theme == SurfaceTheme.Lavender ||
                                        _state.Settings.Theme == SurfaceTheme.Peach ||
                                        _state.Settings.Theme == SurfaceTheme.Sakura;
+                bool isHoverOrSlideAnimating =
+                    MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f ||
+                    _draggingPinActive ||
+                    MathF.Abs(_waveAmp - _waveTargetAmp) >= 0.15f;
                 SKImage backdropImg = onBatteryEffectsOff && wantsGlassTheme
                     ? null
                     : _backdropCache.GetBackdropImage(
                         new Rectangle(x, monitor.Bottom - physH - BottomMargin, physW, physH),
                         physW, physH, logicalW, logicalH, tbScale, notchR, FlarePad,
                         _state.Settings.Theme, Math.Clamp(_state.Settings.GlassBlurRadius, 0.0f, 40.0f),
-                        _tbIsFullscreen, MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f || _draggingPinActive,
+                        _tbIsFullscreen, isHoverOrSlideAnimating,
                         onBatteryEffectsOff, onBatteryNormal, out usedLiveGlass);
 
                 DiagLogger.ReportTaskbarBackdrop(backdropImg != null);
@@ -3492,21 +3521,29 @@ namespace OpenPixel.UI
 
         private static void RefreshNetworkState()
         {
-            if (Environment.TickCount64 - _netCheckMs < 5000) return;
-            _netCheckMs = Environment.TickCount64;
-            try
+            long now = Environment.TickCount64;
+            if (now - _netCheckMs < 5000) return;
+            if (Interlocked.CompareExchange(ref _netRefreshInFlight, 1, 0) != 0) return;
+            _netCheckMs = now;
+            _ = System.Threading.Tasks.Task.Run(() =>
             {
-                _netWired = false;
-                _netWireless = false;
-                foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+                try
                 {
-                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
-                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211) _netWireless = true;
-                    else if (ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet ||
-                             ni.NetworkInterfaceType == NetworkInterfaceType.GigabitEthernet) _netWired = true;
+                    bool wired = false;
+                    bool wireless = false;
+                    foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+                    {
+                        if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                        if (ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211) wireless = true;
+                        else if (ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet ||
+                                 ni.NetworkInterfaceType == NetworkInterfaceType.GigabitEthernet) wired = true;
+                    }
+                    _netWired = wired;
+                    _netWireless = wireless;
                 }
-            }
-            catch { }
+                catch { }
+                finally { Volatile.Write(ref _netRefreshInFlight, 0); }
+            });
         }
 
         private void FormatClockStrings(DateTime now, out string timeText, out string dateText)
@@ -4282,6 +4319,8 @@ namespace OpenPixel.UI
 
     // ========================================================================
     // Floating Taskbar Tooltip, Live Multi-Window DWM Preview & Battery Popover
+    // (Native non-WS_EX_LAYERED DWM popup: 100% compatible with DwmRegisterThumbnail,
+    //  zero UpdateLayeredWindow contention, native Win11 rounded corners.)
     // ========================================================================
     public sealed class TaskbarHoverPopupForm : Form
     {
@@ -4327,16 +4366,14 @@ namespace OpenPixel.UI
         [DllImport("dwmapi.dll")] private static extern int DwmUnregisterThumbnail(IntPtr hThumbnailId);
         [DllImport("dwmapi.dll")] private static extern int DwmUpdateThumbnailProperties(IntPtr hThumbnailId, ref DWM_THUMBNAIL_PROPERTIES ptnProperties);
         [DllImport("dwmapi.dll")] private static extern int DwmQueryThumbnailSourceSize(IntPtr hThumbnailId, out PSIZE pSize);
+        [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hWnd);
         [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vKey);
 
         private readonly GlobalAppState _state;
-        private readonly LiquidGlassRenderer _renderer = new();
-        private readonly DwmGlassBackingForm _dwmBacking = new();
         private readonly List<WindowCard> _cards = new();
-        private readonly System.Windows.Forms.Timer _outsideDismissTimer = new() { Interval = 32 };
-        private readonly System.Windows.Forms.Timer _popTimer = new() { Interval = 8 };
-        private long _popOpenedTicks;
+        private readonly System.Windows.Forms.Timer _outsideDismissTimer = new() { Interval = 40 };
         private bool _wasMouseBtnDown;
         private long _popupShownAtMs;
         private PopupMode _mode = PopupMode.Label;
@@ -4347,6 +4384,14 @@ namespace OpenPixel.UI
         private int _anchorBottomY;
         private int _hoverCardIdx = -1;
         private int _hoverCloseIdx = -1;
+
+        private readonly Font _fontTitle = new("Segoe UI", 9.0f, FontStyle.Bold);
+        private readonly Font _fontClose = new("Segoe UI", 10.5f, FontStyle.Bold);
+        private readonly Font _fontHint = new("Segoe UI", 8.2f, FontStyle.Regular);
+        private readonly Font _fontPct = new("Segoe UI", 14.0f, FontStyle.Bold);
+        private readonly Font _fontBattStatus = new("Segoe UI", 9.4f, FontStyle.Regular);
+        private readonly Font _fontBattSub = new("Segoe UI", 8.8f, FontStyle.Regular);
+        private readonly Font _fontLabel = new("Segoe UI", 9.2f, FontStyle.Regular);
 
         public event Action MouseEnteredPopup;
         public event Action MouseLeftPopup;
@@ -4370,8 +4415,12 @@ namespace OpenPixel.UI
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.FromArgb(14, 16, 22);
             StartPosition = FormStartPosition.Manual;
             Bounds = new Rectangle(-32000, -32000, 1, 1);
+
             _outsideDismissTimer.Tick += (_, _) =>
             {
                 if (IsDisposed || !Visible) { _outsideDismissTimer.Stop(); return; }
@@ -4387,43 +4436,38 @@ namespace OpenPixel.UI
                 }
                 _wasMouseBtnDown = down;
             };
-            _popTimer.Tick += (_, _) =>
-            {
-                if (IsDisposed || !Visible) { _popTimer.Stop(); return; }
-                float popT = GetPopProgress();
-                if (_mode == PopupMode.Windows)
-                {
-                    for (int i = 0; i < _cards.Count; ++i)
-                    {
-                        WindowCard c = _cards[i];
-                        if (c.DwmThumbId != IntPtr.Zero && DwmQueryThumbnailSourceSize(c.DwmThumbId, out PSIZE sz) == 0)
-                            UpdateCardThumbnailRect(c, sz);
-                    }
-                }
-                RenderNow();
-                if (popT >= 0.999f) _popTimer.Stop();
-            };
         }
-
-        private float GetPopProgress()
-        {
-            if (_state.Settings.ReduceMotion || _popOpenedTicks == 0) return 1.0f;
-            return SpringPresets.CubicEaseOut(Math.Clamp((float)Stopwatch.GetElapsedTime(_popOpenedTicks).TotalSeconds / 0.145f, 0.0f, 1.0f));
-        }
-
-        [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vKey);
 
         protected override CreateParams CreateParams
         {
             get
             {
                 CreateParams cp = base.CreateParams;
-                cp.ExStyle |= 0x00080000 | 0x00000080 | 0x08000000; // LAYERED | TOOLWINDOW | NOACTIVATE
+                // Strictly NON-WS_EX_LAYERED so hardware DwmRegisterThumbnail never contends with UpdateLayeredWindow
+                cp.ExStyle |= 0x00000080 | 0x08000000; // WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
                 return cp;
             }
         }
 
         protected override bool ShowWithoutActivation => true;
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try
+            {
+                int cornerPref = 2; // DWMWCP_ROUND
+                DwmSetWindowAttribute(Handle, 33, ref cornerPref, sizeof(int));
+                int darkMode = 1; // DWMWA_USE_IMMERSIVE_DARK_MODE
+                DwmSetWindowAttribute(Handle, 20, ref darkMode, sizeof(int));
+            }
+            catch { }
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            // Prevent GDI background erase flicker; OnPaint draws the entire double-buffered frame
+        }
 
         public bool ContainsBridgeZone(Point cursorScreen, int taskbarTopY)
         {
@@ -4432,119 +4476,153 @@ namespace OpenPixel.UI
             return corridor.Contains(cursorScreen);
         }
 
+        private float MeasureTextWidthDip(string text, Font font)
+        {
+            if (string.IsNullOrEmpty(text) || font == null) return 0.0f;
+            try
+            {
+                Size sz = TextRenderer.MeasureText(text, font, new Size(600, 40), TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+                return Math.Max(8.0f, sz.Width);
+            }
+            catch { return text.Length * 7.0f; }
+        }
+
         public void ShowFor(string label, TaskbarApp previewApp, int anchorCenterX, int anchorBottomY, float scale = 1.0f)
         {
-            UnregisterAllThumbnails();
-            _cards.Clear();
-            _hoverCardIdx = -1;
-            _hoverCloseIdx = -1;
-            _label = label ?? "";
-            _app = previewApp;
-            _scale = Math.Clamp(scale, 0.72f, 2.5f);
-            _anchorCenterX = anchorCenterX;
-            _anchorBottomY = anchorBottomY;
-
-            if (_app != null)
+            if (IsDisposed) return;
+            try
             {
-                var seenHwnds = new HashSet<IntPtr>();
-                void AddIfValid(IntPtr hwnd)
+                UnregisterAllThumbnails();
+                _cards.Clear();
+                _hoverCardIdx = -1;
+                _hoverCloseIdx = -1;
+                _label = label ?? "";
+                _app = previewApp;
+                _scale = Math.Clamp(scale, 0.72f, 2.5f);
+                _anchorCenterX = anchorCenterX;
+                _anchorBottomY = anchorBottomY;
+
+                if (_app != null)
                 {
-                    if (hwnd == IntPtr.Zero || !seenHwnds.Add(hwnd)) return;
-                    if (!IsWindow(hwnd)) return;
-                    if (_cards.Count >= 6) return;
-                    var sb = new System.Text.StringBuilder(160);
-                    Win32Layered.GetWindowTextW(hwnd, sb, sb.Capacity);
-                    string wTitle = sb.ToString();
-                    if (string.IsNullOrWhiteSpace(wTitle)) wTitle = _label;
-                    _cards.Add(new WindowCard
+                    var seenHwnds = new HashSet<IntPtr>();
+                    void AddIfValid(IntPtr hwnd)
                     {
-                        Hwnd = hwnd,
-                        Title = wTitle,
-                        IsMinimized = Win32Layered.IsIconic(hwnd)
-                    });
+                        if (hwnd == IntPtr.Zero || !seenHwnds.Add(hwnd)) return;
+                        if (!IsWindow(hwnd)) return;
+                        if (_cards.Count >= 6) return;
+                        var sb = new System.Text.StringBuilder(160);
+                        Win32Layered.GetWindowTextW(hwnd, sb, sb.Capacity);
+                        string wTitle = sb.ToString();
+                        if (string.IsNullOrWhiteSpace(wTitle)) wTitle = _label;
+                        _cards.Add(new WindowCard
+                        {
+                            Hwnd = hwnd,
+                            Title = wTitle,
+                            IsMinimized = Win32Layered.IsIconic(hwnd)
+                        });
+                    }
+
+                    for (int i = 0; i < _app.Windows.Count; ++i) AddIfValid(_app.Windows[i]);
+                    if (_cards.Count == 0 && _app.Window != IntPtr.Zero) AddIfValid(_app.Window);
                 }
 
-                for (int i = 0; i < _app.Windows.Count; ++i) AddIfValid(_app.Windows[i]);
-                if (_cards.Count == 0 && _app.Window != IntPtr.Zero) AddIfValid(_app.Window);
+                if (_cards.Count > 0)
+                {
+                    _mode = PopupMode.Windows;
+                    LayoutAndPositionWindowCards();
+                    EnsureShownNoActivate();
+                    AttachWindowThumbnails();
+                }
+                else
+                {
+                    _mode = PopupMode.Label;
+                    float textW = Math.Clamp(MathF.Ceiling(MeasureTextWidthDip(_label, _fontLabel)) + 28.0f, 64.0f, 320.0f);
+                    ApplyPopupBounds(textW, 30.0f);
+                    EnsureShownNoActivate();
+                }
+                _popupShownAtMs = Environment.TickCount64;
+                _wasMouseBtnDown = false;
+                if (!_outsideDismissTimer.Enabled) _outsideDismissTimer.Start();
+                RenderNow();
             }
-
-            if (_cards.Count > 0)
-            {
-                _mode = PopupMode.Windows;
-                LayoutAndPositionWindowCards();
-                if (!Visible) Show();
-                AttachWindowThumbnails();
-            }
-            else
-            {
-                _mode = PopupMode.Label;
-                float textW = Math.Clamp(MathF.Ceiling(_renderer.MeasureTextWidth(_label, 9.2f, true)) + 26.0f, 64.0f, 320.0f);
-                ApplyPopupBounds(textW, 30.0f);
-                if (!Visible) Show();
-            }
-            _popupShownAtMs = Environment.TickCount64;
-            _popOpenedTicks = Stopwatch.GetTimestamp();
-            _wasMouseBtnDown = false;
-            if (!_outsideDismissTimer.Enabled) _outsideDismissTimer.Start();
-            if (!_state.Settings.ReduceMotion) _popTimer.Start();
-
-            RenderNow();
+            catch (Exception ex) { ConfigManager.LogCrash("TaskbarHoverPopupForm.ShowFor", ex); }
         }
 
         public void ShowBattery(GlobalAppState state, int anchorCenterX, int anchorBottomY, float scale = 1.0f)
         {
-            UnregisterAllThumbnails();
-            _cards.Clear();
-            _app = null;
-            _hoverCardIdx = -1;
-            _hoverCloseIdx = -1;
-            _mode = PopupMode.Battery;
-            _scale = Math.Clamp(scale, 0.72f, 2.5f);
-            _anchorCenterX = anchorCenterX;
-            _anchorBottomY = anchorBottomY;
-            RefreshBattery(state);
+            if (IsDisposed) return;
+            try
+            {
+                UnregisterAllThumbnails();
+                _cards.Clear();
+                _app = null;
+                _hoverCardIdx = -1;
+                _hoverCloseIdx = -1;
+                _mode = PopupMode.Battery;
+                _scale = Math.Clamp(scale, 0.72f, 2.5f);
+                _anchorCenterX = anchorCenterX;
+                _anchorBottomY = anchorBottomY;
+                RefreshBattery(state);
+            }
+            catch (Exception ex) { ConfigManager.LogCrash("TaskbarHoverPopupForm.ShowBattery", ex); }
         }
 
         public void RefreshBattery(GlobalAppState state)
         {
-            if (_mode != PopupMode.Battery) return;
-            WindowsSystemHooks.RefreshBatteryState(state, allowToast: false);
-            WindowsSystemHooks.FormatBatteryStatus(state.Telemetry, out string statusLine, out string timeLine);
-            string pctText = $"{state.Telemetry.BatteryPercent}%";
-
-            float w1 = _renderer.MeasureTextWidth(pctText, 14.5f, true) + 34.0f;
-            float w2 = _renderer.MeasureTextWidth(statusLine, 9.6f, false);
-            float w3 = string.IsNullOrEmpty(timeLine) ? 0.0f : _renderer.MeasureTextWidth(timeLine, 9.0f, false);
-            float logicalW = Math.Clamp(MathF.Ceiling(Math.Max(w1, Math.Max(w2, w3))) + 28.0f, 152.0f, 290.0f);
-            float logicalH = string.IsNullOrEmpty(timeLine) ? 56.0f : 74.0f;
-
-            ApplyPopupBounds(logicalW, logicalH);
-            if (!Visible) Show();
-            _popupShownAtMs = Environment.TickCount64;
-            if (!Visible)
+            if (IsDisposed || _mode != PopupMode.Battery) return;
+            try
             {
-                _popOpenedTicks = Stopwatch.GetTimestamp();
-                if (!_state.Settings.ReduceMotion) _popTimer.Start();
+                WindowsSystemHooks.RefreshBatteryState(state, allowToast: false);
+                WindowsSystemHooks.FormatBatteryStatus(state.Telemetry, out string statusLine, out string timeLine);
+                string pctText = $"{state.Telemetry.BatteryPercent}%";
+
+                float w1 = MeasureTextWidthDip(pctText, _fontPct) + 38.0f;
+                float w2 = MeasureTextWidthDip(statusLine, _fontBattStatus);
+                float w3 = string.IsNullOrEmpty(timeLine) ? 0.0f : MeasureTextWidthDip(timeLine, _fontBattSub);
+                float logicalW = Math.Clamp(MathF.Ceiling(Math.Max(w1, Math.Max(w2, w3))) + 30.0f, 156.0f, 296.0f);
+                float logicalH = string.IsNullOrEmpty(timeLine) ? 58.0f : 76.0f;
+
+                ApplyPopupBounds(logicalW, logicalH);
+                EnsureShownNoActivate();
+                _popupShownAtMs = Environment.TickCount64;
+                _wasMouseBtnDown = false;
+                if (!_outsideDismissTimer.Enabled) _outsideDismissTimer.Start();
+                RenderNow();
             }
-            _wasMouseBtnDown = false;
-            if (!_outsideDismissTimer.Enabled) _outsideDismissTimer.Start();
-            RenderNow();
+            catch (Exception ex) { ConfigManager.LogCrash("TaskbarHoverPopupForm.RefreshBattery", ex); }
+        }
+
+        private void EnsureShownNoActivate()
+        {
+            if (!IsHandleCreated) CreateControl();
+            WindowsSystemHooks.ApplyWindowCaptureAffinity(Handle, _state);
+            if (!Visible) Show();
+            Win32Layered.SetWindowPos(Handle, new IntPtr(-1), Left, Top, Width, Height, 0x0010 | 0x0040);
         }
 
         public void HidePopup()
         {
             _outsideDismissTimer.Stop();
-            _popTimer.Stop();
             UnregisterAllThumbnails();
             _cards.Clear();
             _app = null;
             _hoverCardIdx = -1;
             _hoverCloseIdx = -1;
-            _dwmBacking.HideBacking();
             if (Visible) Hide();
         }
 
-        internal bool SaveSnapshotPng(string path) => _renderer.SaveSurfacePng(path);
+        internal bool SaveSnapshotPng(string path)
+        {
+            try
+            {
+                if (Width <= 0 || Height <= 0) return false;
+                using var bmp = new Bitmap(Width, Height);
+                DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                bmp.Save(path, ImageFormat.Png);
+                return true;
+            }
+            catch { return false; }
+        }
 
         private void LayoutAndPositionWindowCards()
         {
@@ -4593,25 +4671,33 @@ namespace OpenPixel.UI
             if (IsDisposed || !IsHandleCreated) return;
             foreach (WindowCard card in _cards)
             {
-                if (!card.IsMinimized && DwmRegisterThumbnail(Handle, card.Hwnd, out IntPtr tid) == 0 && tid != IntPtr.Zero)
+                try
                 {
-                    try
+                    IntPtr tid = IntPtr.Zero;
+                    if (!card.IsMinimized &&
+                        IsWindow(card.Hwnd) &&
+                        Win32Layered.IsWindowVisible(card.Hwnd) &&
+                        !Win32Layered.IsIconic(card.Hwnd) &&
+                        !WindowsSystemHooks.IsCloaked(card.Hwnd) &&
+                        DwmRegisterThumbnail(Handle, card.Hwnd, out tid) == 0 && tid != IntPtr.Zero)
                     {
-                        if (DwmQueryThumbnailSourceSize(tid, out PSIZE srcSz) == 0 && srcSz.cx > 2 && srcSz.cy > 2)
+                        try
                         {
-                            card.DwmThumbId = tid;
-                            UpdateCardThumbnailRect(card, srcSz);
-                            continue;
+                            if (DwmQueryThumbnailSourceSize(tid, out PSIZE srcSz) == 0 && srcSz.cx > 2 && srcSz.cy > 2)
+                            {
+                                card.DwmThumbId = tid;
+                                UpdateCardThumbnailRect(card, srcSz);
+                                continue;
+                            }
+                        }
+                        finally
+                        {
+                            if (card.DwmThumbId != tid)
+                                try { DwmUnregisterThumbnail(tid); } catch { }
                         }
                     }
-                    finally
-                    {
-                        if (card.DwmThumbId != tid)
-                            try { DwmUnregisterThumbnail(tid); } catch { }
-                    }
                 }
-
-                // Minimized/non-DWM fallback uses styled app icon & title card (zero cross-process window stalls)
+                catch { }
                 card.FallbackThumb = null;
             }
         }
@@ -4619,22 +4705,15 @@ namespace OpenPixel.UI
         private void UpdateCardThumbnailRect(WindowCard card, PSIZE srcSz)
         {
             if (card.DwmThumbId == IntPtr.Zero) return;
-            float popT = GetPopProgress();
-            float popScale = 0.94f + 0.06f * popT;
-            float popOffsetY = 8.0f * (1.0f - popT);
-            float lw = Width / _scale;
-            float lh = Height / _scale;
             float availW = card.ThumbRect.Width * _scale;
             float availH = card.ThumbRect.Height * _scale;
             float fit = Math.Min(availW / Math.Max(1, srcSz.cx), availH / Math.Max(1, srcSz.cy));
-            float dw = Math.Max(8.0f, srcSz.cx * fit) * popScale;
-            float dh = Math.Max(8.0f, srcSz.cy * fit) * popScale;
+            float dw = Math.Max(8.0f, srcSz.cx * fit);
+            float dh = Math.Max(8.0f, srcSz.cy * fit);
             float cx = card.ThumbRect.X + card.ThumbRect.Width * 0.5f;
             float cy = card.ThumbRect.Y + card.ThumbRect.Height * 0.5f;
-            float tx = lw * 0.5f + (cx - lw * 0.5f) * popScale;
-            float ty = lh * 0.5f + popOffsetY + (cy - lh * 0.5f) * popScale;
-            int left = (int)MathF.Round(tx * _scale - dw * 0.5f);
-            int top = (int)MathF.Round(ty * _scale - dh * 0.5f);
+            int left = (int)MathF.Round(cx * _scale - dw * 0.5f);
+            int top = (int)MathF.Round(cy * _scale - dh * 0.5f);
 
             var props = new DWM_THUMBNAIL_PROPERTIES
             {
@@ -4646,7 +4725,7 @@ namespace OpenPixel.UI
                     right = left + (int)MathF.Round(dw),
                     bottom = top + (int)MathF.Round(dh)
                 },
-                opacity = (byte)Math.Clamp((int)MathF.Round(255.0f * popT), 12, 255),
+                opacity = 255,
                 fVisible = true,
                 fSourceClientAreaOnly = false
             };
@@ -4672,158 +4751,169 @@ namespace OpenPixel.UI
         private void RenderNow()
         {
             if (IsDisposed || !IsHandleCreated) return;
-            if (!_renderer.BeginLayeredFrame(Width, Height, _scale)) return;
+            Invalidate();
+            Update();
+        }
 
-            float lw = Width / _scale;
-            float lh = Height / _scale;
-            float popT = GetPopProgress();
-            var prevMat = _renderer.G.Transform;
-            if (popT < 0.999f)
-            {
-                float popScale = 0.94f + 0.06f * popT;
-                float slideY = 8.0f * (1.0f - popT);
-                _renderer.G.TranslateTransform(lw * 0.5f, lh * 0.5f + slideY);
-                _renderer.G.ScaleTransform(popScale, popScale);
-                _renderer.G.TranslateTransform(-lw * 0.5f, -lh * 0.5f);
-                _renderer.Opacity = Math.Clamp(popT, 0.05f, 1.0f);
-            }
-            ThemeSpec theme = ThemeSpec.Get(_state.Settings.Theme);
-            bool light = theme.IsLight;
-            Color outerBg = light ? Color.FromArgb(244, 242, 244, 248) : Color.FromArgb(242, 10, 12, 17);
-            Color outerRim = light ? Color.FromArgb(42, 0, 0, 0) : Color.FromArgb(46, 255, 255, 255);
-            Color ink = light ? Color.FromArgb(255, 22, 24, 30) : Color.FromArgb(255, 242, 244, 248);
-            Color muted = light ? Color.FromArgb(210, 72, 76, 86) : Color.FromArgb(205, 178, 184, 198);
+        private static GraphicsPath CreateRoundedPath(RectangleF r, float rad)
+        {
+            var gp = new GraphicsPath();
+            float d = Math.Max(1.0f, Math.Min(rad * 2.0f, Math.Min(r.Width, r.Height)));
+            gp.AddArc(r.X, r.Y, d, d, 180, 90);
+            gp.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            gp.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            gp.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            gp.CloseFigure();
+            return gp;
+        }
 
-            var box = new RectangleF(1, 1, lw - 2, lh - 2);
-            float r = _mode == PopupMode.Windows ? 13.0f : (_mode == PopupMode.Battery ? 12.0f : 10.0f);
-            bool wantsHwGlass = false;
-            bool drewGlass = wantsHwGlass;
-            if (wantsHwGlass)
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            try
             {
-                _renderer.FillRoundedRect(box, r, light ? Color.FromArgb(4, 240, 242, 246) : Color.FromArgb(4, 11, 13, 20));
-            }
-            else
-            {
-                _renderer.FillRoundedRect(box, r, outerBg);
-            }
-            _renderer.DrawRoundedRect(box, r, outerRim, 1.0f);
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                g.ScaleTransform(_scale, _scale);
 
-            if (_mode == PopupMode.Windows)
-            {
-                Bitmap appIcon = _app != null
-                    ? AppIcons.ForTaskbarAppCached(_app, () =>
-                    {
-                        if (IsHandleCreated && !IsDisposed)
-                        {
-                            try { BeginInvoke(new Action(() => { if (!IsDisposed && Visible) RenderNow(); })); }
-                            catch { }
-                        }
-                    })
-                    : null;
-                for (int i = 0; i < _cards.Count; ++i)
+                float lw = Width / Math.Max(0.5f, _scale);
+                float lh = Height / Math.Max(0.5f, _scale);
+
+                ThemeSpec theme = ThemeSpec.Get(_state.Settings.Theme);
+                bool light = theme.IsLight;
+                Color outerBg = light ? Color.FromArgb(255, 242, 244, 248) : Color.FromArgb(255, 14, 16, 22);
+                Color outerRim = light ? Color.FromArgb(46, 0, 0, 0) : Color.FromArgb(52, 255, 255, 255);
+                Color ink = light ? Color.FromArgb(255, 22, 24, 30) : Color.FromArgb(255, 242, 244, 248);
+                Color muted = light ? Color.FromArgb(210, 72, 76, 86) : Color.FromArgb(205, 178, 184, 198);
+
+                g.Clear(outerBg);
+                var box = new RectangleF(0.5f, 0.5f, lw - 1.0f, lh - 1.0f);
+                float r = _mode == PopupMode.Windows ? 10.0f : (_mode == PopupMode.Battery ? 10.0f : 8.0f);
+                using (var rimPen = new Pen(outerRim, 1.0f))
+                using (var outerGp = CreateRoundedPath(box, r))
                 {
-                    WindowCard card = _cards[i];
-                    bool cardHover = _hoverCardIdx == i;
-                    bool closeHover = _hoverCloseIdx == i;
+                    g.DrawPath(rimPen, outerGp);
+                }
 
-                    Color cardBg = theme.IsLight
-                        ? Color.FromArgb(cardHover ? 250 : 230, 232, 236, 242)
-                        : Color.FromArgb(cardHover ? 245 : 225, 24, 25, 31);
-                    _renderer.FillRoundedRect(card.CardRect, 10.0f, cardBg);
-                    if (cardHover)
-                        _renderer.DrawRoundedRect(card.CardRect, 10.0f, Color.FromArgb(95, 255, 255, 255), 1.1f);
-
-                    float titleX = card.CardRect.X + 7.0f;
-                    if (appIcon != null)
-                    {
-                        _renderer.G.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        _renderer.G.DrawImage(appIcon, card.CardRect.X + 7.0f, card.CardRect.Y + 6.0f, 14.0f, 14.0f);
-                        titleX = card.CardRect.X + 25.0f;
-                    }
-                    float titleW = Math.Max(30.0f, card.CloseRect.X - titleX - 4.0f);
-                    _renderer.DrawTextStr(card.Title, new RectangleF(titleX, card.CardRect.Y + 5.0f, titleW, 17.0f),
-                        9.0f, true, ink);
-
-                    // Top-right Close button (reveals bright crimson glass on hover)
-                    Color closeBg = closeHover
-                        ? Color.FromArgb(230, 226, 56, 68)
-                        : Color.FromArgb(cardHover ? 58 : 26, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255);
-                    _renderer.FillRoundedRect(card.CloseRect, 5.0f, closeBg);
-                    _renderer.DrawTextStr("\u00D7", card.CloseRect, 10.8f, true,
-                        closeHover ? Color.White : (cardHover ? ink : muted), hAlign: StringAlignment.Center);
-
-                    // Preview frame surface
-                    Color thumbBg = card.DwmThumbId != IntPtr.Zero
-                        ? Color.FromArgb(255, 16, 17, 22)
-                        : Color.FromArgb(255, 26, 28, 34);
-                    _renderer.FillRoundedRect(card.ThumbRect, 7.0f, thumbBg);
-                    if (card.DwmThumbId == IntPtr.Zero)
-                    {
-                        if (card.FallbackThumb != null)
+                if (_mode == PopupMode.Windows)
+                {
+                    Bitmap appIcon = _app != null
+                        ? AppIcons.ForTaskbarAppCached(_app, () =>
                         {
-                            using var clipPath = _renderer.CreateIslandOrNotchPath(card.ThumbRect.X, card.ThumbRect.Y, card.ThumbRect.Width, card.ThumbRect.Height, 7, 0, EdgePlacement.TopCenter);
-                            Region prev = _renderer.G.Clip;
-                            _renderer.G.SetClip(clipPath, CombineMode.Replace);
-                            _renderer.G.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                            _renderer.G.DrawImage(card.FallbackThumb, card.ThumbRect);
-                            _renderer.G.Clip = prev;
-                        }
-                        else
-                        {
-                            float cx = card.ThumbRect.X + card.ThumbRect.Width * 0.5f;
-                            float cy = card.ThumbRect.Y + card.ThumbRect.Height * 0.5f - 8.0f;
-                            if (appIcon != null)
+                            if (IsHandleCreated && !IsDisposed)
                             {
-                                _renderer.G.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                                _renderer.G.DrawImage(appIcon, cx - 18.0f, cy - 18.0f, 36.0f, 36.0f);
+                                try { BeginInvoke(new Action(() => { if (!IsDisposed && Visible) RenderNow(); })); }
+                                catch { }
                             }
-                            string hint = card.IsMinimized ? "Minimized \u00B7 Click to restore" : "Click to focus";
-                            _renderer.DrawTextStr(hint, new RectangleF(card.ThumbRect.X + 4, card.ThumbRect.Bottom - 24.0f, card.ThumbRect.Width - 8, 16),
-                                8.2f, false, muted, hAlign: StringAlignment.Center);
+                        })
+                        : null;
+
+                    using var inkBr = new SolidBrush(ink);
+                    using var mutedBr = new SolidBrush(muted);
+                    using var whiteBr = new SolidBrush(Color.White);
+                    using var trimFmt = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center };
+                    using var centerFmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+
+                    for (int i = 0; i < _cards.Count; ++i)
+                    {
+                        WindowCard card = _cards[i];
+                        bool cardHover = _hoverCardIdx == i;
+                        bool closeHover = _hoverCloseIdx == i;
+
+                        Color cardBg = light
+                            ? Color.FromArgb(cardHover ? 255 : 240, 232, 236, 242)
+                            : Color.FromArgb(cardHover ? 255 : 245, 24, 26, 33);
+                        using (var cardGp = CreateRoundedPath(card.CardRect, 8.0f))
+                        using (var cardBr = new SolidBrush(cardBg))
+                        {
+                            g.FillPath(cardBr, cardGp);
+                            if (cardHover)
+                            {
+                                using var hovPen = new Pen(Color.FromArgb(110, 255, 255, 255), 1.1f);
+                                g.DrawPath(hovPen, cardGp);
+                            }
+                        }
+
+                        float titleX = card.CardRect.X + 7.0f;
+                        if (appIcon != null)
+                        {
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.DrawImage(appIcon, card.CardRect.X + 7.0f, card.CardRect.Y + 6.0f, 14.0f, 14.0f);
+                            titleX = card.CardRect.X + 25.0f;
+                        }
+                        float titleW = Math.Max(30.0f, card.CloseRect.X - titleX - 4.0f);
+                        g.DrawString(card.Title, _fontTitle, inkBr, new RectangleF(titleX, card.CardRect.Y + 4.0f, titleW, 18.0f), trimFmt);
+
+                        Color closeBg = closeHover
+                            ? Color.FromArgb(240, 226, 56, 68)
+                            : Color.FromArgb(cardHover ? 64 : 28, light ? 0 : 255, light ? 0 : 255, light ? 0 : 255);
+                        using (var closeGp = CreateRoundedPath(card.CloseRect, 4.5f))
+                        using (var closeBr = new SolidBrush(closeBg))
+                        {
+                            g.FillPath(closeBr, closeGp);
+                        }
+                        g.DrawString("\u00D7", _fontClose, closeHover ? whiteBr : (cardHover ? inkBr : mutedBr), card.CloseRect, centerFmt);
+
+                        Color thumbBg = card.DwmThumbId != IntPtr.Zero
+                            ? Color.FromArgb(255, 16, 17, 22)
+                            : Color.FromArgb(255, 26, 28, 34);
+                        using (var thumbGp = CreateRoundedPath(card.ThumbRect, 6.0f))
+                        using (var thumbBr = new SolidBrush(thumbBg))
+                        using (var thumbRim = new Pen(Color.FromArgb(38, 255, 255, 255), 0.9f))
+                        {
+                            g.FillPath(thumbBr, thumbGp);
+                            if (card.DwmThumbId == IntPtr.Zero)
+                            {
+                                float cx = card.ThumbRect.X + card.ThumbRect.Width * 0.5f;
+                                float cy = card.ThumbRect.Y + card.ThumbRect.Height * 0.5f - 8.0f;
+                                if (appIcon != null)
+                                {
+                                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                    g.DrawImage(appIcon, cx - 18.0f, cy - 18.0f, 36.0f, 36.0f);
+                                }
+                                string hint = card.IsMinimized ? "Minimized \u00B7 Click to restore" : "Click to focus";
+                                g.DrawString(hint, _fontHint, mutedBr,
+                                    new RectangleF(card.ThumbRect.X + 4, card.ThumbRect.Bottom - 24.0f, card.ThumbRect.Width - 8, 16), centerFmt);
+                            }
+                            g.DrawPath(thumbRim, thumbGp);
                         }
                     }
-                    _renderer.DrawRoundedRect(card.ThumbRect, 7.0f, Color.FromArgb(36, 255, 255, 255), 0.9f);
+                }
+                else if (_mode == PopupMode.Battery)
+                {
+                    HardwareTelemetry tel = _state.Telemetry;
+                    WindowsSystemHooks.FormatBatteryStatus(tel, out string statusLine, out string timeLine);
+                    string pctStr = $"{tel.BatteryPercent}%";
+                    Color pillCol = tel.IsCharging
+                        ? Color.FromArgb(255, 52, 211, 122)
+                        : (tel.BatteryPercent <= 15 ? Color.FromArgb(255, 255, 82, 74) : theme.Accent);
+
+                    using (var trackGp = CreateRoundedPath(new RectangleF(13, 14, 18, 11), 3.0f))
+                    using (var trackBr = new SolidBrush(Color.FromArgb(46, ink.R, ink.G, ink.B)))
+                        g.FillPath(trackBr, trackGp);
+                    float fillW = Math.Max(2.0f, 14.0f * (Math.Clamp(tel.BatteryPercent, 0, 100) / 100.0f));
+                    using (var fillGp = CreateRoundedPath(new RectangleF(15, 16, fillW, 7), 1.8f))
+                    using (var fillBr = new SolidBrush(pillCol))
+                        g.FillPath(fillBr, fillGp);
+                    using (var tipBr = new SolidBrush(Color.FromArgb(180, ink.R, ink.G, ink.B)))
+                        g.FillRectangle(tipBr, 31.5f, 17, 1.8f, 5);
+
+                    using var inkBr = new SolidBrush(ink);
+                    using var mutedBr = new SolidBrush(muted);
+                    g.DrawString(pctStr, _fontPct, inkBr, 38, 8);
+                    g.DrawString(statusLine, _fontBattStatus, inkBr, 13, 30);
+                    if (!string.IsNullOrEmpty(timeLine))
+                        g.DrawString(timeLine, _fontBattSub, mutedBr, 13, 48);
+                }
+                else
+                {
+                    using var inkBr = new SolidBrush(ink);
+                    using var centerFmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+                    g.DrawString(_label, _fontLabel, inkBr, new RectangleF(6, 3, lw - 12, lh - 6), centerFmt);
                 }
             }
-            else if (_mode == PopupMode.Battery)
-            {
-                HardwareTelemetry tel = _state.Telemetry;
-                WindowsSystemHooks.FormatBatteryStatus(tel, out string statusLine, out string timeLine);
-                string pctStr = $"{tel.BatteryPercent}%";
-
-                Color pillCol = tel.IsCharging
-                    ? Color.FromArgb(255, 52, 211, 122)
-                    : (tel.BatteryPercent <= 15 ? Color.FromArgb(255, 255, 82, 74) : theme.Accent);
-                _renderer.FillRoundedRect(new RectangleF(13, 14, 18, 11), 3.0f, Color.FromArgb(46, ink.R, ink.G, ink.B));
-                float fillW = Math.Max(2.0f, 14.0f * (Math.Clamp(tel.BatteryPercent, 0, 100) / 100.0f));
-                _renderer.FillRoundedRect(new RectangleF(15, 16, fillW, 7), 1.8f, pillCol);
-                _renderer.FillRoundedRect(new RectangleF(31.5f, 17, 1.8f, 5), 0.8f, Color.FromArgb(180, ink.R, ink.G, ink.B));
-
-                _renderer.DrawTextStr(pctStr, new RectangleF(39, 9, lw - 52, 21), 14.2f, true, ink);
-                _renderer.DrawTextStr(statusLine, new RectangleF(13, 30, lw - 26, 17), 9.6f, false, ink);
-                if (!string.IsNullOrEmpty(timeLine))
-                    _renderer.DrawTextStr(timeLine, new RectangleF(13, 47, lw - 26, 16), 9.0f, false, muted);
-            }
-            else
-            {
-                _renderer.DrawTextStr(_label, new RectangleF(8, 5, lw - 16, lh - 10), 9.2f, false, ink, hAlign: StringAlignment.Center);
-            }
-
-            _renderer.Opacity = 1.0f;
-            _renderer.G.Transform = prevMat;
-            _renderer.EndLayeredFrame(Handle, Location, 255);
-            if (wantsHwGlass)
-            {
-                uint tint = light
-                    ? DwmGlassBackingForm.PackAbgr(168, 240, 243, 248)
-                    : DwmGlassBackingForm.PackAbgr(199, 11, 13, 20);
-                var insetRect = new Rectangle(Left + 2, Top + 2, Math.Max(12, Width - 4), Math.Max(12, Height - 4));
-                _dwmBacking.SyncBehindRounded(Handle, insetRect, Math.Max(6.0f, r * _scale - 2.0f), tint, _state.Settings.HideFromScreenshots);
-            }
-            else
-            {
-                _dwmBacking.HideBacking();
-            }
+            catch (Exception ex) { ConfigManager.LogCrash("TaskbarHoverPopupForm.OnPaint", ex); }
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -4943,11 +5033,15 @@ namespace OpenPixel.UI
             if (disposing)
             {
                 _outsideDismissTimer.Dispose();
-                _popTimer.Dispose();
-                _dwmBacking.Dispose();
                 UnregisterAllThumbnails();
                 _cards.Clear();
-                _renderer.Dispose();
+                _fontTitle.Dispose();
+                _fontClose.Dispose();
+                _fontHint.Dispose();
+                _fontPct.Dispose();
+                _fontBattStatus.Dispose();
+                _fontBattSub.Dispose();
+                _fontLabel.Dispose();
             }
             base.Dispose(disposing);
         }

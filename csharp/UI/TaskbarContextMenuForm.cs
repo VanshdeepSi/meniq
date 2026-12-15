@@ -149,12 +149,8 @@ namespace OpenPixel.UI
             Win32Layered.SetWindowPos(Handle, new IntPtr(-1), px, py, physW, physH, 0x0040); // SWP_SHOWWINDOW
             if (!Win32Layered.SetForegroundWindow(Handle))
             {
-                IntPtr fg = Win32Layered.GetForegroundWindow();
-                uint fgTid = fg != IntPtr.Zero ? Win32Layered.GetWindowThreadProcessId(fg, out _) : 0;
-                uint curTid = GetCurrentThreadId();
-                bool attached = fgTid != 0 && fgTid != curTid && AttachThreadInput(curTid, fgTid, true);
                 try { BringWindowToTop(Handle); Win32Layered.SetForegroundWindow(Handle); }
-                finally { if (attached) AttachThreadInput(curTid, fgTid, false); }
+                catch { }
             }
             Activate();
             Focus();

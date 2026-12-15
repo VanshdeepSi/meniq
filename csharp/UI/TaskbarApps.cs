@@ -1243,22 +1243,13 @@ namespace OpenPixel.UI
 
                 if (Win32Layered.SetForegroundWindow(hwnd)) return;
 
-                // Thread-input attach fallback for Windows foreground lock
-                IntPtr fg = Win32Layered.GetForegroundWindow();
-                uint fgTid = fg != IntPtr.Zero ? Win32Layered.GetWindowThreadProcessId(fg, out _) : 0;
-                uint curTid = GetCurrentThreadId();
-                bool attached = false;
-                if (fgTid != 0 && fgTid != curTid)
-                    attached = AttachThreadInput(curTid, fgTid, true);
+                // Safe non-blocking fallback without AttachThreadInput (which would freeze our UI thread if target is hung)
                 try
                 {
                     BringWindowToTop(hwnd);
                     Win32Layered.SetForegroundWindow(hwnd);
                 }
-                finally
-                {
-                    if (attached) AttachThreadInput(curTid, fgTid, false);
-                }
+                catch { }
             }
             catch { }
         }
