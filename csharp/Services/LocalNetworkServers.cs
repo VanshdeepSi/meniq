@@ -319,19 +319,128 @@ namespace OpenPixel.Services
             }
         }
 
+        private static string GetPhoneAuthFilePath()
+            => Path.Combine(ConfigManager.GetAppDataDirectory(), "phone_auth.json");
+
+        private static void PersistPhoneAuthFile(string token, string pin)
+        {
+            if (string.IsNullOrWhiteSpace(token)) return;
+            try
+            {
+                Directory.CreateDirectory(ConfigManager.GetAppDataDirectory());
+                string path = GetPhoneAuthFilePath();
+                string tmp = path + ".tmp";
+                string json = JsonSerializer.Serialize(new
+                {
+                    token,
+                    pin = pin ?? "",
+                    updatedUtc = DateTime.UtcNow.ToString("O")
+                }, new JsonSerializerOptions { WriteIndented = true });
+                File.WriteAllText(tmp, json, Encoding.UTF8);
+                File.Move(tmp, path, overwrite: true);
+            }
+            catch { }
+        }
+
+        private static bool TryLoadPhoneAuthFile(out string token, out string pin)
+        {
+            token = "";
+            pin = "";
+            try
+            {
+                string path = GetPhoneAuthFilePath();
+                if (!File.Exists(path)) return false;
+                using var doc = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+                if (doc.RootElement.TryGetProperty("token", out var tEl) && tEl.ValueKind == JsonValueKind.String)
+                    token = (tEl.GetString() ?? "").Trim();
+                if (doc.RootElement.TryGetProperty("pin", out var pEl) && pEl.ValueKind == JsonValueKind.String)
+                    pin = (pEl.GetString() ?? "").Trim();
+                return !string.IsNullOrWhiteSpace(token) && token.Length >= 16;
+            }
+            catch { return false; }
+        }
+
+        public static string EnsurePhonePairingPin(GlobalAppState state)
+        {
+            if (state == null) return "000000";
+            lock (state.SyncRoot)
+            {
+                if (!string.IsNullOrWhiteSpace(state.ActivePairingCode) && state.ActivePairingCode.Length == 6)
+                    return state.ActivePairingCode;
+            }
+            if (TryLoadPhoneAuthFile(out string fileTok, out string filePin) && filePin.Length == 6)
+            {
+                lock (state.SyncRoot) state.ActivePairingCode = filePin;
+                return filePin;
+            }
+            string freshPin = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+            string curTok = "";
+            lock (state.SyncRoot)
+            {
+                state.ActivePairingCode = freshPin;
+                state.PairingCodeExpireMs = ConfigManager.GetTickMs() + 24L * 60 * 60 * 1000;
+                curTok = state.Settings.PhoneLinkToken ?? "";
+            }
+            if (!string.IsNullOrWhiteSpace(curTok)) PersistPhoneAuthFile(curTok, freshPin);
+            return freshPin;
+        }
+
         public static string EnsurePhoneLinkToken(GlobalAppState state)
         {
             if (state == null) return "";
+            string tokToPersist = "";
+            string pinToPersist = "";
             lock (state.SyncRoot)
             {
                 if (!string.IsNullOrWhiteSpace(state.Settings.PhoneLinkToken) && state.Settings.PhoneLinkToken.Length >= 16)
-                    return state.Settings.PhoneLinkToken;
-                byte[] bytes = RandomNumberGenerator.GetBytes(18);
-                string tok = Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
-                state.Settings.PhoneLinkToken = tok;
-                ConfigManager.SaveAtomic(state);
-                return tok;
+                {
+                    if (!File.Exists(GetPhoneAuthFilePath()))
+                    {
+                        tokToPersist = state.Settings.PhoneLinkToken;
+                        pinToPersist = state.ActivePairingCode ?? "";
+                    }
+                    else
+                    {
+                        return state.Settings.PhoneLinkToken;
+                    }
+                }
             }
+
+            if (!string.IsNullOrEmpty(tokToPersist))
+            {
+                if (pinToPersist.Length != 6)
+                {
+                    pinToPersist = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+                    lock (state.SyncRoot) state.ActivePairingCode = pinToPersist;
+                }
+                PersistPhoneAuthFile(tokToPersist, pinToPersist);
+                return tokToPersist;
+            }
+
+            if (TryLoadPhoneAuthFile(out string savedTok, out string savedPin))
+            {
+                if (savedPin.Length != 6) savedPin = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+                lock (state.SyncRoot)
+                {
+                    state.Settings.PhoneLinkToken = savedTok;
+                    state.ActivePairingCode = savedPin;
+                }
+                ConfigManager.SaveAtomic(state);
+                return savedTok;
+            }
+
+            byte[] bytes = RandomNumberGenerator.GetBytes(18);
+            string freshTok = Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+            string newPin = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+            lock (state.SyncRoot)
+            {
+                state.Settings.PhoneLinkToken = freshTok;
+                state.ActivePairingCode = newPin;
+                state.PairingCodeExpireMs = ConfigManager.GetTickMs() + 24L * 60 * 60 * 1000;
+            }
+            PersistPhoneAuthFile(freshTok, newPin);
+            ConfigManager.SaveAtomic(state);
+            return freshTok;
         }
 
         public static string RegeneratePhoneLinkToken(GlobalAppState state)
@@ -339,16 +448,21 @@ namespace OpenPixel.Services
             if (state == null) return "";
             byte[] bytes = RandomNumberGenerator.GetBytes(18);
             string tok = Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+            string newPin = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
             lock (state.SyncRoot)
             {
                 state.Settings.PhoneLinkToken = tok;
+                state.ActivePairingCode = newPin;
+                state.PairingCodeExpireMs = ConfigManager.GetTickMs() + 24L * 60 * 60 * 1000;
                 if (state.Settings.HostelTunnelEnabled && !string.IsNullOrEmpty(state.TunnelPublicUrl) &&
                     Uri.TryCreate(state.TunnelPublicUrl, UriKind.Absolute, out Uri u))
                 {
                     state.TunnelPublicUrl = $"{u.Scheme}://{u.Host}/ios?token={Uri.EscapeDataString(tok)}";
                 }
             }
+            PersistPhoneAuthFile(tok, newPin);
             ConfigManager.SaveAtomic(state);
+            MeniqLinkProtocol.DisconnectAllClients(state);
             return tok;
         }
 
@@ -722,6 +836,19 @@ namespace OpenPixel.Services
                 else if (hName.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
                 {
                     contentType = hVal;
+                }
+                else if (hName.Equals("Cookie", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (string cPart in hVal.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        int ceq = cPart.IndexOf('=');
+                        if (ceq <= 0) continue;
+                        string ck = cPart.Substring(0, ceq).Trim();
+                        if (ck.Equals("meniq_tok", StringComparison.OrdinalIgnoreCase))
+                        {
+                            req.Params["_cookieTok"] = Uri.UnescapeDataString(cPart.Substring(ceq + 1).Trim());
+                        }
+                    }
                 }
             }
 

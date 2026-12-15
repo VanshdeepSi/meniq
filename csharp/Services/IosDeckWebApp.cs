@@ -60,23 +60,25 @@ namespace OpenPixel.Services
 
             if (queryParams.TryGetValue("pin", out string pin) && !string.IsNullOrWhiteSpace(pin))
             {
-                bool validPin;
-                lock (state.SyncRoot)
+                string expectedPin = LocalNetworkServers.EnsurePhonePairingPin(state);
+                if (!string.IsNullOrWhiteSpace(expectedPin) &&
+                    string.Equals(pin.Trim(), expectedPin.Trim(), StringComparison.Ordinal))
                 {
-                    validPin = !string.IsNullOrWhiteSpace(state.ActivePairingCode) &&
-                               string.Equals(pin.Trim(), state.ActivePairingCode.Trim(), StringComparison.Ordinal);
-                }
-                if (validPin)
-                {
-                    byte[] bytes = new byte[18];
-                    RandomNumberGenerator.Fill(bytes);
-                    issuedToken = Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
-                    lock (SessionLock)
-                    {
-                        if (AuthorizedTokens.Count > 24) AuthorizedTokens.Clear();
-                        AuthorizedTokens.Add(issuedToken);
-                    }
+                    issuedToken = permTok;
                     return true;
+                }
+            }
+
+            if (queryParams.TryGetValue("_cookieTok", out string cTok) && !string.IsNullOrEmpty(cTok))
+            {
+                if (string.Equals(cTok, permTok, StringComparison.Ordinal))
+                {
+                    issuedToken = cTok;
+                    return true;
+                }
+                lock (SessionLock)
+                {
+                    if (AuthorizedTokens.Contains(cTok)) return true;
                 }
             }
 
@@ -139,8 +141,11 @@ namespace OpenPixel.Services
                 if (string.IsNullOrEmpty(initialToken) && (remoteIp == "127.0.0.1" || remoteIp == "::1" || remoteIp == "::ffff:127.0.0.1"))
                     initialToken = LocalNetworkServers.EnsurePhoneLinkToken(state);
                 bool isLocal = remoteIp == "127.0.0.1" || remoteIp == "::1" || remoteIp == "::ffff:127.0.0.1";
+                string extra = "Cache-Control: no-store\r\n";
+                if (!string.IsNullOrEmpty(initialToken))
+                    extra += $"Set-Cookie: meniq_tok={Uri.EscapeDataString(initialToken)}; Path=/; Max-Age=31536000; SameSite=Lax\r\n";
                 string html = BuildIosHtml(Environment.MachineName, initialToken, isLocal);
-                response = ("200 OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(html), "Cache-Control: no-store\r\n");
+                response = ("200 OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(html), extra);
                 return true;
             }
 
@@ -148,12 +153,14 @@ namespace OpenPixel.Services
             {
                 if (IsAuthorized(state, remoteIp, queryParams, out string tok))
                 {
+                    if (string.IsNullOrEmpty(tok)) tok = LocalNetworkServers.EnsurePhoneLinkToken(state);
                     string json = JsonSerializer.Serialize(new { ok = true, token = tok, pcName = Environment.MachineName });
-                    response = ("200 OK", "application/json", Encoding.UTF8.GetBytes(json), "Cache-Control: no-store\r\n");
+                    string extra = $"Cache-Control: no-store\r\nSet-Cookie: meniq_tok={Uri.EscapeDataString(tok)}; Path=/; Max-Age=31536000; SameSite=Lax\r\n";
+                    response = ("200 OK", "application/json", Encoding.UTF8.GetBytes(json), extra);
                 }
                 else
                 {
-                    response = ("401 Unauthorized", "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Invalid or expired 6-digit code\"}"), "");
+                    response = ("401 Unauthorized", "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Invalid 6-digit PIN\"}"), "");
                 }
                 return true;
             }
@@ -576,6 +583,9 @@ namespace OpenPixel.Services
         {
             string safePc = WebUtility.HtmlEncode(pcName ?? "Desk PC");
             string safeTok = WebUtility.HtmlEncode(initialToken ?? "");
+            string manifestHref = string.IsNullOrEmpty(initialToken)
+                ? "/manifest.webmanifest?v=4"
+                : $"/manifest.webmanifest?token={Uri.EscapeDataString(initialToken)}&v=4";
             string localFlag = isLoopback ? "true" : "false";
 
             return $$"""
@@ -588,10 +598,10 @@ namespace OpenPixel.Services
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="meniq">
 <meta name="theme-color" content="#06070A">
-<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=meniq3">
-<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png?v=meniq3">
-<link rel="icon" href="/favicon.ico?v=meniq3">
-<link rel="manifest" id="manifestLink" href="/manifest.webmanifest?v=meniq3">
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=meniq4">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png?v=meniq4">
+<link rel="icon" href="/favicon.ico?v=meniq4">
+<link rel="manifest" id="manifestLink" href="{{manifestHref}}">
 <title>meniq Link</title>
 <style>
   :root {
@@ -852,6 +862,21 @@ namespace OpenPixel.Services
     <div id="connPill" class="status-pill warn"><span class="sdot"></span><span id="connTxt">Syncing</span></div>
   </header>
 
+  <div id="relinkCard" class="card" style="display:none;margin-bottom:14px;border-color:rgba(255,190,40,0.45);background:rgba(255,190,40,0.08);">
+    <div class="card-hd">
+      <span class="card-title" style="color:#FFBE28;">Re-link PC Required</span>
+      <span class="brand-sub">Session rotated or unauthenticated</span>
+    </div>
+    <p style="margin:0 0 10px;font-size:12px;color:var(--muted);line-height:1.45;">
+      Enter the 6-digit PIN shown inside the PC Notch &rarr; Phone tab, or re-scan the QR code in Safari.
+    </p>
+    <div class="text-bar">
+      <input id="pinInput" class="text-in" type="tel" inputmode="numeric" maxlength="6" placeholder="6-digit PIN (e.g. 482910)" onkeydown="if(event.key==='Enter'){submitRelinkPin();}">
+      <button class="btn-accent" onclick="submitRelinkPin()">Pair Now</button>
+    </div>
+    <div id="pinErr" style="display:none;margin-top:8px;font-size:11px;color:#FF7B7B;"></div>
+  </div>
+
   <section id="tab-deck" class="tab-pane active">
     <div class="bento-grid two">
       <div class="card">
@@ -995,10 +1020,24 @@ namespace OpenPixel.Services
 
 <script>
 const URL_PARAMS = new URLSearchParams(location.search);
-let tok = URL_PARAMS.get('token') || URL_PARAMS.get('tok') || localStorage.getItem('meniq_tok') || "{{safeTok}}";
-if (tok) {
-  localStorage.setItem('meniq_tok', tok);
-  document.getElementById('manifestLink').href = '/manifest.webmanifest?v=meniq3&token=' + encodeURIComponent(tok);
+function getCookieTok(name) {
+  const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+  return m ? decodeURIComponent(m[1]) : '';
+}
+function persistToken(t) {
+  tok = (t || '').trim();
+  if (!tok) return;
+  try { localStorage.setItem('meniq_tok', tok); } catch {}
+  try { document.cookie = 'meniq_tok=' + encodeURIComponent(tok) + '; path=/; max-age=31536000; SameSite=Lax'; } catch {}
+  const ml = document.getElementById('manifestLink');
+  if (ml) ml.href = '/manifest.webmanifest?token=' + encodeURIComponent(tok) + '&v=4';
+}
+let tok = URL_PARAMS.get('token') || URL_PARAMS.get('tok') || (() => { try { return localStorage.getItem('meniq_tok'); } catch { return ''; } })() || getCookieTok('meniq_tok') || "{{safeTok}}";
+if (tok) persistToken(tok);
+let authFailed = !tok && !{{localFlag}};
+if (authFailed) {
+  const rc = document.getElementById('relinkCard');
+  if (rc) rc.style.display = 'block';
 }
 let st = null;
 let ws = null;
@@ -1368,13 +1407,62 @@ function renderState(data) {
   ).join('');
 }
 
+function showRelinkCard(msg) {
+  authFailed = true;
+  wsConnected = false;
+  clearTimeout(wsTimer);
+  clearTimeout(pongTimer);
+  if (ws) { try { ws.onclose = null; ws.close(); } catch {} ws = null; }
+  const rc = document.getElementById('relinkCard');
+  if (rc) rc.style.display = 'block';
+  const pill = document.getElementById('connPill');
+  const txt = document.getElementById('connTxt');
+  if (pill) pill.classList.add('warn');
+  if (txt) txt.textContent = msg || 'Pairing Required';
+}
+
+async function submitRelinkPin() {
+  const pin = (document.getElementById('pinInput').value || '').trim();
+  const errEl = document.getElementById('pinErr');
+  errEl.style.display = 'none';
+  if (!/^\d{6}$/.test(pin)) {
+    errEl.textContent = 'Enter the 6-digit PIN from PC Notch -> Phone tab.';
+    errEl.style.display = 'block';
+    return;
+  }
+  try {
+    const r = await fetch('/ios/api/pair?pin=' + encodeURIComponent(pin));
+    const res = await r.json().catch(() => ({}));
+    if (r.ok && res.token) {
+      persistToken(res.token);
+      authFailed = false;
+      retryDelayMs = 0;
+      document.getElementById('relinkCard').style.display = 'none';
+      document.getElementById('pinInput').value = '';
+      toast('Paired to ' + (res.pcName || 'PC'));
+      forceReconnectNow();
+      pollState();
+    } else {
+      errEl.textContent = res.error || 'Invalid 6-digit PIN.';
+      errEl.style.display = 'block';
+    }
+  } catch {
+    errEl.textContent = 'Unable to reach PC over network.';
+    errEl.style.display = 'block';
+  }
+}
+
 async function pollState() {
+  if (authFailed) return;
   try {
     const r = await api('/ios/api/state');
+    if (r.status === 401) { showRelinkCard('Re-link Required'); return; }
     if (r.ok) renderState(await r.json());
   } catch {}
 }
+
 function updateConnPill() {
+  if (authFailed) return;
   const pill = document.getElementById('connPill');
   const txt = document.getElementById('connTxt');
   if (wsConnected) {
@@ -1385,43 +1473,97 @@ function updateConnPill() {
     txt.textContent = 'Reconnecting';
   }
 }
+
+let wsTimer = 0, pongTimer = 0, retryDelayMs = 0;
+function forceReconnectNow() {
+  if (authFailed) return;
+  clearTimeout(wsTimer);
+  clearTimeout(pongTimer);
+  if (ws) {
+    try { ws.onclose = null; ws.onerror = null; ws.close(); } catch {}
+    ws = null;
+  }
+  wsConnected = false;
+  retryDelayMs = 0;
+  updateConnPill();
+  connectWs();
+}
+
 function connectWs() {
+  if (authFailed) return;
+  clearTimeout(wsTimer);
+  clearTimeout(pongTimer);
   try {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${location.host}/ws?${tokQS()}`);
-    ws.onopen = () => { wsConnected = true; updateConnPill(); ws.send(JSON.stringify({ type: 'ping', ts: Date.now() })); };
-    ws.onmessage = ev => {
+    const sock = new WebSocket(`${proto}//${location.host}/ws?${tokQS()}`);
+    ws = sock;
+    sock.onopen = () => {
+      if (ws !== sock) return;
+      wsConnected = true;
+      retryDelayMs = 0;
+      updateConnPill();
+      try { sock.send(JSON.stringify({ type: 'ping', ts: Date.now() })); } catch {}
+    };
+    sock.onmessage = ev => {
+      if (ws !== sock) return;
       try {
         const msg = JSON.parse(ev.data);
-        if (msg.type === 'pong' && msg.ts) {
-          latencyMs = Math.max(1, Date.now() - msg.ts);
+        if (msg.type === 'pong') {
+          clearTimeout(pongTimer);
+          if (msg.ts) latencyMs = Math.max(1, Date.now() - msg.ts);
           updateConnPill();
         } else if (msg.type === 'sync' && msg.state) {
           renderState(msg.state);
         }
       } catch {}
     };
-    ws.onclose = () => {
-      wsConnected = false; updateConnPill();
-      setTimeout(connectWs, 1500);
+    sock.onclose = ev => {
+      if (ws !== sock) return;
+      clearTimeout(pongTimer);
+      wsConnected = false;
+      if (ev && ev.code === 4001) {
+        showRelinkCard('Re-link Required');
+        return;
+      }
+      updateConnPill();
+      retryDelayMs = retryDelayMs ? Math.min(3500, Math.round(retryDelayMs * 1.5)) : 400;
+      wsTimer = setTimeout(connectWs, retryDelayMs);
     };
-  } catch { setTimeout(connectWs, 2500); }
+  } catch {
+    retryDelayMs = retryDelayMs ? Math.min(3500, retryDelayMs * 1.5) : 700;
+    wsTimer = setTimeout(connectWs, retryDelayMs);
+  }
 }
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') {
-    if (!ws || ws.readyState !== WebSocket.OPEN) connectWs();
-    else ws.send(JSON.stringify({ type: 'request_sync' }));
-  }
+
+['visibilitychange', 'pageshow', 'focus', 'online'].forEach(evName => {
+  window.addEventListener(evName, () => {
+    if (!document.hidden && !authFailed) {
+      forceReconnectNow();
+      pollState();
+    }
+  });
 });
+
 updatePrefPills();
-pollState();
-connectWs();
-setInterval(() => { if (!wsConnected) pollState(); }, 2500);
+if (!authFailed) {
+  pollState();
+  connectWs();
+}
+setInterval(() => { if (!wsConnected && !authFailed) pollState(); }, 2500);
 setInterval(() => {
+  if (authFailed || document.hidden) return;
   if (ws && ws.readyState === WebSocket.OPEN) {
-    try { ws.send(JSON.stringify({ type: 'ping', ts: Date.now() })); } catch {}
+    try {
+      clearTimeout(pongTimer);
+      ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+      pongTimer = setTimeout(() => {
+        if (!authFailed && !document.hidden) forceReconnectNow();
+      }, 3000);
+    } catch {
+      forceReconnectNow();
+    }
   }
-}, 8000);
+}, 4000);
 </script>
 </body>
 </html>

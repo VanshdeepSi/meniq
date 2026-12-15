@@ -4350,9 +4350,10 @@ namespace OpenPixel.UI
                     r.DrawTextStr("New Token", rotBtn, 9.8f, false, theme.TextMuted, hAlign: StringAlignment.Center);
                     r.AddHitRegion("link-rot-tok", rotBtn, () => LocalNetworkServers.RegeneratePhoneLinkToken(state));
 
+                    string pinCode = LocalNetworkServers.EnsurePhonePairingPin(state);
                     string hint = !string.IsNullOrEmpty(state.TunnelStatusText)
-                        ? state.TunnelStatusText
-                        : $"Scan QR from iPhone Camera \u00B7 {adCount} adapter{(adCount == 1 ? "" : "s")} \u00B7 Copy/Files sync live";
+                        ? $"{state.TunnelStatusText} \u00B7 PIN: {pinCode}"
+                        : $"PIN: {pinCode} \u00B7 {adCount} adapter{(adCount == 1 ? "" : "s")} \u00B7 Persistent Home Screen auth";
                     r.DrawTextStr(hint, new RectangleF(rx, row3Y + 32.0f, rw, 16.0f), 9.6f, false, theme.TextFaint);
                     break;
                 }

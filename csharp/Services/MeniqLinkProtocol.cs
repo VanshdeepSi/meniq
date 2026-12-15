@@ -81,9 +81,26 @@ namespace OpenPixel.Services
             if (!string.IsNullOrEmpty(xToken) &&
                 (FixedTimeEquals(xToken, linkTok) || IosDeckWebApp.IsIssuedSessionToken(xToken)))
                 return true;
+            if (qParams.TryGetValue("_cookieTok", out string cookieTok) && !string.IsNullOrEmpty(cookieTok) &&
+                (FixedTimeEquals(cookieTok, linkTok) || IosDeckWebApp.IsIssuedSessionToken(cookieTok)))
+                return true;
             if (remoteIp == "127.0.0.1" || remoteIp == "::1" || remoteIp == "::ffff:127.0.0.1")
                 return true;
             return false;
+        }
+
+        private static string ExtractCookieValue(string cookieHeader, string key)
+        {
+            if (string.IsNullOrEmpty(cookieHeader) || string.IsNullOrEmpty(key)) return "";
+            foreach (string part in cookieHeader.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                int eq = part.IndexOf('=');
+                if (eq <= 0) continue;
+                string k = part.Substring(0, eq).Trim();
+                if (k.Equals(key, StringComparison.OrdinalIgnoreCase))
+                    return Uri.UnescapeDataString(part.Substring(eq + 1).Trim());
+            }
+            return "";
         }
 
         private static bool FixedTimeEquals(string a, string b)
@@ -129,6 +146,11 @@ namespace OpenPixel.Services
             if (headers.TryGetValue("Authorization", out string authVal) && authVal.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
                 bearer = authVal.Substring(7).Trim();
             headers.TryGetValue("X-Meniq-Token", out string xTok);
+            if (headers.TryGetValue("Cookie", out string rawCookie))
+            {
+                string cTok = ExtractCookieValue(rawCookie, "meniq_tok");
+                if (!string.IsNullOrEmpty(cTok)) qParams["_cookieTok"] = cTok;
+            }
             string remoteIp = ((IPEndPoint)client.Client.RemoteEndPoint)?.Address.ToString() ?? "";
 
             if (method == "OPTIONS")
@@ -137,21 +159,21 @@ namespace OpenPixel.Services
                 return;
             }
 
-            // 1. WebSocket Upgrade (/ws or /ios/ws)
+            // 1. WebSocket Upgrade (/ws or /ios/ws) — accept standalone/null Origins, close with 4001 if unauthorized
             if (headers.TryGetValue("Upgrade", out string upg) &&
                 upg.Equals("websocket", StringComparison.OrdinalIgnoreCase) &&
                 (path.Equals("/ws", StringComparison.OrdinalIgnoreCase) ||
                  path.Equals("/ios/ws", StringComparison.OrdinalIgnoreCase)))
             {
+                if (!headers.TryGetValue("Sec-WebSocket-Key", out string wsKey) || string.IsNullOrWhiteSpace(wsKey))
+                    return;
+
                 if (!IsTokenValid(state, qParams, bearer, xTok, remoteIp))
                 {
-                    WriteResponse(ns, "401 Unauthorized", "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Unauthorized\"}"));
+                    RejectWebSocketUnauthorized(ns, wsKey);
                     return;
                 }
-                if (headers.TryGetValue("Sec-WebSocket-Key", out string wsKey) && !string.IsNullOrWhiteSpace(wsKey))
-                {
-                    RunWebSocketLoop(state, client, ns, wsKey);
-                }
+                RunWebSocketLoop(state, client, ns, wsKey);
                 return;
             }
 
@@ -248,21 +270,24 @@ namespace OpenPixel.Services
             }
             if (path.Equals("/manifest.webmanifest", StringComparison.OrdinalIgnoreCase))
             {
-                string tokQ = qParams.TryGetValue("token", out string tq1) && !string.IsNullOrEmpty(tq1) ? tq1.Trim() : "";
-                string startUrl = string.IsNullOrEmpty(tokQ) ? "/ios" : $"/ios?token={Uri.EscapeDataString(tokQ)}";
+                string tokQ = qParams.TryGetValue("token", out string tq1) && !string.IsNullOrEmpty(tq1) ? tq1.Trim()
+                            : (qParams.TryGetValue("tok", out string tq2) && !string.IsNullOrEmpty(tq2) ? tq2.Trim()
+                            : (qParams.TryGetValue("_cookieTok", out string tqc) && !string.IsNullOrEmpty(tqc) ? tqc.Trim() : ""));
+                string startUrl = string.IsNullOrEmpty(tokQ) ? "/ios?pwa=1" : $"/ios?token={Uri.EscapeDataString(tokQ)}&pwa=1";
                 string manifest = JsonSerializer.Serialize(new
                 {
                     name = "meniq Link",
                     short_name = "meniq",
                     start_url = startUrl,
+                    scope = "/",
                     display = "standalone",
                     background_color = "#06070A",
                     theme_color = "#06070A",
                     orientation = "any",
                     icons = new[]
                     {
-                        new { src = "/icons/icon-192.png?v=meniq3", sizes = "192x192", type = "image/png", purpose = "any maskable" },
-                        new { src = "/icons/icon-512.png?v=meniq3", sizes = "512x512", type = "image/png", purpose = "any maskable" }
+                        new { src = "/icons/icon-192.png?v=meniq4", sizes = "192x192", type = "image/png", purpose = "any maskable" },
+                        new { src = "/icons/icon-512.png?v=meniq4", sizes = "512x512", type = "image/png", purpose = "any maskable" }
                     }
                 });
                 resp = ("200 OK", "application/manifest+json", Encoding.UTF8.GetBytes(manifest), "Cache-Control: no-store\r\n");
@@ -967,6 +992,33 @@ namespace OpenPixel.Services
             ".zip" => "application/zip",
             _ => "application/octet-stream"
         };
+
+        private static void RejectWebSocketUnauthorized(NetworkStream ns, string clientKey)
+        {
+            try
+            {
+                string accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(clientKey.Trim() + WsMagicGuid)));
+                string handshake =
+                    "HTTP/1.1 101 Switching Protocols\r\n" +
+                    "Upgrade: websocket\r\n" +
+                    "Connection: Upgrade\r\n" +
+                    $"Sec-WebSocket-Accept: {accept}\r\n\r\n";
+                byte[] hs = Encoding.ASCII.GetBytes(handshake);
+                ns.Write(hs, 0, hs.Length);
+                byte[] reason = Encoding.UTF8.GetBytes("Unauthorized");
+                byte[] closePayload = new byte[2 + reason.Length];
+                closePayload[0] = (byte)(4001 >> 8);
+                closePayload[1] = (byte)(4001 & 0xFF);
+                Buffer.BlockCopy(reason, 0, closePayload, 2, reason.Length);
+                byte[] frame = new byte[2 + closePayload.Length];
+                frame[0] = 0x88; // FIN + Close
+                frame[1] = (byte)closePayload.Length;
+                Buffer.BlockCopy(closePayload, 0, frame, 2, closePayload.Length);
+                ns.Write(frame, 0, frame.Length);
+                ns.Flush();
+            }
+            catch { }
+        }
 
         private static void RunWebSocketLoop(GlobalAppState state, TcpClient client, NetworkStream ns, string clientKey)
         {
