@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { CloudUpload, Download, Film, ImagePlus, Plus, Sparkles, Trash2, Zap } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CloudUpload, Download, Film, ImagePlus, MonitorDown, Plus, Sparkles, Trash2, Zap } from 'lucide-react';
 import {
   DesktopTemplateSpec,
   LYRICS_PRESET_NAMES,
@@ -217,14 +217,82 @@ export const TemplateBuilder: React.FC<{ onPublished?: () => void }> = ({ onPubl
     window.location.href = dataUri;
   };
 
+  const handleImportFromPc = async () => {
+    setPublishState({ busy: true, msg: 'Reading active setup from meniq PC...' });
+    for (const p of [47821, 47822, 47820]) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${p}/api/templates/current`, { mode: 'cors' });
+        if (!res.ok) continue;
+        const json = await res.json();
+        const spec = json?.spec as DesktopTemplateSpec | undefined;
+        if (!spec) continue;
+        if (spec.Name) setName(spec.Name);
+        if (spec.Wallpaper) {
+          const wt = (spec.Wallpaper.WallpaperType as WallpaperType) || 'static';
+          setWallpaperType(wt);
+          setProceduralTheme(spec.Wallpaper.ProceduralTheme || 0);
+          if (spec.Wallpaper.ShaderId) setShaderId(spec.Wallpaper.ShaderId);
+          if (spec.Wallpaper.ShaderUniforms) {
+            setShaderSpeed(spec.Wallpaper.ShaderUniforms.Speed ?? 1.0);
+            setShaderIntensity(spec.Wallpaper.ShaderUniforms.Intensity ?? 1.0);
+            if (spec.Wallpaper.ShaderUniforms.AccentA) setAccentHex(spec.Wallpaper.ShaderUniforms.AccentA);
+            if (spec.Wallpaper.ShaderUniforms.AccentB) setSecondaryHex(spec.Wallpaper.ShaderUniforms.AccentB);
+            setMouseReactive(spec.Wallpaper.ShaderUniforms.MouseReactive !== false);
+            setAudioReactive(spec.Wallpaper.ShaderUniforms.AudioReactive !== false);
+          }
+          if (spec.Wallpaper.LiveVideoUrl) setLiveVideoUrl(spec.Wallpaper.LiveVideoUrl);
+          if (spec.Wallpaper.ShaderId) setWallpaperUrl(`/wallpapers/posters/${spec.Wallpaper.ShaderId}-preview.webp`);
+        }
+        if (spec.Notch) {
+          setNotchShape(spec.Notch.Shape === 0 ? 0 : 1);
+          setBlurRadius(Math.round(spec.Notch.GlassBlurRadius || 20));
+          setSurfaceMode(spec.Notch.Theme === 6 ? 'light' : 'dark');
+          if (spec.Notch.AccentColorArgb) {
+            setAccentHex('#' + (spec.Notch.AccentColorArgb & 0xffffff).toString(16).padStart(6, '0'));
+          }
+        }
+        if (spec.Taskbar) setDockMag(spec.Taskbar.DockMagnification !== false);
+        if (spec.Lyrics) {
+          setLyricsEnabled(!!spec.Lyrics.FloatingEnabled);
+          setLyricsPreset((spec.Lyrics.Preset ?? 0) as 0 | 1 | 2 | 3 | 4 | 5 | 6);
+        }
+        if (Array.isArray(spec.Widgets)) setWidgets(spec.Widgets);
+        setPublishState({ busy: false, ok: true, msg: `Imported active setup from ${json.pcName || 'PC'}!` });
+        return;
+      } catch {
+        // try next port
+      }
+    }
+    setPublishState({
+      busy: false,
+      ok: false,
+      msg: 'Could not reach meniq Desktop on localhost:47821. Ensure meniq is running on this PC.',
+    });
+  };
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('importLocal') === '1') {
+      void handleImportFromPc();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
       {/* Left Interactive Canvas */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
           <div className="text-xs text-zinc-300">
-            Drag any widget on the canvas to position it using normalized multi-monitor coordinates (<code className="text-[#2BE4EA]">0.0–1.0</code>).
+            Drag any widget on the canvas to position it cleanly across displays.
           </div>
+          <button
+            type="button"
+            onClick={handleImportFromPc}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.07] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/12"
+          >
+            <MonitorDown className="h-3.5 w-3.5" />
+            Import Active PC Setup
+          </button>
           <div className="flex flex-wrap items-center gap-2">
             {(['shader', 'static', 'video'] as WallpaperType[]).map((mode) => (
               <button

@@ -1189,5 +1189,176 @@ namespace OpenPixel.Services
                 }
             });
         }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, StringBuilder pvParam, uint fWinIni);
+
+        private static string TryGetCurrentWindowsWallpaperPath()
+        {
+            try
+            {
+                var sb = new StringBuilder(520);
+                if (SystemParametersInfoW(0x0073 /* SPI_GETDESKWALLPAPER */, (uint)sb.Capacity, sb, 0))
+                {
+                    string p = sb.ToString().TrimEnd('\0');
+                    if (!string.IsNullOrWhiteSpace(p) && File.Exists(p)) return p;
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        public static async System.Threading.Tasks.Task<(bool Ok, string Message)> PublishCurrentSetupToHubAsync(
+            GlobalAppState state, string name, string tagline = "", string category = "Gaming & Minimal")
+        {
+            if (state == null) return (false, "Missing state");
+            try
+            {
+                string safeName = string.IsNullOrWhiteSpace(name) ? "My meniq Setup" : name.Trim();
+                string safeTag = string.IsNullOrWhiteSpace(tagline) ? "Published directly from meniq Desktop." : tagline.Trim();
+                DesktopTemplateSpec spec = null;
+                IslandMainForm.InvokeOnUiThread(() => spec = CaptureCurrentAsTemplate(state, safeName, safeTag));
+                spec ??= CaptureCurrentAsTemplate(state, safeName, safeTag);
+                SaveCustomTemplate(spec);
+
+                string hubBase = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
+                var (sbUrl, sbKey) = ResolveSupabaseConfig(state);
+                bool validSb = sbUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+                               !sbUrl.Contains("YOUR_PROJECT_ID", StringComparison.OrdinalIgnoreCase) &&
+                               !string.IsNullOrWhiteSpace(sbKey) &&
+                               !sbKey.Contains("YOUR_", StringComparison.OrdinalIgnoreCase);
+
+                if (validSb)
+                {
+                    using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(18) };
+                    string wpType = spec.Wallpaper?.WallpaperType ?? "static";
+                    string accentHex = spec.Notch?.AccentColorArgb != 0
+                        ? $"#{(spec.Notch.AccentColorArgb & 0xFFFFFF):X6}"
+                        : (spec.Wallpaper?.ShaderUniforms?.AccentA ?? "#60A5FA");
+                    string secondaryHex = spec.Wallpaper?.ShaderUniforms?.AccentB ?? "#818CF8";
+                    string cdnWallUrl = "";
+
+                    if (wpType == "shader" && !string.IsNullOrWhiteSpace(spec.Wallpaper?.ShaderId))
+                    {
+                        cdnWallUrl = $"{hubBase}/wallpapers/posters/{spec.Wallpaper.ShaderId}-4k.jpg";
+                    }
+                    else if (wpType == "static")
+                    {
+                        string localWall = !string.IsNullOrWhiteSpace(spec.Wallpaper?.BuiltInWallpaperName)
+                            ? GetBuiltInWallpaperPath(spec.Wallpaper.BuiltInWallpaperName)
+                            : TryGetCurrentWindowsWallpaperPath();
+                        if (!string.IsNullOrWhiteSpace(localWall) && File.Exists(localWall))
+                        {
+                            try
+                            {
+                                using var skBmp = SkiaSharp.SKBitmap.Decode(localWall);
+                                if (skBmp != null && skBmp.Width >= 16 && skBmp.Height >= 16)
+                                {
+                                    using var img = SkiaSharp.SKImage.FromBitmap(skBmp);
+                                    using var jpg = img.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 88);
+                                    if (jpg != null && jpg.Size <= 8_000_000)
+                                    {
+                                        string key = $"community/{spec.Id}-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}.jpg";
+                                        using var upReq = new System.Net.Http.HttpRequestMessage(
+                                            System.Net.Http.HttpMethod.Post,
+                                            $"{sbUrl}/storage/v1/object/wallpapers/{key}");
+                                        upReq.Headers.TryAddWithoutValidation("apikey", sbKey);
+                                        upReq.Headers.TryAddWithoutValidation("Authorization", $"Bearer {sbKey}");
+                                        upReq.Headers.TryAddWithoutValidation("x-upsert", "true");
+                                        upReq.Content = new System.Net.Http.ByteArrayContent(jpg.ToArray());
+                                        upReq.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg");
+                                        using var upResp = await http.SendAsync(upReq).ConfigureAwait(false);
+                                        if (upResp.IsSuccessStatusCode)
+                                            cdnWallUrl = $"{sbUrl}/storage/v1/object/public/wallpapers/{key}";
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(cdnWallUrl))
+                    {
+                        spec.Wallpaper ??= new TemplateWallpaperSpec();
+                        spec.Wallpaper.CustomWallpaperPath = cdnWallUrl;
+                    }
+
+                    string uniqueId = $"{spec.Id}-{Guid.NewGuid().ToString("N").Substring(0, 4)}";
+                    var rowPayload = new Dictionary<string, object>
+                    {
+                        ["id"] = uniqueId,
+                        ["name"] = safeName,
+                        ["category"] = category,
+                        ["tagline"] = safeTag,
+                        ["credit"] = Environment.UserName,
+                        ["credit_url"] = "https://github.com/VanshdeepSi/meniq",
+                        ["wallpaper_4k_url"] = cdnWallUrl,
+                        ["wallpaper_preview_url"] = cdnWallUrl,
+                        ["wallpaper_type"] = wpType,
+                        ["shader_id"] = spec.Wallpaper?.ShaderId ?? "",
+                        ["shader_uniforms"] = spec.Wallpaper?.ShaderUniforms ?? new ShaderUniformSpec(),
+                        ["live_video_url"] = spec.Wallpaper?.LiveVideoUrl ?? "",
+                        ["accent_hex"] = accentHex,
+                        ["secondary_hex"] = secondaryHex,
+                        ["surface_mode"] = ThemeSpec.Get(spec.Notch?.Theme ?? SurfaceTheme.LiquidGlass).IsLight ? "light" : "dark",
+                        ["font_family"] = "Inter",
+                        ["clock_variant"] = spec.Widgets.Count > 0 && !string.IsNullOrWhiteSpace(spec.Widgets[0].Archetype)
+                            ? spec.Widgets[0].Archetype
+                            : "bottom-left-editorial",
+                        ["badge_text"] = "Community",
+                        ["layout_blueprint"] = spec,
+                        ["featured"] = false
+                    };
+
+                    using var postReq = new System.Net.Http.HttpRequestMessage(
+                        System.Net.Http.HttpMethod.Post,
+                        $"{sbUrl}/rest/v1/templates");
+                    postReq.Headers.TryAddWithoutValidation("apikey", sbKey);
+                    postReq.Headers.TryAddWithoutValidation("Authorization", $"Bearer {sbKey}");
+                    postReq.Headers.TryAddWithoutValidation("Prefer", "return=minimal");
+                    postReq.Content = new System.Net.Http.StringContent(
+                        JsonSerializer.Serialize(rowPayload),
+                        Encoding.UTF8, "application/json");
+                    using var postResp = await http.SendAsync(postReq).ConfigureAwait(false);
+                    if (postResp.IsSuccessStatusCode)
+                    {
+                        OnlineStatusNote = $"Published \"{safeName}\" live to meniq Hub!";
+                        await FetchOnlineTemplatesAsync(state).ConfigureAwait(false);
+                        IslandMainForm.InvokeOnUiThread(() =>
+                        {
+                            lock (state.SyncRoot)
+                            {
+                                state.ToastPopupType = TopPopupType.Notice;
+                                state.ToastTitle = "Published to meniq Hub";
+                                state.ToastSubtitle = $"{safeName} is now live in the cloud catalog";
+                                state.ToastAccent = Color.FromArgb(255, 48, 209, 88);
+                                state.ToastActive = true;
+                                state.ToastExpireMs = ConfigManager.GetTickMs() + 3400;
+                            }
+                        });
+                        return (true, OnlineStatusNote);
+                    }
+                }
+
+                // Fallback: launch meniq-hub Builder preloaded via local PC bridge GET /api/templates/current
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                        $"{hubBase}/?tab=Template+Builder&importLocal=1") { UseShellExecute = true });
+                    OnlineStatusNote = $"Opened meniq Hub Builder with \"{safeName}\"";
+                    return (true, OnlineStatusNote);
+                }
+                catch (Exception openEx)
+                {
+                    OnlineStatusNote = "Saved locally; open meniq-hub manually: " + openEx.Message;
+                    return (false, OnlineStatusNote);
+                }
+            }
+            catch (Exception ex)
+            {
+                OnlineStatusNote = "Publish failed: " + ex.Message;
+                return (false, OnlineStatusNote);
+            }
+        }
     }
 }

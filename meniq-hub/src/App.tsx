@@ -158,7 +158,10 @@ function renderUniqueCardComposition(item: HubTemplateItem) {
 }
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<HubCategory>('All');
+  const [activeTab, setActiveTab] = useState<HubCategory>(() => {
+    const t = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
+    return t && (TABS as string[]).includes(t) ? (t as HubCategory) : 'All';
+  });
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<'featured' | 'applies' | 'newest'>('featured');
   const [templates, setTemplates] = useState<HubTemplateItem[]>(HUB_TEMPLATES);

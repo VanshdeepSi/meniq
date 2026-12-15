@@ -632,7 +632,7 @@ namespace OpenPixel
             {
                 try
                 {
-                    Process.Start(new ProcessStartInfo("https://github.com/JustNightt/OpenPixel")
+                    Process.Start(new ProcessStartInfo("https://github.com/VanshdeepSi/meniq")
                     {
                         UseShellExecute = true
                     });

@@ -317,6 +317,7 @@ namespace OpenPixel.Services
             bool isMixerSet = path.Equals("/api/mixer/set", StringComparison.OrdinalIgnoreCase);
             bool isTplApply = path.Equals("/api/template/apply", StringComparison.OrdinalIgnoreCase) ||
                               path.Equals("/api/templates/apply", StringComparison.OrdinalIgnoreCase);
+            bool isTplCurrent = path.Equals("/api/templates/current", StringComparison.OrdinalIgnoreCase);
             bool isTplUndo = path.Equals("/api/template/undo", StringComparison.OrdinalIgnoreCase);
             bool isShot = path.Equals("/api/shot", StringComparison.OrdinalIgnoreCase) ||
                           path.Equals("/api/screenshot", StringComparison.OrdinalIgnoreCase);
@@ -332,13 +333,13 @@ namespace OpenPixel.Services
             bool isWinAct = path.Equals("/api/window/action", StringComparison.OrdinalIgnoreCase);
             bool isPhoneBat = path.Equals("/api/phone-battery", StringComparison.OrdinalIgnoreCase);
 
-            if (!isClipboard && !isShelfDl && !isShelfList && !isAudioSel && !isMixerSet && !isTplApply && !isTplUndo &&
+            if (!isClipboard && !isShelfDl && !isShelfList && !isAudioSel && !isMixerSet && !isTplApply && !isTplCurrent && !isTplUndo &&
                 !isShot && !isDisconnect && !isShelfMutate && !isPowerAct && !isPowerTimer && !isBrightness &&
                 !isDnd && !isMediaRemote && !isWinAct && !isPhoneBat)
                 return false;
 
             bool isLoopbackHost = remoteIp == "127.0.0.1" || remoteIp == "::1" || remoteIp == "::ffff:127.0.0.1";
-            bool allowLoopbackTemplate = (isTplApply || isTplUndo) && isLoopbackHost;
+            bool allowLoopbackTemplate = (isTplApply || isTplCurrent || isTplUndo) && isLoopbackHost;
             if (!allowLoopbackTemplate && !IsTokenValid(state, qParams, bearer, xTok, remoteIp))
             {
                 resp = ("401 Unauthorized", "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"needToken\":true}"), "");
@@ -504,6 +505,22 @@ namespace OpenPixel.Services
                 IslandMainForm.InvokeOnUiThread(() => undone = DesktopTemplateService.UndoLastTemplate(state));
                 if (undone) BroadcastSnapshot(state, "template");
                 resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes($"{{\"ok\":{(undone ? "true" : "false")}}}"), "Cache-Control: no-store\r\n");
+                return true;
+            }
+
+            if (isTplCurrent)
+            {
+                DesktopTemplateSpec curSpec = null;
+                IslandMainForm.InvokeOnUiThread(() => curSpec = DesktopTemplateService.CaptureCurrentAsTemplate(state, "My meniq Setup", "Imported live from PC"));
+                curSpec ??= DesktopTemplateService.CaptureCurrentAsTemplate(state, "My meniq Setup", "Imported live from PC");
+                string curJson = JsonSerializer.Serialize(new
+                {
+                    ok = true,
+                    pcName = Environment.MachineName,
+                    spec = curSpec,
+                    activeWallpaper = state.Settings.ActiveBuiltInWallpaper ?? ""
+                });
+                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes(curJson), "Cache-Control: no-store\r\n");
                 return true;
             }
 

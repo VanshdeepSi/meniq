@@ -4945,7 +4945,21 @@ namespace OpenPixel.UI
                         RenderNow();
                     }
                 });
-                ToolPill("tpl-import", "Import .auratemplate", false, () =>
+                ToolPill("tpl-publish", "Publish to meniq Hub", true, () =>
+                {
+                    string name = TextPromptForm.Ask("Publish Setup to meniq Hub", "Template name:", "My meniq Setup");
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        string tag = TextPromptForm.Ask("Publish Setup to meniq Hub", "Short tagline (optional):", "Clean liquid glass setup");
+                        _ = System.Threading.Tasks.Task.Run(async () =>
+                        {
+                            await DesktopTemplateService.PublishCurrentSetupToHubAsync(_state, name.Trim(), tag?.Trim() ?? "").ConfigureAwait(false);
+                            IslandMainForm.InvokeOnUiThread(() => { if (!IsDisposed) RenderNow(); });
+                        });
+                        RenderNow();
+                    }
+                });
+                ToolPill("tpl-import", "Import .meniqtemplate", false, () =>
                 {
                     using var dlg = new OpenFileDialog
                     {

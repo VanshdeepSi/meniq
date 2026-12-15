@@ -1,21 +1,9 @@
-# Contributing to OpenPixel
+# Contributing to meniq
 
-Thank you for your interest in **OpenPixel**!
+Thank you for checking out **meniq**.
 
-## Important: Contact Before Opening a Pull Request
+## Guidelines
 
-**Random or unsolicited pull requests are not merged.**
-
-If you want to contribute code, fix a bug, add a feature, or request a merge, you **must message me first** before opening a pull request so we can discuss the change and approve the merge:
-
-- **Discord:** `justnightt` (or join the [OpenPixel Discord Server](https://discord.gg/wtTcA6WaaK))
-- **Email:** [aawab2755@gmail.com](mailto:aawab2755@gmail.com)
-
-## Contribution Workflow
-
-1. Reach out on **Discord (`justnightt`)** or **email (`aawab2755@gmail.com`)** with a short summary of what you want to build or fix.
-2. Wait for confirmation before submitting a pull request.
-3. Keep changes focused, lightweight, and consistent with OpenPixel's local-first design (no telemetry, no accounts, no bloat).
-4. Test your changes locally on Windows (`.NET 10` + Rust `openpixel_native`) and/or Android (`App/`) before asking for a merge.
-
-Thanks for respecting the workflow and helping keep OpenPixel fast and clean!
+1. Keep changes lightweight, responsive, and compatible with battery mode (EcoQoS opt-out, zero per-frame Skia/GDI leaks, hardware DWM composition).
+2. Avoid writing temporary files into Windows Controlled Folder Access directories (`Pictures`, `Documents`, `Videos`, `Desktop`).
+3. Verify changes locally with `dotnet build OpenPixel.csproj -c Release` and (for Hub changes) `cd meniq-hub; npm run build` before opening a pull request.

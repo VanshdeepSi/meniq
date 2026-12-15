@@ -37,6 +37,13 @@ native/openpixel_native/target/
 /OpenPixel.runtimeconfig.json
 /OpenPixelUltimate.deps.json
 /OpenPixelUltimate.runtimeconfig.json
+/meniq.deps.json
+/meniq.runtimeconfig.json
+meniq-hub/node_modules/
+meniq-hub/dist/
+meniq-hub/.env.local
+meniq-hub/.env.local.txt
+phone_auth.json
 
 # Local runtime data, private keys, credentials & certificates
 OpenPixelData/
