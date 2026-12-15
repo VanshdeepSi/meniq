@@ -2894,32 +2894,47 @@ namespace OpenPixel.UI
                             }
 
                             string ext = (f.Extension ?? "").TrimStart('.').ToUpperInvariant();
-                            bool isImageFile = ext is "PNG" or "JPG" or "JPEG" or "WEBP" or "BMP" or "GIF";
-                            Bitmap? realThumb = isImageFile ? LoadShelfImageThumb(f.FullPath) : null;
-                            Bitmap? richArt = Art(ShelfTileArt(ext));
-                            if (realThumb != null)
+                            bool isImageFile = ext is "PNG" or "JPG" or "JPEG" or "WEBP" or "BMP" or "GIF" or "HEIC" or "HEIF";
+                            bool drewThumb = false;
+                            if (isImageFile)
                             {
-                                var prevTransform = r.G.Transform;
-                                r.G.TranslateTransform(cx, tile.Y + tile.Height * 0.5f);
-                                r.G.RotateTransform(-2.0f);
-                                r.FillRoundedRect(new RectangleF(-28.0f, -29.0f, 56.0f, 58.0f), 5.0f, Color.FromArgb(255, 245, 243, 238));
-                                r.G.DrawImage(realThumb, -24.5f, -25.5f, 49.0f, 42.0f);
-                                r.G.Transform = prevTransform;
+                                try
+                                {
+                                    var prevTransform = r.G.Transform;
+                                    r.G.TranslateTransform(cx, tile.Y + tile.Height * 0.5f);
+                                    r.G.RotateTransform(-2.0f);
+                                    if (ShelfThumbCacheService.TryDrawCachedThumb(state, r.G, f.FullPath, -24.5f, -25.5f, 49.0f, 42.0f))
+                                    {
+                                        drewThumb = true;
+                                        r.DrawRoundedRect(new RectangleF(-25.5f, -26.5f, 51.0f, 44.0f), 4.0f, Color.FromArgb(145, 255, 255, 255), 1.0f);
+                                    }
+                                    r.G.Transform = prevTransform;
+                                }
+                                catch (Exception ex)
+                                {
+                                    ConfigManager.LogCrash("IslandTabsRenderer.ShelfThumbDraw", ex);
+                                    drewThumb = false;
+                                }
                             }
-                            else if (richArt != null)
+                            if (!drewThumb)
                             {
-                                r.G.DrawImage(richArt, tile.X + 4.0f, tile.Y + 4.0f, tile.Width - 8.0f, tile.Height - 8.0f);
-                            }
-                            else
-                            {
-                                r.FillRoundedRect(tile, 12.0f, Color.FromArgb(20, 255, 255, 255));
-                                DrawShelfThumb(r, tile, ext);
+                                Bitmap? richArt = Art(ShelfTileArt(ext));
+                                if (richArt != null)
+                                {
+                                    try { r.G.DrawImage(richArt, tile.X + 4.0f, tile.Y + 4.0f, tile.Width - 8.0f, tile.Height - 8.0f); }
+                                    catch { DrawShelfThumb(r, tile, ext); }
+                                }
+                                else
+                                {
+                                    r.FillRoundedRect(tile, 12.0f, Color.FromArgb(20, 255, 255, 255));
+                                    DrawShelfThumb(r, tile, ext);
+                                }
                             }
 
                             // Origin indicator chip (Download / Phone / Snip)
                             if (f.Origin == ShelfItemOrigin.BrowserDownload || f.Origin == ShelfItemOrigin.PhoneUpload || f.Origin == ShelfItemOrigin.ScreenshotSnip)
                             {
-                                string badgeGlyph = f.Origin == ShelfItemOrigin.BrowserDownload ? "\u2193" : (f.Origin == ShelfItemOrigin.ScreenshotSnip ? "\u2702" : "\uD83D\uDCF1");
+                                string badgeGlyph = f.Origin == ShelfItemOrigin.BrowserDownload ? "\u2193" : (f.Origin == ShelfItemOrigin.ScreenshotSnip ? "\u2702" : "\u2191");
                                 Color badgeBg = f.Origin == ShelfItemOrigin.BrowserDownload
                                     ? Color.FromArgb(220, 38, 168, 224)
                                     : (f.Origin == ShelfItemOrigin.ScreenshotSnip ? Color.FromArgb(220, 148, 92, 246) : Color.FromArgb(220, 48, 209, 88));
@@ -2956,9 +2971,9 @@ namespace OpenPixel.UI
 
                             r.DrawTextStr(MiddleEllipsis(f.DisplayName, 12), new RectangleF(hitRect.X, tile.Bottom + 4.0f, hitRect.Width, 20.0f), 11.4f, false,
                                 Color.FromArgb(238, theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B), hAlign: StringAlignment.Center);
-                            int idx = fileIdx;
+                            var selItem = f;
                             r.AddHitRegion($"shelf-{i}", hitRect,
-                                () => state.ShelfFiles[idx].Selected = !state.ShelfFiles[idx].Selected);
+                                () => { lock (state.SyncRoot) selItem.Selected = !selItem.Selected; });
                         }
 
                         r.DrawTextStr("Drag any file out to drop into apps, or click Copy / Ctrl+C",
@@ -5077,68 +5092,11 @@ namespace OpenPixel.UI
         // Loaded once, then reused; a missing resource just falls back to drawing.
         private static readonly Dictionary<string, Bitmap> ArtCache = new();
 
-        private static readonly Dictionary<string, Bitmap> ShelfThumbCache = new(StringComparer.OrdinalIgnoreCase);
-
         internal static void ReleaseShelfThumb(string fullPath)
-        {
-            if (string.IsNullOrWhiteSpace(fullPath)) return;
-            lock (ShelfThumbCache)
-            {
-                if (ShelfThumbCache.TryGetValue(fullPath, out Bitmap? bmp))
-                {
-                    ShelfThumbCache.Remove(fullPath);
-                    try { bmp?.Dispose(); } catch { }
-                }
-            }
-        }
+            => ShelfThumbCacheService.Release(fullPath);
 
         internal static void ReleaseAllShelfThumbs()
-        {
-            lock (ShelfThumbCache)
-            {
-                foreach (var kv in ShelfThumbCache)
-                {
-                    try { kv.Value?.Dispose(); } catch { }
-                }
-                ShelfThumbCache.Clear();
-            }
-        }
-
-        private static Bitmap? LoadShelfImageThumb(string fullPath)
-        {
-            if (string.IsNullOrEmpty(fullPath)) return null;
-            lock (ShelfThumbCache)
-            {
-                if (ShelfThumbCache.TryGetValue(fullPath, out Bitmap? cached)) return cached;
-                if (!File.Exists(fullPath)) return null;
-                try
-                {
-                    byte[] bytes = File.ReadAllBytes(fullPath);
-                    using var ms = new MemoryStream(bytes);
-                    using var src = Image.FromStream(ms, useEmbeddedColorManagement: false, validateImageData: false);
-                    var thumb = new Bitmap(96, 80);
-                    using (var tg = Graphics.FromImage(thumb))
-                    {
-                        tg.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        tg.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        float scale = MathF.Max(96.0f / Math.Max(1, src.Width), 80.0f / Math.Max(1, src.Height));
-                        float dw = src.Width * scale, dh = src.Height * scale;
-                        tg.DrawImage(src, (96.0f - dw) * 0.5f, (80.0f - dh) * 0.5f, dw, dh);
-                    }
-                    if (ShelfThumbCache.Count >= 24)
-                    {
-                        foreach (var kv in ShelfThumbCache)
-                        {
-                            try { kv.Value?.Dispose(); } catch { }
-                        }
-                        ShelfThumbCache.Clear();
-                    }
-                    ShelfThumbCache[fullPath] = thumb;
-                    return thumb;
-                }
-                catch { return null; }
-            }
-        }
+            => ShelfThumbCacheService.ClearAll();
 
         private static Bitmap? Art(string name)
         {

@@ -22,7 +22,7 @@ namespace OpenPixel.Services
 
         private static readonly string[] IgnoredExtensions =
         {
-            ".crdownload", ".part", ".tmp", ".opdownload", ".download", ".partial", ".ini", ".lnk"
+            ".crdownload", ".part", ".tmp", ".opdownload", ".download", ".partial", ".uploading", ".ini", ".lnk"
         };
 
         public static void Start(GlobalAppState state)

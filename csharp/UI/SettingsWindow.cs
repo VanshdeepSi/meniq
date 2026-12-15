@@ -2077,7 +2077,10 @@ namespace OpenPixel.UI
                         Section("NOTIFICATIONS, VOLUME & CLIPBOARD", paneX, ref py, contentTheme);
                         ToggleCard("Notifications in the island", "New notifications appear in the island and stay in one list", paneX, ref py, paneW,
                             s.NotificationsInIsland, "notifisland", cardBg, hairline, contentTheme,
-                            () => { s.NotificationsInIsland = !s.NotificationsInIsland; NotifyChanged(); });
+                            () => { s.NotificationsInIsland = !s.NotificationsInIsland; WindowsNotificationInterceptor.SyncSuppression(s, _state); NotifyChanged(); });
+                        ToggleCard("Hide default Windows notification popups", "Route all Windows app alerts to meniq Alerts tab without Windows bottom-right banners", paneX, ref py, paneW,
+                            s.SuppressWindowsDefaultToasts, "notifsilent", cardBg, hairline, contentTheme,
+                            () => { s.SuppressWindowsDefaultToasts = !s.SuppressWindowsDefaultToasts; WindowsNotificationInterceptor.SyncSuppression(s, _state); NotifyChanged(); });
                         ToggleCard("Clock timestamps in notifications", "Show 14:32 instead of relative time", paneX, ref py, paneW,
                             s.ClockTimestampsInNotifications, "timestamps", cardBg, hairline, contentTheme,
                             () => { s.ClockTimestampsInNotifications = !s.ClockTimestampsInNotifications; NotifyChanged(); });

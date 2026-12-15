@@ -182,9 +182,10 @@ namespace OpenPixel.Services
                 long.TryParse(clStr, out contentLength);
             headers.TryGetValue("Content-Type", out string contentType);
 
-            // 2. Streaming Upload (/api/shelf/upload or /ios/api/upload) up to 512 MB
+            // 2. Streaming Upload (/api/files/upload, /api/shelf/upload, or /ios/api/upload) up to 512 MB
             if (method == "POST" &&
-                (path.Equals("/api/shelf/upload", StringComparison.OrdinalIgnoreCase) ||
+                (path.Equals("/api/files/upload", StringComparison.OrdinalIgnoreCase) ||
+                 path.Equals("/api/shelf/upload", StringComparison.OrdinalIgnoreCase) ||
                  path.Equals("/ios/api/upload", StringComparison.OrdinalIgnoreCase)))
             {
                 if (!IsTokenValid(state, qParams, bearer, xTok, remoteIp))
@@ -197,8 +198,12 @@ namespace OpenPixel.Services
                 return;
             }
 
-            // 3. Normal HTTP request (<= 2 MB body)
-            int bodyCap = (int)Math.Clamp(contentLength, 0, 2 * 1024 * 1024);
+            // 3. Normal HTTP request (<= 16 MB for pasted clipboard photos, <= 2 MB otherwise)
+            long maxBody = (path.Equals("/api/clipboard", StringComparison.OrdinalIgnoreCase) ||
+                            path.Equals("/ios/api/clipboard", StringComparison.OrdinalIgnoreCase))
+                ? 16L * 1024L * 1024L
+                : 2L * 1024L * 1024L;
+            int bodyCap = (int)Math.Clamp(contentLength, 0, maxBody);
             byte[] bodyBytes = ReadFixedBody(ns, leftover, bodyCap);
             string bodyUtf8 = bodyBytes.Length > 0 ? Encoding.UTF8.GetString(bodyBytes) : "";
 
@@ -770,7 +775,29 @@ namespace OpenPixel.Services
                         System.Windows.Forms.Clipboard.SetImage(bmp);
                         copied = true;
                     }
-                    catch { }
+                    catch
+                    {
+                        try
+                        {
+                            using var skBmp = SkiaSharp.SKBitmap.Decode(bytes);
+                            if (skBmp != null && skBmp.Width > 0 && skBmp.Height > 0)
+                            {
+                                using var gdiBmp = new System.Drawing.Bitmap(skBmp.Width, skBmp.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                                var bd = gdiBmp.LockBits(new Rectangle(0, 0, skBmp.Width, skBmp.Height), System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                                try
+                                {
+                                    int rawBytes = skBmp.RowBytes * skBmp.Height;
+                                    byte[] raw = new byte[rawBytes];
+                                    System.Runtime.InteropServices.Marshal.Copy(skBmp.GetPixels(), raw, 0, rawBytes);
+                                    System.Runtime.InteropServices.Marshal.Copy(raw, 0, bd.Scan0, Math.Min(rawBytes, bd.Stride * skBmp.Height));
+                                }
+                                finally { gdiBmp.UnlockBits(bd); }
+                                System.Windows.Forms.Clipboard.SetImage(gdiBmp);
+                                copied = true;
+                            }
+                        }
+                        catch { }
+                    }
                 });
                 th.SetApartmentState(ApartmentState.STA);
                 th.Start();
@@ -791,10 +818,11 @@ namespace OpenPixel.Services
                         state.ToastAccent = Color.FromArgb(255, 48, 209, 88);
                         state.ToastIsReminder = false;
                         state.ToastStartMs = nowMs;
-                        state.ToastExpireMs = nowMs + 2800;
+                        state.ToastExpireMs = nowMs + 1600;
                         state.ToastActive = true;
                     }
                     WindowsSystemHooks.RequestUiWake();
+                    BroadcastSnapshot(state, "clipboard");
                 }
                 return copied;
             }
@@ -814,7 +842,7 @@ namespace OpenPixel.Services
 
         internal static List<object> BuildClipboardObjects(GlobalAppState state)
         {
-            var list = new List<object>();
+            var snap = new List<(ClipboardCategory Cat, string Text, string Preview, string Source, bool Pinned, string ImagePath)>();
             lock (state.SyncRoot)
             {
                 for (int i = 0; i < Math.Min(15, state.ClipboardHistory.Count); ++i)
@@ -823,45 +851,57 @@ namespace OpenPixel.Services
                     if (ci == null) continue;
                     string txt = ci.Text ?? "";
                     if (txt.Length > 1000) txt = txt.Substring(0, 1000);
-                    string imgB64 = "";
-                    if (ci.Category == ClipboardCategory.Images && !string.IsNullOrEmpty(ci.ImagePath))
-                        imgB64 = LocalNetworkServers.EncodeShelfThumbJpegBase64(ci.ImagePath);
-                    list.Add(new
-                    {
-                        index = i,
-                        category = ci.Category.ToString(),
-                        text = txt,
-                        preview = ci.Preview ?? "",
-                        source = ci.SourceInfo ?? "Clipboard",
-                        pinned = ci.IsPinned,
-                        imageB64 = imgB64
-                    });
+                    snap.Add((ci.Category, txt, ci.Preview ?? "", ci.SourceInfo ?? "Clipboard", ci.IsPinned, ci.ImagePath ?? ""));
                 }
+            }
+            var list = new List<object>(snap.Count);
+            for (int i = 0; i < snap.Count; ++i)
+            {
+                var it = snap[i];
+                string imgB64 = (it.Cat == ClipboardCategory.Images && !string.IsNullOrEmpty(it.ImagePath))
+                    ? ShelfThumbCacheService.GetCachedBase64OrEnqueue(state, it.ImagePath)
+                    : "";
+                list.Add(new
+                {
+                    index = i,
+                    category = it.Cat.ToString(),
+                    text = it.Text,
+                    preview = it.Preview,
+                    source = it.Source,
+                    pinned = it.Pinned,
+                    imageB64 = imgB64
+                });
             }
             return list;
         }
 
         internal static List<object> BuildShelfListObjects(GlobalAppState state)
         {
-            var shelf = new List<object>();
+            var snap = new List<(string FullPath, string DisplayName, string Ext, long FileSize, bool IsImage)>();
             lock (state.SyncRoot)
             {
                 for (int i = 0; i < Math.Min(12, state.ShelfFiles.Count); ++i)
                 {
                     var sf = state.ShelfFiles[i];
-                    string extUp = (sf.Extension ?? "").TrimStart('.').ToUpperInvariant();
-                    bool isImg = sf.IsImage || extUp is "PNG" or "JPG" or "JPEG" or "BMP" or "GIF" or "WEBP" or "HEIC";
-                    shelf.Add(new
-                    {
-                        index = i,
-                        name = sf.DisplayName ?? "",
-                        ext = extUp,
-                        sizeBytes = sf.FileSize,
-                        size = MemoryOptimizerService.FormatBytes(sf.FileSize),
-                        isImage = isImg,
-                        thumbB64 = isImg ? LocalNetworkServers.EncodeShelfThumbJpegBase64(sf.FullPath) : ""
-                    });
+                    if (sf == null) continue;
+                    snap.Add((sf.FullPath ?? "", sf.DisplayName ?? "", (sf.Extension ?? "").TrimStart('.').ToUpperInvariant(), sf.FileSize, sf.IsImage));
                 }
+            }
+            var shelf = new List<object>(snap.Count);
+            for (int i = 0; i < snap.Count; ++i)
+            {
+                var sf = snap[i];
+                bool isImg = sf.IsImage || sf.Ext is "PNG" or "JPG" or "JPEG" or "BMP" or "GIF" or "WEBP" or "HEIC" or "HEIF";
+                shelf.Add(new
+                {
+                    index = i,
+                    name = sf.DisplayName,
+                    ext = sf.Ext,
+                    sizeBytes = sf.FileSize,
+                    size = MemoryOptimizerService.FormatBytes(sf.FileSize),
+                    isImage = isImg,
+                    thumbB64 = isImg ? ShelfThumbCacheService.GetCachedBase64OrEnqueue(state, sf.FullPath) : ""
+                });
             }
             return shelf;
         }
@@ -900,14 +940,26 @@ namespace OpenPixel.Services
                 {
                     displayName = MakeSafeFilename(string.IsNullOrWhiteSpace(desiredName) ? $"iphone_{DateTime.Now:yyyyMMdd_HHmmss}.bin" : desiredName);
                     savedPath = MakeUniquePath(dropDir, displayName);
-                    savedBytes = StreamRawToDisk(ns, leftover, contentLength, savedPath);
+                    string tempUploading = Path.Combine(dropDir, $".upload_{Guid.NewGuid():N}.uploading");
+                    try
+                    {
+                        savedBytes = StreamRawToDisk(ns, leftover, contentLength, tempUploading);
+                        if (savedBytes > 0 && File.Exists(tempUploading))
+                        {
+                            File.Move(tempUploading, savedPath, overwrite: true);
+                        }
+                    }
+                    finally
+                    {
+                        try { if (File.Exists(tempUploading)) File.Delete(tempUploading); } catch { }
+                    }
                 }
 
                 if (string.IsNullOrEmpty(savedPath) || !File.Exists(savedPath) || savedBytes <= 0)
                     return ("400 Bad Request", "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"No file payload found\"}"));
 
                 string ext = Path.GetExtension(savedPath).ToLowerInvariant();
-                bool isImg = ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".heic";
+                bool isImg = ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".heic" or ".heif";
                 var item = new ShelfFileItem
                 {
                     FullPath = savedPath,
@@ -953,6 +1005,7 @@ namespace OpenPixel.Services
                 }
 
                 ConfigManager.FlushPersistentCollectionsIfChanged(state);
+                if (isImg) ShelfThumbCacheService.EnqueueDecode(state, savedPath);
                 WindowsSystemHooks.RequestUiWake();
                 BroadcastSnapshot(state, "shelf");
 
@@ -998,59 +1051,67 @@ namespace OpenPixel.Services
         private static (string Path, string FileName, long Bytes) StreamMultipartFileToDisk(
             NetworkStream ns, byte[] leftover, long contentLength, string boundary, string dropDir, string fallbackName)
         {
-            // Read entire multipart stream efficiently into a temp spool file if large (>2MB), or scan header -> trim boundary tail
-            string tempSpool = Path.Combine(dropDir, $".upload_{Guid.NewGuid():N}.tmp");
+            string tempSpool = Path.Combine(dropDir, $".spool_{Guid.NewGuid():N}.uploading");
+            string tempPart = Path.Combine(dropDir, $".part_{Guid.NewGuid():N}.uploading");
             try
             {
                 long total = StreamRawToDisk(ns, leftover, contentLength, tempSpool);
-                byte[] bStart = Encoding.ASCII.GetBytes("--" + boundary);
                 byte[] crlfCrlf = new byte[] { 13, 10, 13, 10 };
 
-                using var fs = new FileStream(tempSpool, FileMode.Open, FileAccess.Read, FileShare.None);
-                int probeLen = (int)Math.Min(8192, total);
-                byte[] headProbe = new byte[probeLen];
-                fs.ReadExactly(headProbe, 0, probeLen);
-
-                int hdrEnd = IndexOfBytes(headProbe, crlfCrlf, 0, probeLen);
-                if (hdrEnd < 0) return ("", "", 0);
-                string partHeader = Encoding.UTF8.GetString(headProbe, 0, hdrEnd);
-                string parsedName = ExtractMultipartFilename(partHeader);
-                if (string.IsNullOrWhiteSpace(parsedName)) parsedName = fallbackName;
-                if (string.IsNullOrWhiteSpace(parsedName)) parsedName = $"iphone_{DateTime.Now:yyyyMMdd_HHmmss}.bin";
-                string safeName = MakeSafeFilename(parsedName);
-                string finalPath = MakeUniquePath(dropDir, safeName);
-
-                long dataStart = hdrEnd + 4;
-                // Scan tail bytes for "\r\n--boundary"
-                int tailCheckLen = (int)Math.Min(512, total - dataStart);
-                long tailStart = Math.Max(dataStart, total - tailCheckLen);
-                byte[] tailBuf = new byte[tailCheckLen];
-                fs.Position = tailStart;
-                fs.ReadExactly(tailBuf, 0, tailCheckLen);
-
-                byte[] endMarker = Encoding.ASCII.GetBytes("\r\n--" + boundary);
-                int markerRel = IndexOfBytes(tailBuf, endMarker, 0, tailCheckLen);
-                long dataEnd = markerRel >= 0 ? tailStart + markerRel : total;
-                long copyLen = Math.Max(0, dataEnd - dataStart);
-
-                fs.Position = dataStart;
-                using (var outFs = new FileStream(finalPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+                string safeName;
+                string finalPath;
+                long copyLen;
+                using (var fs = new FileStream(tempSpool, FileMode.Open, FileAccess.Read, FileShare.None))
                 {
-                    byte[] buf = new byte[65536];
-                    long rem = copyLen;
-                    while (rem > 0)
+                    int probeLen = (int)Math.Min(8192, total);
+                    byte[] headProbe = new byte[probeLen];
+                    fs.ReadExactly(headProbe, 0, probeLen);
+
+                    int hdrEnd = IndexOfBytes(headProbe, crlfCrlf, 0, probeLen);
+                    if (hdrEnd < 0) return ("", "", 0);
+                    string partHeader = Encoding.UTF8.GetString(headProbe, 0, hdrEnd);
+                    string parsedName = ExtractMultipartFilename(partHeader);
+                    if (string.IsNullOrWhiteSpace(parsedName)) parsedName = fallbackName;
+                    if (string.IsNullOrWhiteSpace(parsedName)) parsedName = $"iphone_{DateTime.Now:yyyyMMdd_HHmmss}.bin";
+                    safeName = MakeSafeFilename(parsedName);
+                    finalPath = MakeUniquePath(dropDir, safeName);
+
+                    long dataStart = hdrEnd + 4;
+                    int tailCheckLen = (int)Math.Min(512, total - dataStart);
+                    long tailStart = Math.Max(dataStart, total - tailCheckLen);
+                    byte[] tailBuf = new byte[tailCheckLen];
+                    fs.Position = tailStart;
+                    fs.ReadExactly(tailBuf, 0, tailCheckLen);
+
+                    byte[] endMarker = Encoding.ASCII.GetBytes("\r\n--" + boundary);
+                    int markerRel = IndexOfBytes(tailBuf, endMarker, 0, tailCheckLen);
+                    long dataEnd = markerRel >= 0 ? tailStart + markerRel : total;
+                    copyLen = Math.Max(0, dataEnd - dataStart);
+
+                    fs.Position = dataStart;
+                    using (var outFs = new FileStream(tempPart, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
                     {
-                        int n = fs.Read(buf, 0, (int)Math.Min(buf.Length, rem));
-                        if (n <= 0) break;
-                        outFs.Write(buf, 0, n);
-                        rem -= n;
+                        byte[] buf = new byte[65536];
+                        long rem = copyLen;
+                        while (rem > 0)
+                        {
+                            int n = fs.Read(buf, 0, (int)Math.Min(buf.Length, rem));
+                            if (n <= 0) break;
+                            outFs.Write(buf, 0, n);
+                            rem -= n;
+                        }
+                        outFs.Flush();
                     }
                 }
+
+                // Atomic swap only after FileStreams are closed/flushed
+                File.Move(tempPart, finalPath, overwrite: true);
                 return (finalPath, Path.GetFileName(finalPath), copyLen);
             }
             finally
             {
                 try { if (File.Exists(tempSpool)) File.Delete(tempSpool); } catch { }
+                try { if (File.Exists(tempPart)) File.Delete(tempPart); } catch { }
             }
         }
 
@@ -1109,7 +1170,7 @@ namespace OpenPixel.Services
             string ext = Path.GetExtension(fileName);
             for (int n = 1; n < 1000; ++n)
             {
-                string cand = Path.Combine(dir, $"{stem}_{n}{ext}");
+                string cand = Path.Combine(dir, $"{stem} ({n}){ext}");
                 if (!File.Exists(cand)) return cand;
             }
             return Path.Combine(dir, $"{stem}_{DateTime.Now.Ticks}{ext}");

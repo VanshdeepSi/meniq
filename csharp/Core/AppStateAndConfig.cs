@@ -80,6 +80,8 @@ namespace OpenPixel.Core
         public string Language { get; set; } = "system";
         public bool SlimStripUnderMaximized { get; set; } = true;
         public bool NotificationsInIsland { get; set; } = true;
+        public bool CaptureWindowsNotifications { get; set; } = true;
+        public bool SuppressWindowsDefaultToasts { get; set; } = true;
         public bool VolumeInIsland { get; set; } = true;
         public bool ClipboardHistoryEnabled { get; set; } = true;
         public bool DrawWithProcessor { get; set; } = false;

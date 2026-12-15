@@ -196,6 +196,7 @@ namespace OpenPixel.Services
                 try { PollCodingAgents(state); } catch { }
                 try { ExtendShelfContextMenu = FileMagicService.AttachFileMagicToShelfMenu; } catch { }
                 try { DownloadsWatcherService.Start(state); } catch { }
+                try { WindowsNotificationInterceptor.Start(state); } catch { }
                 RequestUiWake();
             });
         }
@@ -204,6 +205,7 @@ namespace OpenPixel.Services
         {
             try { FileMagicService.SetKeepAwakeMinutes(state, 0, showToast: false); } catch { }
             try { DownloadsWatcherService.Stop(); } catch { }
+            try { WindowsNotificationInterceptor.Stop(state); } catch { }
             try { StopScreenRecording(state); } catch { }
             try { NativeOsd.Shutdown(); } catch { }
             try { UI.TrayIcons.Shutdown(); } catch { }

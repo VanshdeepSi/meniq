@@ -2691,52 +2691,14 @@ namespace OpenPixel.Services
             catch { return ""; }
         }
 
-        private static readonly Dictionary<string, string> _shelfThumbCache = new(StringComparer.OrdinalIgnoreCase);
-
         internal static void InvalidateShelfThumb(string fullPath)
-        {
-            if (string.IsNullOrWhiteSpace(fullPath)) return;
-            lock (_shelfThumbCache) { _shelfThumbCache.Remove(fullPath); }
-        }
+            => ShelfThumbCacheService.Release(fullPath);
 
         internal static void ClearShelfThumbCache()
-        {
-            lock (_shelfThumbCache) { _shelfThumbCache.Clear(); }
-        }
+            => ShelfThumbCacheService.ClearAll();
 
         internal static string EncodeShelfThumbJpegBase64(string fullPath)
-        {
-            if (string.IsNullOrWhiteSpace(fullPath)) return "";
-            lock (_shelfThumbCache)
-            {
-                if (_shelfThumbCache.TryGetValue(fullPath, out string cached)) return cached;
-            }
-            if (!File.Exists(fullPath)) return "";
-            try
-            {
-                using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                using var src = Image.FromStream(fs, useEmbeddedColorManagement: false, validateImageData: false);
-                using var thumb = new Bitmap(96, 96);
-                using (var g = Graphics.FromImage(thumb))
-                {
-                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                    float scale = Math.Max(96f / Math.Max(1, src.Width), 96f / Math.Max(1, src.Height));
-                    float dw = src.Width * scale;
-                    float dh = src.Height * scale;
-                    g.DrawImage(src, (96f - dw) * 0.5f, (96f - dh) * 0.5f, dw, dh);
-                }
-                using var ms = new MemoryStream();
-                thumb.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
-                string b64 = Convert.ToBase64String(ms.ToArray());
-                lock (_shelfThumbCache)
-                {
-                    if (_shelfThumbCache.Count > 32) _shelfThumbCache.Clear();
-                    _shelfThumbCache[fullPath] = b64;
-                }
-                return b64;
-            }
-            catch { return ""; }
-        }
+            => ShelfThumbCacheService.GetCachedBase64OrEnqueue(GlobalAppState.Instance, fullPath);
 
         internal static string EncodeSlotIconPngBase64(string iconPath)
         {
