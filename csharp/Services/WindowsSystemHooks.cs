@@ -194,12 +194,14 @@ namespace OpenPixel.Services
                 try { InitializeSmtcAsync(state); } catch { }
                 try { PollRealMediaSession(state); } catch { }
                 try { PollCodingAgents(state); } catch { }
+                try { DownloadsWatcherService.Start(state); } catch { }
                 RequestUiWake();
             });
         }
 
         public static void Shutdown(GlobalAppState state)
         {
+            try { DownloadsWatcherService.Stop(); } catch { }
             try { StopScreenRecording(state); } catch { }
             try { NativeOsd.Shutdown(); } catch { }
             try { UI.TrayIcons.Shutdown(); } catch { }
@@ -4962,6 +4964,84 @@ namespace OpenPixel.Services
             return added;
         }
 
+        public static bool AddBrowserDownloadToShelf(GlobalAppState state, string fullPath)
+        {
+            if (state == null || string.IsNullOrWhiteSpace(fullPath)) return false;
+            string full = fullPath.Trim();
+            if (!File.Exists(full) || Directory.Exists(full)) return false;
+
+            long size = 0;
+            try { size = new FileInfo(full).Length; } catch { }
+            string ext = Path.GetExtension(full).ToLowerInvariant();
+            bool isImg = ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".heic" or ".heif";
+            string displayName = Path.GetFileName(full);
+            var evictedPaths = new List<string>();
+
+            lock (state.SyncRoot)
+            {
+                if (state.ShelfFiles.Exists(x => x.FullPath.Equals(full, StringComparison.OrdinalIgnoreCase)))
+                    return false;
+
+                state.ShelfFiles.Insert(0, new ShelfFileItem
+                {
+                    FullPath = full,
+                    DisplayName = displayName,
+                    Extension = ext,
+                    FileSize = size,
+                    IsImage = isImg,
+                    Selected = false,
+                    Origin = ShelfItemOrigin.BrowserDownload,
+                    AddedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                });
+
+                int limit = state.Settings.NotchFileLimit;
+                if (limit > 0)
+                {
+                    while (state.ShelfFiles.Count > limit)
+                    {
+                        // FIFO: evict the oldest BrowserDownload entry from UI only (never delete real file on disk)
+                        int oldestDlIdx = -1;
+                        long minTs = long.MaxValue;
+                        for (int i = state.ShelfFiles.Count - 1; i >= 0; --i)
+                        {
+                            if (state.ShelfFiles[i].Origin == ShelfItemOrigin.BrowserDownload)
+                            {
+                                long ts = state.ShelfFiles[i].AddedUtcMs;
+                                if (ts < minTs)
+                                {
+                                    minTs = ts;
+                                    oldestDlIdx = i;
+                                }
+                            }
+                        }
+                        if (oldestDlIdx < 0) break;
+                        evictedPaths.Add(state.ShelfFiles[oldestDlIdx].FullPath);
+                        state.ShelfFiles.RemoveAt(oldestDlIdx);
+                    }
+                }
+
+                long nowMs = ConfigManager.GetTickMs();
+                state.ToastPopupType = TopPopupType.Notice;
+                state.ToastTitle = $"\u2193 {displayName}";
+                state.ToastSubtitle = "Ready to drag";
+                state.ToastAppName = "Downloads Shelf";
+                state.ToastAccent = Color.FromArgb(255, 56, 200, 244);
+                state.ToastIsReminder = false;
+                state.ToastStartMs = nowMs;
+                state.ToastExpireMs = nowMs + 2200;
+                state.ToastActive = true;
+            }
+
+            foreach (string ep in evictedPaths)
+            {
+                OpenPixel.UI.IslandTabsRenderer.ReleaseShelfThumb(ep);
+                LocalNetworkServers.InvalidateShelfThumb(ep);
+            }
+            MeniqLinkProtocol.BroadcastSnapshot(state, "shelf");
+            RequestUiWake();
+            return true;
+        }
+
         private static bool IsInsidePhoneShelfStaging(string fullPath)
         {
             if (string.IsNullOrWhiteSpace(fullPath)) return false;
@@ -4975,16 +5055,120 @@ namespace OpenPixel.Services
             catch { return false; }
         }
 
+        private static bool IsInsideTempSnipsStaging(string fullPath)
+        {
+            if (string.IsNullOrWhiteSpace(fullPath)) return false;
+            try
+            {
+                string staging = Path.GetFullPath(ConfigManager.GetTempSnipsDirectory())
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string target = Path.GetFullPath(fullPath);
+                return target.StartsWith(staging, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
         internal static void TryDeleteOwnedPhoneUploadFile(ShelfFileItem item, AppSettings settings)
         {
-            if (item == null || item.Origin != ShelfItemOrigin.PhoneUpload) return;
-            if (settings != null && !settings.DeletePhoneShelfOnClear) return;
+            if (item == null) return;
+            // Strict safety: NEVER delete BrowserDownload or LocalPcReference files from disk
+            if (item.Origin == ShelfItemOrigin.BrowserDownload || item.Origin == ShelfItemOrigin.LocalPcReference)
+                return;
+
             string full = item.FullPath;
-            if (string.IsNullOrWhiteSpace(full) || !IsInsidePhoneShelfStaging(full)) return;
+            if (string.IsNullOrWhiteSpace(full)) return;
+
+            if (item.Origin == ShelfItemOrigin.PhoneUpload)
+            {
+                if (settings != null && !settings.DeletePhoneShelfOnClear) return;
+                if (!IsInsidePhoneShelfStaging(full)) return;
+            }
+            else if (item.Origin == ShelfItemOrigin.ScreenshotSnip)
+            {
+                if (!IsInsideTempSnipsStaging(full)) return;
+            }
+            else return;
+
             try
             {
                 if (File.Exists(full))
                     File.Delete(full);
+            }
+            catch { }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct SHFILEOPSTRUCTW
+        {
+            public IntPtr hwnd;
+            public uint wFunc;
+            public string pFrom;
+            public string pTo;
+            public ushort fFlags;
+            [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;
+            public IntPtr hNameMappings;
+            public string lpszProgressTitle;
+        }
+
+        [DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int SHFileOperationW(ref SHFILEOPSTRUCTW FileOp);
+
+        public static bool MoveShelfFileToRecycleBin(GlobalAppState state, int index)
+        {
+            if (state == null || index < 0) return false;
+            ShelfFileItem target = null;
+            lock (state.SyncRoot)
+            {
+                if (index >= state.ShelfFiles.Count) return false;
+                target = state.ShelfFiles[index];
+                state.ShelfFiles.RemoveAt(index);
+            }
+            if (target == null || string.IsNullOrWhiteSpace(target.FullPath)) return false;
+
+            OpenPixel.UI.IslandTabsRenderer.ReleaseShelfThumb(target.FullPath);
+            LocalNetworkServers.InvalidateShelfThumb(target.FullPath);
+            bool recycled = false;
+            try
+            {
+                if (File.Exists(target.FullPath) || Directory.Exists(target.FullPath))
+                {
+                    const uint FO_DELETE = 0x0003;
+                    const ushort FOF_SILENT = 0x0004;
+                    const ushort FOF_NOCONFIRMATION = 0x0010;
+                    const ushort FOF_ALLOWUNDO = 0x0040;
+                    var op = new SHFILEOPSTRUCTW
+                    {
+                        wFunc = FO_DELETE,
+                        pFrom = target.FullPath + "\0\0",
+                        fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT
+                    };
+                    recycled = SHFileOperationW(ref op) == 0 && !op.fAnyOperationsAborted;
+                }
+            }
+            catch { }
+            MeniqLinkProtocol.BroadcastSnapshot(state, "shelf");
+            RequestUiWake();
+            return recycled;
+        }
+
+        public static void OpenShelfFile(ShelfFileItem item)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(item.FullPath)) return;
+            try
+            {
+                if (File.Exists(item.FullPath) || Directory.Exists(item.FullPath))
+                    Process.Start(new ProcessStartInfo(item.FullPath) { UseShellExecute = true });
+            }
+            catch { }
+        }
+
+        public static void ShowShelfFileInFolder(ShelfFileItem item)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(item.FullPath)) return;
+            try
+            {
+                if (File.Exists(item.FullPath) || Directory.Exists(item.FullPath))
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{item.FullPath}\"") { UseShellExecute = true });
             }
             catch { }
         }
@@ -5075,6 +5259,21 @@ namespace OpenPixel.Services
             catch { return ""; }
         }
 
+        public static DataObject BuildShelfDragDataObject(string[] paths)
+        {
+            var data = new DataObject();
+            var dropList = new StringCollection();
+            foreach (string p in paths)
+            {
+                if (!string.IsNullOrWhiteSpace(p)) dropList.Add(p);
+            }
+            data.SetFileDropList(dropList);
+            // Force DROPEFFECT_COPY so Chrome, WhatsApp Web, Discord, Gmail, Explorer copy and NEVER move downloads
+            var dropEffect = new MemoryStream(BitConverter.GetBytes((int)DragDropEffects.Copy));
+            data.SetData("Preferred DropEffect", dropEffect);
+            return data;
+        }
+
         public static void StartShelfDragOut(Control source, GlobalAppState state)
         {
             if (source == null || state == null) return;
@@ -5090,10 +5289,89 @@ namespace OpenPixel.Services
             }
             try
             {
-                var data = new DataObject(DataFormats.FileDrop, paths);
+                var data = BuildShelfDragDataObject(paths);
                 source.DoDragDrop(data, DragDropEffects.Copy);
             }
             catch { }
+        }
+
+        private sealed class DarkShelfMenuColorTable : ProfessionalColorTable
+        {
+            public override Color MenuBorder => Color.FromArgb(65, 255, 255, 255);
+            public override Color MenuItemBorder => Color.FromArgb(40, 255, 255, 255);
+            public override Color MenuItemSelected => Color.FromArgb(42, 43, 228, 234);
+            public override Color MenuStripGradientBegin => Color.FromArgb(245, 18, 20, 26);
+            public override Color MenuStripGradientEnd => Color.FromArgb(245, 18, 20, 26);
+            public override Color ToolStripDropDownBackground => Color.FromArgb(245, 18, 20, 26);
+            public override Color ImageMarginGradientBegin => Color.FromArgb(245, 18, 20, 26);
+            public override Color ImageMarginGradientMiddle => Color.FromArgb(245, 18, 20, 26);
+            public override Color ImageMarginGradientEnd => Color.FromArgb(245, 18, 20, 26);
+        }
+
+        public static Action<ContextMenuStrip, GlobalAppState, ShelfFileItem, int> ExtendShelfContextMenu;
+
+        public static void ShowShelfContextMenu(Control owner, GlobalAppState state, int index, Point screenPt)
+        {
+            if (owner == null || state == null || index < 0) return;
+            ShelfFileItem item;
+            lock (state.SyncRoot)
+            {
+                if (index >= state.ShelfFiles.Count) return;
+                item = state.ShelfFiles[index];
+            }
+
+            var menu = new ContextMenuStrip
+            {
+                ShowImageMargin = false,
+                Renderer = new ToolStripProfessionalRenderer(new DarkShelfMenuColorTable()),
+                ForeColor = Color.FromArgb(245, 245, 250),
+                BackColor = Color.FromArgb(245, 18, 20, 26),
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular)
+            };
+
+            menu.Items.Add("Copy File", null, (_, _) =>
+            {
+                if (CopyShelfSelectionToClipboard(state))
+                {
+                    lock (state.SyncRoot)
+                    {
+                        state.ToastPopupType = TopPopupType.Notice;
+                        state.ToastTitle = "Copied shelf files";
+                        state.ToastSubtitle = "Ready to paste (Ctrl+V)";
+                        state.ToastAccent = Color.FromArgb(255, 48, 209, 88);
+                        state.ToastIsReminder = false;
+                        state.ToastStartMs = ConfigManager.GetTickMs();
+                        state.ToastExpireMs = state.ToastStartMs + 2200;
+                        state.ToastActive = true;
+                    }
+                    RequestUiWake();
+                }
+            });
+            menu.Items.Add("Open File", null, (_, _) => OpenShelfFile(item));
+            menu.Items.Add("Show in Folder", null, (_, _) => ShowShelfFileInFolder(item));
+            menu.Items.Add("Send to iPhone", null, (_, _) =>
+            {
+                state.SendToPhoneUrl = $"http://{state.LocalPrivateIp}:{state.Settings.PcDeckPort}/shelf";
+                state.SendToPhoneQrActive = true;
+                OpenPixel.UI.PhoneTransferQrWindow.ShowFor(state);
+            });
+
+            if (item.Origin == ShelfItemOrigin.PhoneUpload || item.Origin == ShelfItemOrigin.ScreenshotSnip)
+            {
+                menu.Items.Add("Save Copy to Downloads...", null, (_, _) => SaveShelfFileCopy(state, item));
+            }
+
+            try { ExtendShelfContextMenu?.Invoke(menu, state, item, index); } catch { }
+
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Dismiss from Shelf", null, (_, _) => RemoveShelfFileAt(state, index));
+            menu.Items.Add("Move to Recycle Bin", null, (_, _) => MoveShelfFileToRecycleBin(state, index));
+
+            menu.Closed += (_, _) =>
+            {
+                try { owner.BeginInvoke(new Action(() => menu.Dispose())); } catch { }
+            };
+            menu.Show(screenPt);
         }
 
         public static bool CopyShelfSelectionToClipboard(GlobalAppState state)

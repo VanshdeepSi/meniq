@@ -97,6 +97,8 @@ namespace OpenPixel
         private bool _islandRepaintQueued = false;
         private Point _mouseDownPt;
         private bool _shelfCandidateDrag = false;
+        private bool _draggingOutOfShelf = false;
+        private int _shelfPendingOpenIdx = -1;
         private bool _pendingMusicSeek = false;
 
         private const int HK_OPEN_ISLAND  = 1001; // Ctrl+Alt+N
@@ -1432,6 +1434,11 @@ namespace OpenPixel
         protected override void OnDragEnter(DragEventArgs drgevent)
         {
             base.OnDragEnter(drgevent);
+            if (_draggingOutOfShelf)
+            {
+                if (drgevent != null) drgevent.Effect = DragDropEffects.None;
+                return;
+            }
             if (drgevent?.Data != null && drgevent.Data.GetDataPresent(DataFormats.FileDrop))
             {
                 drgevent.Effect = DragDropEffects.Copy;
@@ -1447,6 +1454,7 @@ namespace OpenPixel
         protected override void OnDragDrop(DragEventArgs drgevent)
         {
             base.OnDragDrop(drgevent);
+            if (_draggingOutOfShelf) return;
             try
             {
                 if (drgevent?.Data?.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
@@ -1500,7 +1508,10 @@ namespace OpenPixel
                 if (_shelfCandidateDrag && (Math.Abs(e.X - _mouseDownPt.X) > 6 || Math.Abs(e.Y - _mouseDownPt.Y) > 6))
                 {
                     _shelfCandidateDrag = false;
-                    WindowsSystemHooks.StartShelfDragOut(this, _state);
+                    _shelfPendingOpenIdx = -1;
+                    _draggingOutOfShelf = true;
+                    try { WindowsSystemHooks.StartShelfDragOut(this, _state); }
+                    finally { _draggingOutOfShelf = false; }
                     return;
                 }
                 if (_state.IslandOpen && _state.ActivePanel == PanelId.Widgets && !_state.ShowRemindersInWidgets &&
@@ -1730,6 +1741,7 @@ namespace OpenPixel
             _state.PointerDipY = e.Y;
             _mouseDownPt = e.Location;
             _shelfCandidateDrag = false;
+            _shelfPendingOpenIdx = -1;
 
             if (TryHandleShelfOrLauncherInteraction(e)) return;
 
@@ -1985,6 +1997,18 @@ namespace OpenPixel
             base.OnMouseUp(e);
             _renderer.ClearActiveDrag();
             _shelfCandidateDrag = false;
+            int pendingOpen = _shelfPendingOpenIdx;
+            _shelfPendingOpenIdx = -1;
+            if (pendingOpen >= 0 && e.Button == MouseButtons.Left &&
+                Math.Abs(e.X - _mouseDownPt.X) <= 6 && Math.Abs(e.Y - _mouseDownPt.Y) <= 6)
+            {
+                ShelfFileItem openTarget = null;
+                lock (_state.SyncRoot)
+                {
+                    if (pendingOpen < _state.ShelfFiles.Count) openTarget = _state.ShelfFiles[pendingOpen];
+                }
+                if (openTarget != null) WindowsSystemHooks.OpenShelfFile(openTarget);
+            }
             if (_state.DraggingWidgetSlot >= 0)
             {
                 int from = _state.DraggingWidgetSlot;
@@ -2028,57 +2052,58 @@ namespace OpenPixel
 
             if (_state.ActivePanel == PanelId.Shelf && !_state.SendToPhoneQrActive && _state.ShelfFiles.Count > 0)
             {
-                int visCount = Math.Min(5, _state.ShelfFiles.Count);
+                int pageOff = IslandTabsRenderer.ShelfPageOffset;
+                if (pageOff >= _state.ShelfFiles.Count) pageOff = 0;
+                int visCount = Math.Min(5, _state.ShelfFiles.Count - pageOff);
                 for (int i = 0; i < visCount; ++i)
                 {
+                    int actualIdx = pageOff + i;
                     RectangleF cardRect = IslandTabsRenderer.GetShelfTileRect(bodyLeft, bodyTop, bodyW, i);
                     if (!cardRect.Contains(e.X, e.Y)) continue;
 
-                    // Let the top-right hover remove button handle its own click
-                    var rmRect = new RectangleF(cardRect.X + cardRect.Width * 0.5f + 20.0f, cardRect.Y, 20.0f, 20.0f);
-                    if (rmRect.Contains(e.X, e.Y) && e.Button == MouseButtons.Left) return false;
+                    float cx = cardRect.X + cardRect.Width * 0.5f;
+                    var tile = new RectangleF(cx - 34.0f, cardRect.Y + 4.0f, 68.0f, 68.0f);
+                    var rmRect = new RectangleF(tile.Right - 16.0f, tile.Y - 6.0f, 22.0f, 22.0f);
+                    var saveRect = new RectangleF(tile.X - 6.0f, tile.Bottom - 18.0f, 46.0f, 22.0f);
+                    if (e.Button == MouseButtons.Left && (rmRect.Contains(e.X, e.Y) || saveRect.Contains(e.X, e.Y))) return false;
 
+                    if (e.Button == MouseButtons.Middle)
+                    {
+                        WindowsSystemHooks.RemoveShelfFileAt(_state, actualIdx);
+                        RenderIslandNow();
+                        return true;
+                    }
                     if (e.Button == MouseButtons.Right)
                     {
                         lock (_state.SyncRoot)
                         {
-                            if (!_state.ShelfFiles[i].Selected)
+                            if (!_state.ShelfFiles[actualIdx].Selected)
                             {
                                 foreach (var f in _state.ShelfFiles) f.Selected = false;
-                                _state.ShelfFiles[i].Selected = true;
+                                _state.ShelfFiles[actualIdx].Selected = true;
                             }
                         }
-                        if (WindowsSystemHooks.CopyShelfSelectionToClipboard(_state))
-                        {
-                            lock (_state.SyncRoot)
-                            {
-                                _state.ToastPopupType = TopPopupType.Notice;
-                                _state.ToastTitle = "Copied shelf files";
-                                _state.ToastSubtitle = "Ready to paste (Ctrl+V)";
-                                _state.ToastAccent = Color.FromArgb(255, 48, 209, 88);
-                                _state.ToastIsReminder = false;
-                                _state.ToastActive = true;
-                                _state.ToastExpireMs = ConfigManager.GetTickMs() + 2500;
-                            }
-                            RenderIslandNow();
-                        }
+                        RenderIslandNow();
+                        WindowsSystemHooks.ShowShelfContextMenu(this, _state, actualIdx, PointToScreen(e.Location));
                         return true;
                     }
                     if (e.Button == MouseButtons.Left)
                     {
+                        bool ctrlHeld = (ModifierKeys & Keys.Control) != 0;
                         lock (_state.SyncRoot)
                         {
-                            if ((ModifierKeys & Keys.Control) == 0 && !_state.ShelfFiles[i].Selected)
+                            if (!ctrlHeld && !_state.ShelfFiles[actualIdx].Selected)
                             {
                                 foreach (var f in _state.ShelfFiles) f.Selected = false;
-                                _state.ShelfFiles[i].Selected = true;
+                                _state.ShelfFiles[actualIdx].Selected = true;
                             }
-                            else if ((ModifierKeys & Keys.Control) != 0)
+                            else if (ctrlHeld)
                             {
-                                _state.ShelfFiles[i].Selected = !_state.ShelfFiles[i].Selected;
+                                _state.ShelfFiles[actualIdx].Selected = !_state.ShelfFiles[actualIdx].Selected;
                             }
                         }
                         _shelfCandidateDrag = true;
+                        _shelfPendingOpenIdx = ctrlHeld ? -1 : actualIdx;
                         RenderIslandNow();
                         return true;
                     }
@@ -3570,6 +3595,42 @@ namespace OpenPixel
             state.ShelfFiles.Clear();
             try { Directory.Delete(shelfTmpDir, true); } catch { }
             Check("File Shelf: Enforces 12-file limit in drop order with real FileSize", shelfCapOk);
+
+            // Test Downloads Watcher filter, FIFO eviction (limit=5), real file preservation, and CF_HDROP + Copy DropEffect
+            {
+                string dlTmpDir = Path.Combine(Path.GetTempPath(), "meniq-selftest-dl");
+                Directory.CreateDirectory(dlTmpDir);
+                bool ignoreOk = DownloadsWatcherService.ShouldIgnoreFileName(Path.Combine(dlTmpDir, "movie.crdownload")) &&
+                                DownloadsWatcherService.ShouldIgnoreFileName(Path.Combine(dlTmpDir, "archive.part")) &&
+                                !DownloadsWatcherService.ShouldIgnoreFileName(Path.Combine(dlTmpDir, "report.pdf"));
+                int prevLimit = state.Settings.NotchFileLimit;
+                state.Settings.NotchFileLimit = 5;
+                state.ShelfFiles.Clear();
+                var dlFiles = new List<string>();
+                for (int dIdx = 0; dIdx < 7; ++dIdx)
+                {
+                    string dp = Path.Combine(dlTmpDir, $"dl_{dIdx:D2}.txt");
+                    File.WriteAllText(dp, "payload-" + dIdx);
+                    dlFiles.Add(dp);
+                    WindowsSystemHooks.AddBrowserDownloadToShelf(state, dp);
+                    System.Threading.Thread.Sleep(5);
+                }
+                bool fifoOk = state.ShelfFiles.Count == 5 &&
+                              state.ShelfFiles[0].DisplayName == "dl_06.txt" &&
+                              state.ShelfFiles[4].DisplayName == "dl_02.txt";
+                bool allFilesPreservedBeforeClear = dlFiles.TrueForAll(File.Exists);
+                var dragObj = WindowsSystemHooks.BuildShelfDragDataObject(new[] { dlFiles[6] });
+                bool dragDropEffectOk = dragObj.GetDataPresent(DataFormats.FileDrop) &&
+                                        dragObj.GetData("Preferred DropEffect") is MemoryStream ms &&
+                                        ms.Length >= 4 && BitConverter.ToInt32(ms.ToArray(), 0) == (int)DragDropEffects.Copy;
+                WindowsSystemHooks.ClearShelfFiles(state);
+                bool allFilesPreservedAfterClear = dlFiles.TrueForAll(File.Exists);
+                state.Settings.NotchFileLimit = prevLimit;
+                state.ToastActive = false;
+                try { Directory.Delete(dlTmpDir, true); } catch { }
+                Check("Downloads Shelf: Ignores .crdownload, enforces FIFO=5, preserves disk files, sets CF_HDROP + Copy effect",
+                    ignoreOk && fifoOk && allFilesPreservedBeforeClear && allFilesPreservedAfterClear && dragDropEffectOk);
+            }
 
             // Test Persistent Clipboard Pins, Reminders Scheduler & Launcher Slot Persistence (backing up existing user files)
             string pinsPath = ConfigManager.GetClipboardPinsPath();

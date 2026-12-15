@@ -1695,7 +1695,44 @@ namespace OpenPixel.UI
                             _state.TabBarEnsureVisible = true;
                             NotifyChanged();
                         });
-                        py += 44.0f;
+                        py += 48.0f;
+
+                        Section("DOWNLOADS & FILE SHELF", paneX, ref py, contentTheme);
+                        FlatToggleRow(
+                            "Auto-catch browser downloads in notch",
+                            "Watches your Downloads folder and pops completed files into the Shelf ready to drag (ignores .crdownload/.part temp files).",
+                            paneX, ref py, paneW, s.AutoCatchDownloads, "dl-autocatch", contentTheme, 64.0f, true,
+                            () =>
+                            {
+                                s.AutoCatchDownloads = !s.AutoCatchDownloads;
+                                DownloadsWatcherService.Restart(_state);
+                                NotifyChanged();
+                            });
+
+                        {
+                            int[] limits = { 3, 5, 6, 8, 10, 12, 0 };
+                            string[] limitLabels = { "3", "5", "6", "8", "10", "12", "All" };
+                            int curIdx = Array.IndexOf(limits, s.NotchFileLimit);
+                            if (curIdx < 0) curIdx = 2; // default 6
+                            Segmented(
+                                "Notch file limit (FIFO)",
+                                "When exceeded by new downloads, only the oldest caught download leaves the notch UI — real files stay safe on disk.",
+                                paneX, ref py, paneW, limitLabels, curIdx, "dl-fifo-limit", contentTheme, idx =>
+                                {
+                                    s.NotchFileLimit = limits[idx];
+                                    NotifyChanged();
+                                });
+                        }
+
+                        StoragePathRow("Watched Downloads Folder",
+                            string.IsNullOrWhiteSpace(s.CustomDownloadsWatchDirectory) ? ConfigManager.GetWindowsDownloadsDirectory() : s.CustomDownloadsWatchDirectory,
+                            "dl-watch-dir", paneX, ref py, paneW, contentTheme,
+                            () => PickStorageDirectory("Select Custom Downloads Watch Folder", ConfigManager.GetWindowsDownloadsDirectory(), dir =>
+                            {
+                                s.CustomDownloadsWatchDirectory = dir;
+                                DownloadsWatcherService.Restart(_state);
+                                NotifyChanged();
+                            }));
                         break;
                     }
 

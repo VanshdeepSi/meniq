@@ -261,6 +261,10 @@ namespace OpenPixel.Core
         public string PhoneDropsDirectory { get; set; } = "";
         public string TemplatesDirectory { get; set; } = "";
         public bool DeletePhoneShelfOnClear { get; set; } = true;
+        public bool AutoCatchDownloads { get; set; } = true;
+        public int NotchFileLimit { get; set; } = 6; // 3, 5, 6, 8, 10, 12, or 0 = Unlimited
+        public string CustomDownloadsWatchDirectory { get; set; } = "";
+        public bool AutoCatchScreenshots { get; set; } = true;
         public string MeniqHubUrl { get; set; } = "http://localhost:5173";
         public string SupabaseUrl { get; set; } = "";
         public string SupabaseAnonKey { get; set; } = "";
@@ -977,6 +981,42 @@ namespace OpenPixel.Core
             string dir = Path.Combine(GetAppDataDirectory(), "PhoneShelf");
             try { Directory.CreateDirectory(dir); } catch { }
             return dir;
+        }
+
+        public static string GetTempSnipsDirectory()
+        {
+            string dir = Path.Combine(GetAppDataDirectory(), "TempSnips");
+            try { Directory.CreateDirectory(dir); } catch { }
+            return dir;
+        }
+
+        [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int SHGetKnownFolderPath(ref Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr ppszPath);
+
+        public static string GetWindowsDownloadsDirectory()
+        {
+            try
+            {
+                Guid downloadsId = new("374DE290-123F-4565-9164-39C4925E467B");
+                int hr = SHGetKnownFolderPath(ref downloadsId, 0, IntPtr.Zero, out IntPtr pPath);
+                if (hr == 0 && pPath != IntPtr.Zero)
+                {
+                    try
+                    {
+                        string res = System.Runtime.InteropServices.Marshal.PtrToStringUni(pPath);
+                        if (!string.IsNullOrWhiteSpace(res) && Directory.Exists(res))
+                            return res;
+                    }
+                    finally
+                    {
+                        System.Runtime.InteropServices.Marshal.FreeCoTaskMem(pPath);
+                    }
+                }
+            }
+            catch { }
+            string fallback = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            try { Directory.CreateDirectory(fallback); } catch { }
+            return fallback;
         }
 
         public static void ApplyUriProtocolRegistration()

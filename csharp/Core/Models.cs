@@ -950,7 +950,9 @@ namespace OpenPixel.Core
     public enum ShelfItemOrigin
     {
         LocalPcReference = 0,
-        PhoneUpload = 1
+        PhoneUpload = 1,
+        BrowserDownload = 2,
+        ScreenshotSnip = 3
     }
 
     public sealed class ShelfFileItem
@@ -962,6 +964,7 @@ namespace OpenPixel.Core
         public bool IsImage { get; set; }
         public bool Selected { get; set; }
         public ShelfItemOrigin Origin { get; set; } = ShelfItemOrigin.LocalPcReference;
+        public long AddedUtcMs { get; set; }
     }
 
     public sealed class ClipboardEntry

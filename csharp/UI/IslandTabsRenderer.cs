@@ -23,6 +23,7 @@ namespace OpenPixel.UI
         private static List<string> _recentCaptures = new();
         private static int _calendarMonthOffset = 0; // 0 = real current month (DateTime.Today)
         private static int _shelfPageOffset = 0;
+        public static int ShelfPageOffset => _shelfPageOffset;
         private static bool _phoneHudShowQr = false;
         private static int _lastPhoneConnectedCount = 0;
         private static ClipboardEntry? _clipCopiedEntry;
@@ -2872,6 +2873,18 @@ namespace OpenPixel.UI
                                 DrawShelfThumb(r, tile, ext);
                             }
 
+                            // Origin indicator chip (Download / Phone / Snip)
+                            if (f.Origin == ShelfItemOrigin.BrowserDownload || f.Origin == ShelfItemOrigin.PhoneUpload || f.Origin == ShelfItemOrigin.ScreenshotSnip)
+                            {
+                                string badgeGlyph = f.Origin == ShelfItemOrigin.BrowserDownload ? "\u2193" : (f.Origin == ShelfItemOrigin.ScreenshotSnip ? "\u2702" : "\uD83D\uDCF1");
+                                Color badgeBg = f.Origin == ShelfItemOrigin.BrowserDownload
+                                    ? Color.FromArgb(220, 38, 168, 224)
+                                    : (f.Origin == ShelfItemOrigin.ScreenshotSnip ? Color.FromArgb(220, 148, 92, 246) : Color.FromArgb(220, 48, 209, 88));
+                                var obRect = new RectangleF(tile.X + 2.0f, tile.Y + 2.0f, 16.0f, 16.0f);
+                                r.FillCircle(obRect.X + 8.0f, obRect.Y + 8.0f, 7.5f, badgeBg);
+                                r.DrawTextStr(badgeGlyph, obRect, 8.6f, true, Color.White, hAlign: StringAlignment.Center);
+                            }
+
                             // Hover remove & Save Copy buttons on tile
                             if (fHov > 0.25f)
                             {
@@ -2881,7 +2894,7 @@ namespace OpenPixel.UI
                                 int rmIdx = fileIdx;
                                 r.AddHitRegion($"shelf-rm-{i}", rmRect, () => WindowsSystemHooks.RemoveShelfFileAt(state, rmIdx));
 
-                                if (f.Origin == ShelfItemOrigin.PhoneUpload)
+                                if (f.Origin == ShelfItemOrigin.PhoneUpload || f.Origin == ShelfItemOrigin.ScreenshotSnip)
                                 {
                                     var saveRect = new RectangleF(tile.X - 4.0f, tile.Bottom - 16.0f, 42.0f, 18.0f);
                                     r.FillRoundedRect(saveRect, 9.0f, Color.FromArgb(232, 34, 150, 96));
