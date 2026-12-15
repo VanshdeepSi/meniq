@@ -1731,7 +1731,15 @@ namespace OpenPixel.UI
                 {
                     _hoverPopup?.HidePopup();
                     _dwmBacking.HideBacking();
-                    if (Visible) Hide();
+                    Rectangle mon = TargetMonitor().Bounds;
+                    int ny = mon.Bottom + 4;
+                    if (_lastWinY != ny)
+                    {
+                        _lastWinY = ny;
+                        if (!Visible) Show();
+                        Win32Layered.SetWindowPos(Handle, IntPtr.Zero, _lastWinX, ny, 0, 0,
+                            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOREDRAW);
+                    }
                 }
                 else
                 {
@@ -2078,7 +2086,7 @@ namespace OpenPixel.UI
             bool popupBlockingHide = AnyTaskbarPopupOpen() || _draggingPinActive;
             bool insideKeepZone = startupConfirming ||
                                   popupBlockingHide ||
-                                  (Visible && Bounds.Contains(pt)) ||
+                                  (_hideSlide01 < 0.95f && Visible && Bounds.Contains(pt)) ||
                                   (pt.Y >= mon.Bottom - (BarHeight + 18) && pt.X >= Left - 12 && pt.X <= Right + 12) ||
                                   nowMs < _keyWakeUntilMs;
 

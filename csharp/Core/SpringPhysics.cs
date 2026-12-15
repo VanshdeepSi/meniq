@@ -77,9 +77,9 @@ namespace OpenPixel.Core
             }
         }
 
-        public bool IsSettled(float eps = 0.03f)
+        public bool IsSettled(float eps = 0.001f)
         {
-            return MathF.Abs(Target - Value) <= eps && MathF.Abs(Velocity) <= eps;
+            return MathF.Abs(Target - Value) < eps && MathF.Abs(Velocity) < eps;
         }
 
         // The hero demo's own "ease": v += (target - v) * (1 - e^(-dt * rate)).
@@ -93,7 +93,7 @@ namespace OpenPixel.Core
             }
             float dt = Math.Clamp(elapsedSec * speedMultiplier, 0.0f, 0.05f);
             Value += (Target - Value) * (1.0f - MathF.Exp(-dt * rate));
-            if (MathF.Abs(Target - Value) < 0.004f)
+            if (MathF.Abs(Target - Value) < 0.001f)
             {
                 Value = Target;
                 Velocity = 0.0f;

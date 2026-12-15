@@ -270,7 +270,12 @@ namespace OpenPixel
                 try { DiscordService.AutoConnectIfConfigured(_state); } catch { }
             });
 
-            AutoUpdater.CleanupAnyStagedUpdates();
+            if (Environment.GetCommandLineArgs().Any(a => a.Equals("--updated", StringComparison.OrdinalIgnoreCase)))
+                AutoUpdater.ShowInstalledUpdateNotice(_state);
+            AutoUpdater.StartBackgroundLoop(_state, WindowsSystemHooks.RequestUiWake, () =>
+            {
+                try { BeginInvoke(new Action(Application.Exit)); } catch { }
+            });
 
             _animTimer = new System.Windows.Forms.Timer { Interval = 16 };
             _animTimer.Tick += (_, _) => StepSpringsAndRender();
@@ -864,13 +869,6 @@ namespace OpenPixel
                 _state.IslandOpen = false;
                 _state.OpenSpring.SetTarget(0.0f, _state.Settings.ReduceMotion);
                 _state.FadeSpring.SetTarget(0.0f, _state.Settings.ReduceMotion);
-                // When collapsing over another app with auto-hide/slim-strip active, go directly
-                // into the idle state instead of flashing the intermediate normal/voice pill first.
-                bool slimOverApps = _state.Settings.NotchAutoHide;
-                if (slimOverApps && _state.IsForegroundMaximized && !_state.ToastActive && !_state.IsFullscreenGameActive)
-                {
-                    _state.SlimIdleSpring.Snap(100.0f);
-                }
             }
             StartAnimTimer();
             StepSpringsAndRender();

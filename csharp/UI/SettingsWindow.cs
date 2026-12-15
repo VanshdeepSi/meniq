@@ -2886,7 +2886,7 @@ namespace OpenPixel.UI
                         cy += 62.0f;
                         _renderer.DrawTextStr("meniq for Windows 10 & 11", new RectangleF(paneX + 16, cy, paneW - 32, 24), 13.0f, true, contentTheme.TextPrimary);
                         cy += 26.0f;
-                        _renderer.DrawTextStr("Zero accounts, zero telemetry, zero ads. Inter typeface by Rasmus Andersson (OFL).\nPrivate Personal Suite Edition (OTA auto-updates disabled).", new RectangleF(paneX + 16, cy, paneW - 32, 44), 10.5f, false, contentTheme.TextMuted, noWrap: false);
+                        _renderer.DrawTextStr("Zero accounts, zero telemetry, zero ads. Inter typeface by Rasmus Andersson (OFL).\nUpdates directly from VanshdeepSi/meniq GitHub Releases.", new RectangleF(paneX + 16, cy, paneW - 32, 44), 10.5f, false, contentTheme.TextMuted, noWrap: false);
                         cy += 56.0f;
                         AccentButton("Save diagnostic report", paneX + 16, cy, 200, contentTheme, () =>
                         {
@@ -2899,13 +2899,32 @@ namespace OpenPixel.UI
                         }
                         py += aboutH + 16.0f;
 
-                        Section("ABOUT THIS BUILD", paneX, ref py, contentTheme);
-                        float supportH = 66.0f;
-                        Card(py, supportH, paneX, paneW, cardBg2, hairline);
-                        _renderer.DrawTextStr(
-                            "meniq Private Build — 100% local, zero telemetry, OTA auto-updates permanently disabled.\nTemporary Phone Shelf drops clean up automatically on Clear.",
-                            new RectangleF(paneX + 16, py + 14, paneW - 32, 40), 10.0f, false, contentTheme.TextMuted, noWrap: false);
-                        py += supportH + 12.0f;
+                        Section("UPDATES (GITHUB RELEASES)", paneX, ref py, contentTheme);
+                        float updH = 152.0f;
+                        Card(py, updH, paneX, paneW, cardBg2, hairline);
+                        float uy = py + 12.0f;
+                        ToggleRow("Check for updates automatically", "Queries VanshdeepSi/meniq every 6 hours", paneX + 16, ref uy, paneW - 32,
+                            s.AutoCheckUpdates, "upd-autocheck", contentTheme, () => { s.AutoCheckUpdates = !s.AutoCheckUpdates; NotifyChanged(); });
+                        ToggleRow("Install updates automatically", "Restarts cleanly when a verified release finishes downloading", paneX + 16, ref uy, paneW - 32,
+                            s.AutoInstallUpdates, "upd-autoinstall", contentTheme, () => { s.AutoInstallUpdates = !s.AutoInstallUpdates; NotifyChanged(); });
+                        uy += 6.0f;
+                        string updBtnLabel = AutoUpdater.HasStagedUpdate
+                            ? $"Install v{AutoUpdater.AvailableVersion} & Restart"
+                            : (AutoUpdater.IsChecking ? "Checking…" : "Check Now");
+                        AccentButton(updBtnLabel, paneX + 16, uy, 210, contentTheme, () =>
+                        {
+                            if (AutoUpdater.HasStagedUpdate)
+                                AutoUpdater.ApplyStagedUpdateAndRestart(() => { try { Application.Exit(); } catch { } });
+                            else
+                                _ = AutoUpdater.CheckAndDownloadAsync(_state, WindowsSystemHooks.RequestUiWake,
+                                    () => { try { Application.Exit(); } catch { } },
+                                    autoApply: s.AutoInstallUpdates, manualCheck: true);
+                        });
+                        if (!string.IsNullOrEmpty(AutoUpdater.StatusMessage))
+                        {
+                            _renderer.DrawTextStr(AutoUpdater.StatusMessage, new RectangleF(paneX + 240, uy + 8, paneW - 256, 20), 10.0f, false, contentTheme.TextMuted);
+                        }
+                        py += updH + 12.0f;
                         break;
                     }
                 }

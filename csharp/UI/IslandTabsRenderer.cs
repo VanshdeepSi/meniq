@@ -234,7 +234,7 @@ namespace OpenPixel.UI
                 : 0.0f;
             if (hoverBloom01 > 0.005f)
             {
-                targetPillW += 12.0f * hoverBloom01;
+                targetPillW += 14.0f * hoverBloom01;
                 targetPillH += 1.5f * hoverBloom01;
             }
 

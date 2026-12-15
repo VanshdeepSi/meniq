@@ -19,13 +19,14 @@ namespace OpenPixel.UI
     // ========================================================================
     public sealed class RadialFileConverterForm : Form
     {
-        private const int LogicalSize = 360;
+        private const int LogicalSize = 376;
         private readonly GlobalAppState _state;
         private readonly LiquidGlassRenderer _renderer = new();
         private readonly System.Windows.Forms.Timer _timer = new() { Interval = 12 };
 
         private float _dpiScale = 1.0f;
         private string _sourcePath = "";
+        private string[] _sourcePaths = Array.Empty<string>();
         private string _fileCategory = "";
         private string[] _formats = Array.Empty<string>();
         private int _hoveredIndex = -1;
@@ -73,13 +74,19 @@ namespace OpenPixel.UI
         }
 
         public void ShowForFile(string filePath, bool demoPreview = false)
+            => ShowForFiles(string.IsNullOrWhiteSpace(filePath) ? Array.Empty<string>() : new[] { filePath }, demoPreview);
+
+        public void ShowForFiles(string[] filePaths, bool demoPreview = false)
         {
-            _sourcePath = filePath ?? "";
+            _sourcePaths = filePaths ?? Array.Empty<string>();
+            _sourcePath = _sourcePaths.Length > 0 ? _sourcePaths[0] : "";
             _isDemoPreview = demoPreview;
-            _fileCategory = demoPreview ? "Image" : FileConversionService.GetFileCategory(_sourcePath);
+            _fileCategory = demoPreview
+                ? "Image"
+                : (_sourcePaths.Length > 1 ? $"{_sourcePaths.Length} FILES" : FileConversionService.GetFileCategory(_sourcePath));
             _formats = demoPreview
-                ? new[] { "PNG", "JPG", "JPEG", "ICO", "WEBP", "BMP" }
-                : FileConversionService.FormatsFor(_sourcePath);
+                ? new[] { "PNG", "JPG", "WEBP", "ICO", "BMP", "PDF" }
+                : FileConversionService.FormatsFor(_sourcePaths);
             if (_formats.Length == 0) return;
 
             _wedgePop = new float[_formats.Length];
@@ -104,6 +111,7 @@ namespace OpenPixel.UI
         {
             if (!Visible) return;
             int pick = _hoveredIndex;
+            string[] srcs = _sourcePaths;
             string src = _sourcePath;
             string fmt = (pick >= 0 && pick < _formats.Length) ? _formats[pick] : "";
             bool demo = _isDemoPreview;
@@ -127,7 +135,10 @@ namespace OpenPixel.UI
                 }
                 else
                 {
-                    FileConversionService.ConvertFromRadial(_state, src, fmt);
+                    if (srcs.Length > 1)
+                        FileConversionService.ConvertFromRadialMulti(_state, srcs, fmt);
+                    else
+                        FileConversionService.ConvertFromRadial(_state, src, fmt);
                 }
             }
         }
@@ -209,7 +220,7 @@ namespace OpenPixel.UI
             float ly = pt.Y / _dpiScale;
             float cx = LogicalSize * 0.5f;
             float cy = LogicalSize * 0.5f;
-            _hoveredIndex = RustNativeBridge.RadialHitTest(lx - cx, ly - cy, 46.0f, 175.0f, _formats.Length);
+            _hoveredIndex = RustNativeBridge.RadialHitTest(lx - cx, ly - cy, 56.0f, 180.0f, _formats.Length);
         }
 
         private void StepAndRender()
@@ -234,23 +245,23 @@ namespace OpenPixel.UI
             _renderer.GlassLegibilityShadow = isGlass && !theme.IsLight;
             float cx = LogicalSize * 0.5f;
             float cy = LogicalSize * 0.5f;
-            float scale = 0.72f + 0.28f * _openAnim;
+            float scale = 0.84f + 0.16f * _openAnim;
 
             g.TranslateTransform(cx, cy);
             g.ScaleTransform(scale, scale);
 
-            float outerR = 144.0f;
-            float innerR = 54.0f;
+            float outerR = 156.0f;
+            float innerR = 62.0f;
             int n = Math.Max(1, _formats.Length);
             // Wheel doesn't have to be full: <=4 options form a clean top fan instead of giant half-pies!
             float sliceSpan = n <= 4 ? Math.Min(78.0f, 360.0f / n) : (360.0f / n);
             float totalArc = sliceSpan * n;
             float startBaseDeg = -90.0f - totalArc * 0.5f;
-            const float gapDeg = 3.2f;
+            const float gapDeg = 3.6f;
 
-            // Theme-matched base colors (Glass = frosted blur, Lavender = Lavender, Rose = Rose, PureWhite = white, etc.)
+            // Theme-matched base colors (Glass = frosted dark #161920, Lavender = Lavender, Rose = Rose, PureWhite = white, etc.)
             Color baseFill = isGlass
-                ? (surface == SurfaceTheme.CandyGlass ? Color.FromArgb(196, 46, 18, 42) : Color.FromArgb(182, 18, 20, 26))
+                ? (surface == SurfaceTheme.CandyGlass ? Color.FromArgb(204, 46, 18, 42) : Color.FromArgb(224, 22, 25, 32))
                 : Color.FromArgb(242, theme.Fill.R, theme.Fill.G, theme.Fill.B);
             Color baseEdge = isGlass
                 ? Color.FromArgb(72, 255, 255, 255)
@@ -304,7 +315,10 @@ namespace OpenPixel.UI
                 float lx = MathF.Cos(midRad) * labelR;
                 float ly = MathF.Sin(midRad) * labelR;
                 string rawFmt = _formats[i];
-                string label = rawFmt.Equals("UNZIP", StringComparison.OrdinalIgnoreCase) ? "UNZIP" : "." + rawFmt.ToLowerInvariant();
+                string label = rawFmt.Equals("UNZIP", StringComparison.OrdinalIgnoreCase) ? "UNZIP"
+                    : rawFmt.Equals("EXTRACT", StringComparison.OrdinalIgnoreCase) ? "EXTRACT"
+                    : rawFmt.Equals("ZIP", StringComparison.OrdinalIgnoreCase) ? ".zip"
+                    : "." + rawFmt.ToLowerInvariant();
                 Color textCol = pop > 0.4f ? ThemeSpec.AdaptiveInkForBackground(theme.Accent) : baseText;
                 _renderer.DrawTextStr(label, new RectangleF(lx - 34, ly - 12, 68, 24), pop > 0.3f ? 12.2f : 11.0f,
                     true, textCol, mono: true, hAlign: StringAlignment.Center);
@@ -336,11 +350,14 @@ namespace OpenPixel.UI
 
             if (_hoveredIndex >= 0 && _hoveredIndex < _formats.Length)
             {
-                string fLabel = _formats[_hoveredIndex].Equals("UNZIP", StringComparison.OrdinalIgnoreCase)
-                    ? "UNZIP"
-                    : "→ ." + _formats[_hoveredIndex].ToLowerInvariant();
-                _renderer.DrawTextStr("CONVERT", new RectangleF(-44, -20, 88, 14), 7.6f, true, theme.Accent, mono: true, hAlign: StringAlignment.Center);
-                _renderer.DrawTextStr(fLabel, new RectangleF(-44, -4, 88, 22), 12.0f, true, baseText, mono: true, hAlign: StringAlignment.Center);
+                string srcExt = _isDemoPreview
+                    ? "PNG"
+                    : (_sourcePaths.Length > 1 ? $"{_sourcePaths.Length}×" : Path.GetExtension(_sourcePath).TrimStart('.').ToUpperInvariant());
+                if (string.IsNullOrEmpty(srcExt)) srcExt = "FILE";
+                string dstFmt = _formats[_hoveredIndex].ToUpperInvariant();
+                _renderer.DrawTextStr("CONVERT", new RectangleF(-52, -22, 104, 14), 7.6f, true, theme.Accent, mono: true, hAlign: StringAlignment.Center);
+                _renderer.DrawTextStr($"{srcExt} → {dstFmt}", new RectangleF(-54, -5, 108, 22), 10.6f, true, baseText, mono: true, hAlign: StringAlignment.Center);
+                _renderer.DrawTextStr("Release / Click", new RectangleF(-52, 14, 104, 14), 7.0f, false, theme.TextMuted, hAlign: StringAlignment.Center);
             }
             else
             {
@@ -512,9 +529,9 @@ namespace OpenPixel.UI
                                 _holdingTrigger = true;
                                 MarshalToUi(() =>
                                 {
-                                    string selected = FileConversionService.TryGetExplorerSelectedFile();
-                                    if (!string.IsNullOrEmpty(selected) && !string.IsNullOrEmpty(FileConversionService.GetFileCategory(selected)))
-                                        _wheel.ShowForFile(selected);
+                                    string[] selected = FileConversionService.TryGetExplorerSelectedFiles();
+                                    if (selected.Length > 1 || (selected.Length == 1 && !string.IsNullOrEmpty(FileConversionService.GetFileCategory(selected[0]))))
+                                        _wheel.ShowForFiles(selected);
                                 });
                             }
                             else if (isUp && _holdingTrigger)

@@ -1148,27 +1148,8 @@ half4 main(float2 fragCoord) {
                 _lastRenderedPrintVersion = curPrintVer;
                 if (sceneChanged) _lastHash = 0;
 
-                bool selfCapturable = !OpenPixel.Services.WindowsSystemHooks.ShouldExcludeFromCapture(OpenPixel.Core.GlobalAppState.Instance);
-                ulong hash;
-                if (selfCapturable)
-                {
-                    // WDA_NONE (visible in screenshots/OBS/Discord): capture live window behind screenRect
-                    // (e.g. Opera/Chrome/VS Code) over clean wallpaper — exact 1:1 alignment, zero self-capture!
-                    IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
-                    if (screenDc == IntPtr.Zero) return false;
-                    try
-                    {
-                        if (!EnsureCaptureBuffer(screenDc, capW, capH)) return false;
-                        TryCaptureLiveBehindToCapBits(screenRect, capW, capH, isPinkTint);
-                        hash = ComputeCapHashAndLuminance(capW, capH);
-                    }
-                    finally { Win32Layered.ReleaseDC(IntPtr.Zero, screenDc); }
-                }
-                else
-                {
-                    if (!CaptureBackdropZeroCopy(screenRect, capW, capH, isPinkTint, out hash))
-                        return false;
-                }
+                if (!CaptureBackdropZeroCopy(screenRect, capW, capH, isPinkTint, out ulong hash))
+                    return false;
 
                 bool cacheHit = (hash == _lastHash &&
                                  capW == _lastW &&
@@ -1196,7 +1177,7 @@ half4 main(float2 fragCoord) {
                         _outputBitmap = new Bitmap(capW, capH, PixelFormat.Format32bppPArgb);
                     }
 
-                    float sigma = safeBlur <= 0.35f ? 0.0f : Math.Clamp(safeBlur * 0.45f, 0.3f, 20.0f);
+                    float sigma = safeBlur <= 0.35f ? 0.0f : Math.Clamp(safeBlur * 0.75f, 0.3f, 30.0f);
                     BitmapData bd = _outputBitmap.LockBits(new Rectangle(0, 0, capW, capH), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
                     try
                     {
@@ -1364,32 +1345,7 @@ half4 main(float2 fragCoord) {
                 int capH = Math.Clamp((int)MathF.Round(targetZone.Height * 0.65f), 24, 720);
                 int totalPixels = capW * capH;
 
-                bool notchSelfCapturable = !OpenPixel.Services.WindowsSystemHooks.ShouldExcludeFromCapture(OpenPixel.Core.GlobalAppState.Instance);
-                ulong hash;
-                if (notchSelfCapturable)
-                {
-                    // WDA_NONE (visible in screenshots/OBS/Discord): capture the REAL live window behind targetZone
-                    // (Opera, Chrome, VS Code, etc.) on top of clean wallpaper — exact 1:1 alignment, zero self-capture!
-                    IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
-                    if (screenDc == IntPtr.Zero) return false;
-                    try
-                    {
-                        if (!EnsureCaptureBuffer(screenDc, capW, capH)) return false;
-                        if (!TryCaptureLiveBehindToCapBits(targetZone, capW, capH, surfaceTheme == SurfaceTheme.CandyGlass, screenRect))
-                        {
-                            // A real window is behind the notch but momentarily unavailable: reuse cached zone to prevent wallpaper flash!
-                            if (_zoneBitmap != null)
-                            {
-                                DrawZoneSlice(targetGraphics, screenRect, dipX, dipY, dipW, dipH);
-                                return true;
-                            }
-                            return false;
-                        }
-                        hash = ComputeCapHashAndLuminance(capW, capH);
-                    }
-                    finally { Win32Layered.ReleaseDC(IntPtr.Zero, screenDc); }
-                }
-                else if (!CaptureBackdropZeroCopy(targetZone, capW, capH, surfaceTheme == SurfaceTheme.CandyGlass, out hash))
+                if (!CaptureBackdropZeroCopy(targetZone, capW, capH, surfaceTheme == SurfaceTheme.CandyGlass, out ulong hash))
                 {
                     // Never flash black: reuse last valid zone bitmap if capture momentarily fails
                     if (_zoneBitmap != null)
@@ -1439,10 +1395,8 @@ half4 main(float2 fragCoord) {
                     float sigma = safeBlur <= 0.35f
                         ? 0.0f
                         : (surfaceTheme == SurfaceTheme.Acrylic
-                            ? Math.Clamp(safeBlur * 0.65f, 0.4f, 26.0f)
-                            : (surfaceTheme == SurfaceTheme.CandyGlass
-                                ? Math.Clamp(safeBlur * 0.54f, 0.3f, 22.0f)
-                                : Math.Clamp(safeBlur * 0.48f, 0.25f, 20.0f)));
+                            ? Math.Clamp(safeBlur * 0.75f, 0.4f, 30.0f)
+                            : Math.Clamp(safeBlur * 0.72f, 0.3f, 30.0f));
 
                     var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
                     SKImage blurImg = null;

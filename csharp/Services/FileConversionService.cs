@@ -21,14 +21,14 @@ namespace OpenPixel.Services
     // - PDF: PNG, JPG via Windows.Data.Pdf
     public static class FileConversionService
     {
-        public static readonly string[] ImageFormats = { "PNG", "JPG", "JPEG", "ICO", "WEBP", "BMP" };
+        public static readonly string[] ImageFormats = { "PNG", "JPG", "JPEG", "ICO", "WEBP", "BMP", "PDF" };
         public static readonly string[] VideoFormats = { "MP4", "MKV", "WEBM", "MOV", "GIF", "MP3" };
         public static readonly string[] AudioFormats = { "MP3", "WAV", "FLAC", "OGG", "M4A" };
         public static readonly string[] Formats = ImageFormats;
 
         private static readonly HashSet<string> ImageExts = new(StringComparer.OrdinalIgnoreCase)
         {
-            ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".ico", ".tif", ".tiff"
+            ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".ico", ".tif", ".tiff", ".heic", ".heif"
         };
 
         private static readonly HashSet<string> VideoExts = new(StringComparer.OrdinalIgnoreCase)
@@ -69,7 +69,7 @@ namespace OpenPixel.Services
                 "Video" => VideoFormats,
                 "Audio" => AudioFormats,
                 "PDF" => new[] { "PNG", "JPG" },
-                "Archive" => new[] { "UNZIP" },
+                "Archive" => new[] { "EXTRACT", "UNZIP" },
                 "Text" => ext switch
                 {
                     "json" => new[] { "TXT", "CSV", "XML", "YAML" },
@@ -86,6 +86,24 @@ namespace OpenPixel.Services
             };
             var filtered = pool.Where(f => !f.Equals(ext, StringComparison.OrdinalIgnoreCase)).ToArray();
             return filtered.Length > 0 ? filtered : pool;
+        }
+
+        public static string[] FormatsFor(string[] sources)
+        {
+            if (sources == null || sources.Length == 0) return ImageFormats;
+            if (sources.Length == 1) return FormatsFor(sources[0]);
+            bool allImages = sources.All(s => GetFileCategory(s) == "Image");
+            if (allImages) return new[] { "PDF", "ZIP", "PNG", "JPG", "WEBP" };
+            return new[] { "ZIP" };
+        }
+
+        private static string FallbackConvertedFolder()
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Downloads", "meniq", "Converted");
+            try { Directory.CreateDirectory(dir); } catch { }
+            return dir;
         }
 
         public static string DefaultOutputFolder(GlobalAppState state, string sourcePath = null)
@@ -107,34 +125,32 @@ namespace OpenPixel.Services
 
         public static void ConvertFromRadial(GlobalAppState state, string sourcePath, string format)
         {
-            if (state == null || string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)) return;
-            string folder = DefaultOutputFolder(state, sourcePath);
+            if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)) return;
+            ConvertFromRadialMulti(state, new[] { sourcePath }, format);
+        }
+
+        public static void ConvertFromRadialMulti(GlobalAppState state, string[] sources, string format)
+        {
+            if (state == null || sources == null || sources.Length == 0) return;
+            var valid = sources.Where(s => !string.IsNullOrWhiteSpace(s) && File.Exists(s)).ToArray();
+            if (valid.Length == 0) return;
+
+            string primary = valid[0];
+            string folder = DefaultOutputFolder(state, primary);
             int quality = Math.Clamp(state.Settings.FileConversionQuality, 1, 100);
             int maxDim = Math.Max(0, state.Settings.FileConversionMaxDimension);
-            string fileName = Path.GetFileName(sourcePath);
+            string labelName = valid.Length == 1 ? Path.GetFileName(primary) : $"{valid.Length} files";
 
-            ShowToast(state, "Converting file", $"{fileName} → .{format.ToLowerInvariant()}", Color.FromArgb(255, 88, 166, 255));
+            ShowToast(state, "Converting file", $"{labelName} → {format}", Color.FromArgb(255, 88, 166, 255));
 
             _ = Task.Run(async () =>
             {
                 try
                 {
-                    string cat = GetFileCategory(sourcePath);
-                    string output;
-                    if (cat == "Video" || cat == "Audio")
-                        output = await ConvertVideoAsync(sourcePath, format, folder).ConfigureAwait(false);
-                    else if (cat == "Text")
-                        output = ConvertTextOrData(sourcePath, format, folder);
-                    else if (cat == "Archive")
-                        output = ExtractZipArchive(sourcePath, folder);
-                    else if (cat == "PDF")
-                        output = await ConvertPdfAsync(state, sourcePath, format, folder, quality, maxDim).ConfigureAwait(false);
-                    else
-                        output = ConvertImage(sourcePath, format, folder, quality, maxDim);
-
+                    string output = await ExecuteRadialConvertAsync(state, valid, format, folder, quality, maxDim).ConfigureAwait(false);
                     lock (state.SyncRoot)
                     {
-                        state.Conversion.SourcePath = sourcePath;
+                        state.Conversion.SourcePath = primary;
                         state.Conversion.TargetFormat = format;
                         state.Conversion.LastOutputPath = output;
                         state.Conversion.Error = "";
@@ -142,15 +158,66 @@ namespace OpenPixel.Services
                     }
                     ShowToast(state, "Conversion complete", Path.GetFileName(output), Color.FromArgb(255, 48, 209, 88));
                 }
+                catch (UnauthorizedAccessException)
+                {
+                    try
+                    {
+                        string safeFolder = FallbackConvertedFolder();
+                        string output = await ExecuteRadialConvertAsync(state, valid, format, safeFolder, quality, maxDim).ConfigureAwait(false);
+                        lock (state.SyncRoot)
+                        {
+                            state.Conversion.SourcePath = primary;
+                            state.Conversion.TargetFormat = format;
+                            state.Conversion.LastOutputPath = output;
+                            state.Conversion.Error = "";
+                            state.Conversion.Status = "Saved to Downloads\\meniq\\Converted";
+                        }
+                        ShowToast(state, "Saved to Converted folder", Path.GetFileName(output), Color.FromArgb(255, 48, 209, 88));
+                    }
+                    catch (Exception ex2)
+                    {
+                        lock (state.SyncRoot) { state.Conversion.Error = ex2.Message; }
+                        ShowToast(state, "Conversion failed", ex2.Message, Color.FromArgb(255, 255, 69, 58));
+                    }
+                }
                 catch (Exception ex)
                 {
-                    lock (state.SyncRoot)
-                    {
-                        state.Conversion.Error = ex.Message;
-                    }
+                    lock (state.SyncRoot) { state.Conversion.Error = ex.Message; }
                     ShowToast(state, "Conversion failed", ex.Message, Color.FromArgb(255, 255, 69, 58));
                 }
             });
+        }
+
+        private static async Task<string> ExecuteRadialConvertAsync(
+            GlobalAppState state, string[] valid, string format, string folder, int quality, int maxDim)
+        {
+            string fmt = (format ?? "").Trim().ToUpperInvariant();
+            if (fmt == "ZIP")
+                return CreateZipArchive(valid, folder);
+            if (fmt == "PDF" && valid.All(s => GetFileCategory(s) == "Image"))
+                return ConvertImagesToPdf(valid, folder, maxDim);
+
+            if (valid.Length > 1)
+            {
+                string lastOut = "";
+                foreach (string src in valid)
+                    lastOut = ConvertImage(src, fmt, folder, quality, maxDim);
+                return lastOut;
+            }
+
+            string sourcePath = valid[0];
+            string cat = GetFileCategory(sourcePath);
+            if (cat == "Video" || cat == "Audio")
+                return await ConvertVideoAsync(state, sourcePath, fmt, folder).ConfigureAwait(false);
+            if (cat == "Text")
+                return ConvertTextOrData(sourcePath, fmt, folder);
+            if (cat == "Archive")
+                return fmt == "EXTRACT"
+                    ? ExtractZipHere(sourcePath, folder)
+                    : ExtractZipArchive(sourcePath, folder);
+            if (cat == "PDF")
+                return await ConvertPdfAsync(state, sourcePath, fmt, folder, quality, maxDim).ConfigureAwait(false);
+            return ConvertImage(sourcePath, fmt, folder, quality, maxDim);
         }
 
         private static void ShowToast(GlobalAppState state, string title, string sub, Color accent)
@@ -178,6 +245,8 @@ namespace OpenPixel.Services
                     string candidate = Path.Combine(dir.Trim(), "ffmpeg.exe");
                     if (File.Exists(candidate)) return candidate;
                 }
+                string localBin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "meniq", "bin", "ffmpeg.exe");
+                if (File.Exists(localBin)) return localBin;
                 string localTool = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "meniq", "tools", "ffmpeg.exe");
                 if (File.Exists(localTool)) return localTool;
                 string wingetLinks = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WinGet", "Links", "ffmpeg.exe");
@@ -187,11 +256,53 @@ namespace OpenPixel.Services
             return "";
         }
 
-        public static async Task<string> ConvertVideoAsync(string source, string format, string outputFolder)
+        public static async Task<string> EnsureFfmpegAsync(GlobalAppState state)
         {
-            string ffmpeg = FindFfmpeg();
+            string existing = FindFfmpeg();
+            if (!string.IsNullOrEmpty(existing)) return existing;
+
+            string binDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "meniq", "bin");
+            Directory.CreateDirectory(binDir);
+            string targetExe = Path.Combine(binDir, "ffmpeg.exe");
+            if (File.Exists(targetExe)) return targetExe;
+
+            if (state != null)
+                ShowToast(state, "Downloading FFmpeg…", "One-time setup for video/audio conversion", Color.FromArgb(255, 88, 166, 255));
+
+            string tempZip = Path.Combine(Path.GetTempPath(), "meniq-ffmpeg-" + Guid.NewGuid().ToString("N") + ".zip");
+            try
+            {
+                using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+                http.DefaultRequestHeaders.UserAgent.ParseAdd("meniq/1.0");
+                using var resp = await http.GetAsync("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip", System.Net.Http.HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+                resp.EnsureSuccessStatusCode();
+                await using (var fs = File.Create(tempZip))
+                    await resp.Content.CopyToAsync(fs).ConfigureAwait(false);
+
+                using var arc = System.IO.Compression.ZipFile.OpenRead(tempZip);
+                var entry = arc.Entries.FirstOrDefault(e => e.Name.Equals("ffmpeg.exe", StringComparison.OrdinalIgnoreCase));
+                if (entry == null) throw new InvalidOperationException("ffmpeg.exe not found in archive.");
+                string tmpExe = targetExe + ".tmp";
+                await using (var es = entry.Open())
+                await using (var outFs = File.Create(tmpExe))
+                    await es.CopyToAsync(outFs).ConfigureAwait(false);
+                File.Move(tmpExe, targetExe, overwrite: true);
+                return targetExe;
+            }
+            finally
+            {
+                try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
+            }
+        }
+
+        public static Task<string> ConvertVideoAsync(string source, string format, string outputFolder)
+            => ConvertVideoAsync(null, source, format, outputFolder);
+
+        public static async Task<string> ConvertVideoAsync(GlobalAppState state, string source, string format, string outputFolder)
+        {
+            string ffmpeg = await EnsureFfmpegAsync(state).ConfigureAwait(false);
             if (string.IsNullOrEmpty(ffmpeg))
-                throw new InvalidOperationException("FFmpeg not found. Install it with: winget install Gyan.FFmpeg");
+                throw new InvalidOperationException("FFmpeg not found.");
 
             Directory.CreateDirectory(outputFolder);
             string fmt = (format ?? "mp4").Trim().ToLowerInvariant();
@@ -227,6 +338,72 @@ namespace OpenPixel.Services
             if (proc.ExitCode != 0 || !File.Exists(output))
                 throw new InvalidOperationException("FFmpeg conversion failed (exit " + proc.ExitCode + ").");
             return output;
+        }
+
+        public static string ExtractZipHere(string source, string outputFolder)
+        {
+            Directory.CreateDirectory(outputFolder);
+            System.IO.Compression.ZipFile.ExtractToDirectory(source, outputFolder, overwriteFiles: true);
+            return outputFolder;
+        }
+
+        public static string CreateZipArchive(string[] sources, string outputFolder)
+        {
+            Directory.CreateDirectory(outputFolder);
+            string baseName = sources.Length == 1
+                ? Path.GetFileNameWithoutExtension(sources[0])
+                : Path.GetFileNameWithoutExtension(sources[0]) + "-bundle";
+            string zipPath = UniquePath(Path.Combine(outputFolder, baseName + ".zip"));
+            using var arc = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create);
+            foreach (string src in sources)
+            {
+                if (!File.Exists(src)) continue;
+                var entry = arc.CreateEntry(Path.GetFileName(src), System.IO.Compression.CompressionLevel.Optimal);
+                using var es = entry.Open();
+                using var fs = File.OpenRead(src);
+                fs.CopyTo(es);
+            }
+            return zipPath;
+        }
+
+        public static string ConvertImagesToPdf(string[] sources, string outputFolder, int maxDimension)
+        {
+            Directory.CreateDirectory(outputFolder);
+            string baseName = sources.Length == 1
+                ? Path.GetFileNameWithoutExtension(sources[0])
+                : Path.GetFileNameWithoutExtension(sources[0]) + "-merged";
+            string pdfPath = UniquePath(Path.Combine(outputFolder, baseName + ".pdf"));
+            using var doc = SKDocument.CreatePdf(pdfPath);
+            foreach (string src in sources)
+            {
+                string norm = NormalizeForGdi(src);
+                try
+                {
+                    using var stream = File.OpenRead(norm);
+                    using var bmp = SKBitmap.Decode(stream);
+                    if (bmp == null) continue;
+                    float w = bmp.Width;
+                    float h = bmp.Height;
+                    if (maxDimension > 0 && Math.Max(w, h) > maxDimension)
+                    {
+                        float s = maxDimension / Math.Max(w, h);
+                        w *= s;
+                        h *= s;
+                    }
+                    using var canvas = doc.BeginPage(w, h);
+                    canvas.DrawBitmap(bmp, new SKRect(0, 0, w, h), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+                    doc.EndPage();
+                }
+                finally
+                {
+                    if (!string.Equals(norm, src, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { File.Delete(norm); } catch { }
+                    }
+                }
+            }
+            doc.Close();
+            return pdfPath;
         }
 
         public static string ExtractZipArchive(string source, string outputFolder)
@@ -404,6 +581,12 @@ namespace OpenPixel.Services
         // classic File Explorer, or the Windows Desktop via Shell.Application IShellWindows COM.
         public static string TryGetExplorerSelectedFile()
         {
+            string[] all = TryGetExplorerSelectedFiles();
+            return all.Length > 0 ? all[0] : "";
+        }
+
+        public static string[] TryGetExplorerSelectedFiles()
+        {
             try
             {
                 IntPtr fg = GetForegroundWindow();
@@ -412,20 +595,30 @@ namespace OpenPixel.Services
                 if (fgRoot != IntPtr.Zero) GetClassNameW(fgRoot, clsBuf, clsBuf.Capacity);
                 string fgClass = clsBuf.ToString();
 
-                // On Windows 11 tabbed Explorer, the active tab hosts a visible ShellTabWindowClass child
-                IntPtr activeTabHwnd = IntPtr.Zero;
-                if (fgClass.Equals("CabinetWClass", StringComparison.OrdinalIgnoreCase))
-                {
-                    activeTabHwnd = FindWindowExW(fgRoot, IntPtr.Zero, "ShellTabWindowClass", null);
-                }
-
                 Type shellType = Type.GetTypeFromProgID("Shell.Application");
-                if (shellType == null) return "";
+                if (shellType == null) return Array.Empty<string>();
                 dynamic shell = Activator.CreateInstance(shellType);
-                if (shell == null) return "";
+                if (shell == null) return Array.Empty<string>();
                 try
                 {
                     dynamic windows = shell.Windows();
+                    static string[] ReadSelection(dynamic sel)
+                    {
+                        if (sel == null) return Array.Empty<string>();
+                        int c = (int)sel.Count;
+                        if (c <= 0) return Array.Empty<string>();
+                        var list = new List<string>(c);
+                        for (int k = 0; k < c; k++)
+                        {
+                            try
+                            {
+                                string p = (string)sel.Item(k).Path;
+                                if (!string.IsNullOrWhiteSpace(p) && File.Exists(p)) list.Add(p);
+                            }
+                            catch { }
+                        }
+                        return list.ToArray();
+                    }
 
                     // Tier 1: Desktop selection (Progman / WorkerW)
                     if (fgClass.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
@@ -438,20 +631,16 @@ namespace OpenPixel.Services
                             dynamic desktopWin = windows.FindWindowSW(ref empty, ref empty, 8 /* SWC_DESKTOP */, out dummy, 1 /* SWFO_NEEDDISPATCH */);
                             if (desktopWin != null)
                             {
-                                dynamic dSel = desktopWin.Document?.SelectedItems();
-                                if (dSel != null && (int)dSel.Count > 0)
-                                {
-                                    string dPath = (string)dSel.Item(0).Path;
-                                    if (!string.IsNullOrWhiteSpace(dPath) && File.Exists(dPath)) return dPath;
-                                }
+                                var dPaths = ReadSelection(desktopWin.Document?.SelectedItems());
+                                if (dPaths.Length > 0) return dPaths;
                             }
                         }
                         catch { }
                     }
 
                     // Tier 2: Match active Explorer window (including Windows 11 multi-tab windows)
-                    string sameWindowMatch = "";
-                    string anyExplorerFallback = "";
+                    string[] sameWindowMatch = Array.Empty<string>();
+                    string[] anyExplorerFallback = Array.Empty<string>();
                     int count = (int)windows.Count;
                     for (int i = 0; i < count; i++)
                     {
@@ -462,24 +651,17 @@ namespace OpenPixel.Services
                             IntPtr hwnd = new IntPtr((long)win.HWND);
                             dynamic doc = win.Document;
                             if (doc == null) continue;
-                            dynamic selected = doc.SelectedItems();
-                            if (selected == null || (int)selected.Count <= 0) continue;
-                            string path = (string)selected.Item(0).Path;
-                            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) continue;
+                            var paths = ReadSelection(doc.SelectedItems());
+                            if (paths.Length == 0) continue;
 
                             if (hwnd == fg || hwnd == fgRoot)
-                            {
-                                // Keep the last/most-recent matching tab's selection on the foreground Explorer window
-                                sameWindowMatch = path;
-                            }
-                            else if (string.IsNullOrEmpty(anyExplorerFallback))
-                            {
-                                anyExplorerFallback = path;
-                            }
+                                sameWindowMatch = paths;
+                            else if (anyExplorerFallback.Length == 0)
+                                anyExplorerFallback = paths;
                         }
                         catch { }
                     }
-                    if (!string.IsNullOrEmpty(sameWindowMatch)) return sameWindowMatch;
+                    if (sameWindowMatch.Length > 0) return sameWindowMatch;
                     return anyExplorerFallback;
                 }
                 finally
@@ -487,7 +669,7 @@ namespace OpenPixel.Services
                     try { Marshal.ReleaseComObject(shell); } catch { }
                 }
             }
-            catch { return ""; }
+            catch { return Array.Empty<string>(); }
         }
 
         public static void Start(GlobalAppState state)
@@ -720,17 +902,56 @@ namespace OpenPixel.Services
 
         private static string NormalizeForGdi(string path)
         {
-            if (!Path.GetExtension(path).Equals(".webp", StringComparison.OrdinalIgnoreCase))
+            string ext = Path.GetExtension(path);
+            if (!ext.Equals(".webp", StringComparison.OrdinalIgnoreCase) &&
+                !ext.Equals(".heic", StringComparison.OrdinalIgnoreCase) &&
+                !ext.Equals(".heif", StringComparison.OrdinalIgnoreCase))
                 return path;
-            string temp = Path.Combine(Path.GetTempPath(), "openpixel-src-" + Guid.NewGuid().ToString("N") + ".png");
-            using var input = File.OpenRead(path);
-            using var bitmap = SKBitmap.Decode(input);
-            if (bitmap == null) throw new InvalidOperationException("This WebP image could not be decoded.");
-            using var image = SKImage.FromBitmap(bitmap);
-            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
-            using var fs = File.Create(temp);
-            data.SaveTo(fs);
-            return temp;
+
+            string temp = Path.Combine(Path.GetTempPath(), "meniq-src-" + Guid.NewGuid().ToString("N") + ".png");
+            using (var input = File.OpenRead(path))
+            using (var bitmap = SKBitmap.Decode(input))
+            {
+                if (bitmap != null)
+                {
+                    using var image = SKImage.FromBitmap(bitmap);
+                    using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+                    using var fs = File.Create(temp);
+                    data.SaveTo(fs);
+                    return temp;
+                }
+            }
+
+            // Fallback to Windows Imaging Component (WIC) for HEIC/HEIF
+            try
+            {
+                using var fileStream = File.OpenRead(path);
+                using var ras = fileStream.AsRandomAccessStream();
+                var decoder = Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(ras).GetAwaiter().GetResult();
+                using var outStream = File.Create(temp);
+                using var outRas = outStream.AsRandomAccessStream();
+                var encoder = Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, outRas).GetAwaiter().GetResult();
+                var pixelProvider = decoder.GetPixelDataAsync(
+                    Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                    Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                    new Windows.Graphics.Imaging.BitmapTransform(),
+                    Windows.Graphics.Imaging.ExifOrientationMode.RespectExifOrientation,
+                    Windows.Graphics.Imaging.ColorManagementMode.ColorManageToSRgb).GetAwaiter().GetResult();
+                encoder.SetPixelData(
+                    Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                    Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                    decoder.PixelWidth,
+                    decoder.PixelHeight,
+                    decoder.DpiX,
+                    decoder.DpiY,
+                    pixelProvider.DetachPixelData());
+                encoder.FlushAsync().GetAwaiter().GetResult();
+                return temp;
+            }
+            catch
+            {
+                throw new InvalidOperationException($"This {ext.ToUpperInvariant()} image could not be decoded.");
+            }
         }
 
         private static void SaveJpeg(Bitmap bitmap, string path, int quality)
