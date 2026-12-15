@@ -1,7 +1,7 @@
 {
   "Id": "saturn-cassini-4k",
-  "Name": "Cassini Orbital · Saturn",
-  "Description": "NASA Cassini Saturn 4K setup with orbital corner time, subtle telemetry ring, and Apple Liquid Glass lyrics.",
+  "Name": "Saturn Rings — Cassini Orbit",
+  "Description": "NASA Cassini backlit golden rings paired cleanly with circular orbital ring clock and lunar telemetry.",
   "IsBuiltIn": false,
   "Wallpaper": {
     "ProceduralTheme": 0,
@@ -11,8 +11,8 @@
   "Notch": {
     "Shape": 1,
     "Theme": 0,
-    "GlassBlurRadius": 20,
-    "AccentColorArgb": -1519710,
+    "GlassBlurRadius": 22,
+    "AccentColorArgb": -278748,
     "NotchAutoHide": true
   },
   "Taskbar": {
@@ -24,36 +24,54 @@
     {
       "Type": 20,
       "NormX": 0.04,
-      "NormY": 0.07,
-      "ScalePercent": 112,
-      "StyleMode": 3,
-      "OpacityPercent": 95,
-      "GlassBlurOverride": 0,
-      "CornerRadiusDip": 18,
-      "CustomAccentArgb": 0
+      "NormY": 0.11,
+      "NormW": 0.26,
+      "NormH": 0.16,
+      "ScalePercent": 100,
+      "StyleMode": 0,
+      "OpacityPercent": 88,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 24,
+      "CustomAccentArgb": -278748,
+      "Archetype": "orbital-ring-minimal",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#FBBF24",
+      "Label": "CASSINI · SATURN"
     },
     {
-      "Type": 9,
-      "NormX": 0.77,
-      "NormY": 0.08,
+      "Type": 12,
+      "NormX": 0.73,
+      "NormY": 0.7,
+      "NormW": 0,
+      "NormH": 0,
       "ScalePercent": 94,
       "StyleMode": 0,
-      "OpacityPercent": 86,
+      "OpacityPercent": 88,
       "GlassBlurOverride": -1,
       "CornerRadiusDip": 20,
-      "CustomAccentArgb": 0
+      "CustomAccentArgb": -278748,
+      "Archetype": "astronomy-moon",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#FBBF24",
+      "Label": "ENCELADUS EPOCH"
     }
   ],
   "Lyrics": {
-    "Preset": 0,
+    "Preset": 4,
     "FloatingEnabled": true,
     "DesktopLayerEnabled": false,
     "FloatingLayout": 0,
-    "NormX": 0.28,
-    "NormY": 0.79,
-    "NormW": 0.44,
-    "NormH": 0.11,
+    "NormX": 0.26,
+    "NormY": 0.77,
+    "NormW": 0.46,
+    "NormH": 0.12,
     "ShowTranslation": false,
-    "ShowRomanization": false
+    "ShowRomanization": false,
+    "Align": "center",
+    "FontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
+    "AccentHex": "#FBBF24",
+    "GlowColor": "#FBBF24"
   }
 }

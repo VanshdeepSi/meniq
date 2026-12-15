@@ -1,7 +1,7 @@
 {
   "Id": "ronaldo-cr7-legacy",
-  "Name": "Cristiano Ronaldo · CR7",
-  "Description": "CR7 Nocturne 4K portrait frame with luxury serif typography, dark glass corner rings, and Poster Bold lyrics.",
+  "Name": "Cristiano Ronaldo — CR7 Nocturne",
+  "Description": "High-contrast spotlight paired with right-aligned editorial serif time in sovereign champagne gold.",
   "IsBuiltIn": false,
   "Wallpaper": {
     "ProceduralTheme": 0,
@@ -9,9 +9,9 @@
     "CustomWallpaperPath": "/wallpapers/ronaldo-cr7-legacy-4k.jpg"
   },
   "Notch": {
-    "Shape": 0,
-    "Theme": 4,
-    "GlassBlurRadius": 18,
+    "Shape": 1,
+    "Theme": 0,
+    "GlassBlurRadius": 22,
     "AccentColorArgb": -2838729,
     "NotchAutoHide": true
   },
@@ -22,26 +22,40 @@
   },
   "Widgets": [
     {
-      "Type": 20,
-      "NormX": 0.04,
-      "NormY": 0.08,
-      "ScalePercent": 112,
+      "Type": 0,
+      "NormX": 0.56,
+      "NormY": 0.13,
+      "NormW": 0.39,
+      "NormH": 0.24,
+      "ScalePercent": 100,
       "StyleMode": 3,
-      "OpacityPercent": 98,
-      "GlassBlurOverride": 0,
-      "CornerRadiusDip": 18,
-      "CustomAccentArgb": 0
+      "OpacityPercent": 96,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -2838729,
+      "Archetype": "giant-hero-serif",
+      "Align": "right",
+      "FontFamily": "Cinzel",
+      "AccentHex": "#D4AF37",
+      "Label": "CR7 · NOCTURNE"
     },
     {
       "Type": 9,
-      "NormX": 0.78,
-      "NormY": 0.7,
+      "NormX": 0.04,
+      "NormY": 0.72,
+      "NormW": 0,
+      "NormH": 0,
       "ScalePercent": 92,
       "StyleMode": 0,
-      "OpacityPercent": 88,
+      "OpacityPercent": 84,
       "GlassBlurOverride": -1,
       "CornerRadiusDip": 20,
-      "CustomAccentArgb": 0
+      "CustomAccentArgb": -2838729,
+      "Archetype": "telemetry-cluster",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#D4AF37",
+      "Label": ""
     }
   ],
   "Lyrics": {
@@ -49,11 +63,15 @@
     "FloatingEnabled": true,
     "DesktopLayerEnabled": false,
     "FloatingLayout": 0,
-    "NormX": 0.27,
-    "NormY": 0.77,
-    "NormW": 0.46,
+    "NormX": 0.52,
+    "NormY": 0.76,
+    "NormW": 0.43,
     "NormH": 0.12,
     "ShowTranslation": false,
-    "ShowRomanization": false
+    "ShowRomanization": false,
+    "Align": "right",
+    "FontFamily": "Cinzel",
+    "AccentHex": "#D4AF37",
+    "GlowColor": "#D4AF37"
   }
 }

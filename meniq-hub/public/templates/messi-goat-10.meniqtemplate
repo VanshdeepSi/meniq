@@ -1,7 +1,7 @@
 {
   "Id": "messi-goat-10",
-  "Name": "Lionel Messi · No. 10",
-  "Description": "Lionel Messi 4K composition with oversized condensed corner time, gold rim accent, and Kinetic Editorial lyrics.",
+  "Name": "Lionel Messi — No. 10 Campeón",
+  "Description": "Midnight spotlight framing Messi #10 paired with split condensed championship numerals and gold rim accents.",
   "IsBuiltIn": false,
   "Wallpaper": {
     "ProceduralTheme": 0,
@@ -11,8 +11,8 @@
   "Notch": {
     "Shape": 1,
     "Theme": 0,
-    "GlassBlurRadius": 20,
-    "AccentColorArgb": -1395960,
+    "GlassBlurRadius": 22,
+    "AccentColorArgb": -340971,
     "NotchAutoHide": true
   },
   "Taskbar": {
@@ -23,37 +23,55 @@
   "Widgets": [
     {
       "Type": 20,
-      "NormX": 0.04,
-      "NormY": 0.08,
-      "ScalePercent": 112,
+      "NormX": 0.05,
+      "NormY": 0.14,
+      "NormW": 0.26,
+      "NormH": 0.2,
+      "ScalePercent": 100,
       "StyleMode": 3,
-      "OpacityPercent": 98,
-      "GlassBlurOverride": 0,
-      "CornerRadiusDip": 18,
-      "CustomAccentArgb": 0
+      "OpacityPercent": 96,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -340971,
+      "Archetype": "split-poster-condensed",
+      "Align": "left",
+      "FontFamily": "Oswald",
+      "AccentHex": "#FACC15",
+      "Label": "NO. 10 · CAMPEÓN"
     },
     {
       "Type": 21,
-      "NormX": 0.77,
+      "NormX": 0.71,
       "NormY": 0.67,
-      "ScalePercent": 92,
+      "NormW": 0,
+      "NormH": 0,
+      "ScalePercent": 95,
       "StyleMode": 0,
-      "OpacityPercent": 92,
+      "OpacityPercent": 90,
       "GlassBlurOverride": -1,
-      "CornerRadiusDip": 22,
-      "CustomAccentArgb": 0
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -13058568,
+      "Archetype": "vinyl-sleeve",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#38BDF8",
+      "Label": ""
     }
   ],
   "Lyrics": {
-    "Preset": 2,
+    "Preset": 1,
     "FloatingEnabled": true,
     "DesktopLayerEnabled": false,
     "FloatingLayout": 0,
-    "NormX": 0.27,
-    "NormY": 0.77,
-    "NormW": 0.46,
+    "NormX": 0.05,
+    "NormY": 0.76,
+    "NormW": 0.44,
     "NormH": 0.12,
     "ShowTranslation": false,
-    "ShowRomanization": false
+    "ShowRomanization": false,
+    "Align": "left",
+    "FontFamily": "Oswald",
+    "AccentHex": "#FACC15",
+    "GlowColor": "#FACC15"
   }
 }

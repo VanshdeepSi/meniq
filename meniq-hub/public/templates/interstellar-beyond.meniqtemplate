@@ -1,0 +1,77 @@
+{
+  "Id": "interstellar-beyond",
+  "Name": "Interstellar — Gargantua Horizon",
+  "Description": "Tidal wave exoplanet & Ranger lander under starry negative space with orbital moon telemetry and subtle lyrics.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/interstellar-beyond-4k.jpg"
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 0,
+    "GlassBlurRadius": 22,
+    "AccentColorArgb": -680437,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 20,
+      "NormX": 0.58,
+      "NormY": 0.1,
+      "NormW": 0.27,
+      "NormH": 0.16,
+      "ScalePercent": 100,
+      "StyleMode": 0,
+      "OpacityPercent": 86,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 26,
+      "CustomAccentArgb": -680437,
+      "Archetype": "orbital-ring-minimal",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#F59E0B",
+      "Label": "ENDURANCE · ORBIT"
+    },
+    {
+      "Type": 12,
+      "NormX": 0.04,
+      "NormY": 0.11,
+      "NormW": 0,
+      "NormH": 0,
+      "ScalePercent": 95,
+      "StyleMode": 0,
+      "OpacityPercent": 86,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -10443270,
+      "Archetype": "astronomy-moon",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#60A5FA",
+      "Label": "MILLER TIDAL PHASE"
+    }
+  ],
+  "Lyrics": {
+    "Preset": 4,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.44,
+    "NormY": 0.77,
+    "NormW": 0.5,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false,
+    "Align": "right",
+    "FontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
+    "AccentHex": "#F59E0B",
+    "GlowColor": "#60A5FA"
+  }
+}

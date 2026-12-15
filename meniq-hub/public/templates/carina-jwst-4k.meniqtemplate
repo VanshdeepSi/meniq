@@ -1,7 +1,7 @@
 {
   "Id": "carina-jwst-4k",
-  "Name": "Carina Cliffs · JWST",
-  "Description": "JWST Carina Cosmic Cliffs 4K frame with Moon Phase clock, sky weather pill, and frosted bottom strip.",
+  "Name": "Cosmic Cliffs — JWST NIRCam",
+  "Description": "James Webb infrared ridge paired with translucent editorial clock in copper-cyan starlight tones.",
   "IsBuiltIn": false,
   "Wallpaper": {
     "ProceduralTheme": 0,
@@ -12,7 +12,7 @@
     "Shape": 1,
     "Theme": 0,
     "GlassBlurRadius": 22,
-    "AccentColorArgb": -874414,
+    "AccentColorArgb": -13058568,
     "NotchAutoHide": true
   },
   "Taskbar": {
@@ -24,36 +24,54 @@
     {
       "Type": 0,
       "NormX": 0.04,
-      "NormY": 0.07,
-      "ScalePercent": 112,
+      "NormY": 0.09,
+      "NormW": 0.34,
+      "NormH": 0.2,
+      "ScalePercent": 100,
       "StyleMode": 3,
-      "OpacityPercent": 100,
-      "GlassBlurOverride": 0,
-      "CornerRadiusDip": 20,
-      "CustomAccentArgb": 0
-    },
-    {
-      "Type": 3,
-      "NormX": 0.79,
-      "NormY": 0.08,
-      "ScalePercent": 94,
-      "StyleMode": 0,
-      "OpacityPercent": 90,
+      "OpacityPercent": 96,
       "GlassBlurOverride": -1,
       "CornerRadiusDip": 20,
-      "CustomAccentArgb": 0
+      "CustomAccentArgb": -680437,
+      "Archetype": "giant-hero-serif",
+      "Align": "left",
+      "FontFamily": "Georgia",
+      "AccentHex": "#F59E0B",
+      "Label": "CARINA · NIRCAM"
+    },
+    {
+      "Type": 21,
+      "NormX": 0.72,
+      "NormY": 0.68,
+      "NormW": 0,
+      "NormH": 0,
+      "ScalePercent": 94,
+      "StyleMode": 0,
+      "OpacityPercent": 88,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -13058568,
+      "Archetype": "vinyl-sleeve",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#38BDF8",
+      "Label": ""
     }
   ],
   "Lyrics": {
-    "Preset": 6,
+    "Preset": 4,
     "FloatingEnabled": true,
     "DesktopLayerEnabled": false,
     "FloatingLayout": 0,
-    "NormX": 0.28,
+    "NormX": 0.24,
     "NormY": 0.77,
-    "NormW": 0.44,
+    "NormW": 0.46,
     "NormH": 0.12,
     "ShowTranslation": false,
-    "ShowRomanization": false
+    "ShowRomanization": false,
+    "Align": "center",
+    "FontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
+    "AccentHex": "#38BDF8",
+    "GlowColor": "#38BDF8"
   }
 }

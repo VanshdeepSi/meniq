@@ -1,0 +1,77 @@
+{
+  "Id": "meniq-obsidian-metal",
+  "Name": "Obsidian Liquid Metal — meniq Original",
+  "Description": "Sculpted matte titanium ribbons over pitch obsidian with floating minimal capsule bar and crisp stereo vinyl.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/meniq-obsidian-metal-4k.jpg"
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 0,
+    "GlassBlurRadius": 22,
+    "AccentColorArgb": -8286984,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 20,
+      "NormX": 0.33,
+      "NormY": 0.09,
+      "NormW": 0.34,
+      "NormH": 0.08,
+      "ScalePercent": 100,
+      "StyleMode": 0,
+      "OpacityPercent": 90,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 28,
+      "CustomAccentArgb": -8286984,
+      "Archetype": "minimal-bar-clock",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#818CF8",
+      "Label": "MENIQ · STUDIO"
+    },
+    {
+      "Type": 21,
+      "NormX": 0.04,
+      "NormY": 0.69,
+      "NormW": 0,
+      "NormH": 0,
+      "ScalePercent": 95,
+      "StyleMode": 0,
+      "OpacityPercent": 90,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -13900566,
+      "Archetype": "vinyl-sleeve",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#2BE4EA",
+      "Label": ""
+    }
+  ],
+  "Lyrics": {
+    "Preset": 0,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.32,
+    "NormY": 0.76,
+    "NormW": 0.48,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false,
+    "Align": "center",
+    "FontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
+    "AccentHex": "#818CF8",
+    "GlowColor": "#818CF8"
+  }
+}

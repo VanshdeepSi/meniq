@@ -11,19 +11,22 @@ import { MeniqPingResult, applyTemplateToDesktop, pingMeniqDesktop } from './uti
 const TABS: HubCategory[] = [
   'All',
   'Football',
+  'Cinema & Heroes',
   'Sports & Speed',
   'Cosmos',
   'Heritage',
+  'Anime & Cyber',
   'Landscapes',
+  'Gaming & Minimal',
   'Template Builder',
   'How to Install',
 ];
 
 const SPOTLIGHT_IDS = [
   'messi-goat-10',
-  'fc-barcelona-nou',
-  'saturn-cassini-4k',
-  'golden-temple-night-4k',
+  'spiderman-neon-rain',
+  'interstellar-beyond',
+  'porsche-gt3rs-carbon',
 ];
 
 function renderUniqueCardComposition(item: HubTemplateItem) {

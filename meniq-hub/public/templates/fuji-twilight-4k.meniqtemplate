@@ -1,7 +1,7 @@
 {
   "Id": "fuji-twilight-4k",
-  "Name": "Mount Fuji · Twilight",
-  "Description": "Lake Kawaguchi view with bright frosted calendar, corner time, and crisp Editorial Minimal lyrics.",
+  "Name": "Mount Fuji — Indigo Twilight",
+  "Description": "Tranquil snow-capped silhouette framed with calm lower-left editorial numerals and frosted calendar pill.",
   "IsBuiltIn": false,
   "Wallpaper": {
     "ProceduralTheme": 0,
@@ -11,7 +11,7 @@
   "Notch": {
     "Shape": 1,
     "Theme": 6,
-    "GlassBlurRadius": 20,
+    "GlassBlurRadius": 22,
     "AccentColorArgb": -10443270,
     "NotchAutoHide": true
   },
@@ -22,38 +22,56 @@
   },
   "Widgets": [
     {
-      "Type": 4,
+      "Type": 20,
       "NormX": 0.04,
-      "NormY": 0.08,
-      "ScalePercent": 94,
+      "NormY": 0.6,
+      "NormW": 0.28,
+      "NormH": 0.21,
+      "ScalePercent": 100,
       "StyleMode": 2,
-      "OpacityPercent": 90,
+      "OpacityPercent": 84,
       "GlassBlurOverride": -1,
-      "CornerRadiusDip": 18,
-      "CustomAccentArgb": 0
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -14326805,
+      "Archetype": "bottom-left-editorial",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#2563EB",
+      "Label": "SHIZUOKA · 3776M"
     },
     {
-      "Type": 0,
-      "NormX": 0.74,
-      "NormY": 0.7,
-      "ScalePercent": 106,
+      "Type": 4,
+      "NormX": 0.73,
+      "NormY": 0.11,
+      "NormW": 0,
+      "NormH": 0,
+      "ScalePercent": 94,
       "StyleMode": 2,
-      "OpacityPercent": 90,
+      "OpacityPercent": 86,
       "GlassBlurOverride": -1,
-      "CornerRadiusDip": 18,
-      "CustomAccentArgb": 0
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -14326805,
+      "Archetype": "",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#2563EB",
+      "Label": ""
     }
   ],
   "Lyrics": {
-    "Preset": 2,
+    "Preset": 6,
     "FloatingEnabled": true,
     "DesktopLayerEnabled": false,
     "FloatingLayout": 0,
-    "NormX": 0.28,
+    "NormX": 0.34,
     "NormY": 0.77,
-    "NormW": 0.44,
+    "NormW": 0.42,
     "NormH": 0.12,
     "ShowTranslation": false,
-    "ShowRomanization": false
+    "ShowRomanization": false,
+    "Align": "center",
+    "FontFamily": "\"Inter\", \"Segoe UI\", sans-serif",
+    "AccentHex": "#60A5FA",
+    "GlowColor": "#60A5FA"
   }
 }

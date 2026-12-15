@@ -1,7 +1,7 @@
 {
   "Id": "dolomites-alpenglow-4k",
-  "Name": "Dolomites Alpenglow",
-  "Description": "Alpenglow Dolomites peaks with open-sky serif time, weather pill, and minimalist lyrics.",
+  "Name": "Dolomites — Rose Alpenglow",
+  "Description": "Jagged Alpine ridge glow paired cleanly with frosted light editorial numerals and minimal focus timer.",
   "IsBuiltIn": false,
   "Wallpaper": {
     "ProceduralTheme": 0,
@@ -10,9 +10,9 @@
   },
   "Notch": {
     "Shape": 1,
-    "Theme": 0,
-    "GlassBlurRadius": 20,
-    "AccentColorArgb": -29630,
+    "Theme": 6,
+    "GlassBlurRadius": 22,
+    "AccentColorArgb": -298619,
     "NotchAutoHide": true
   },
   "Taskbar": {
@@ -23,37 +23,55 @@
   "Widgets": [
     {
       "Type": 0,
-      "NormX": 0.05,
-      "NormY": 0.07,
-      "ScalePercent": 112,
-      "StyleMode": 3,
-      "OpacityPercent": 96,
-      "GlassBlurOverride": 0,
-      "CornerRadiusDip": 18,
-      "CustomAccentArgb": 0
-    },
-    {
-      "Type": 3,
-      "NormX": 0.79,
-      "NormY": 0.08,
-      "ScalePercent": 94,
-      "StyleMode": 0,
+      "NormX": 0.04,
+      "NormY": 0.1,
+      "NormW": 0.36,
+      "NormH": 0.2,
+      "ScalePercent": 100,
+      "StyleMode": 2,
       "OpacityPercent": 86,
       "GlassBlurOverride": -1,
       "CornerRadiusDip": 20,
-      "CustomAccentArgb": 0
+      "CustomAccentArgb": -298619,
+      "Archetype": "giant-hero-serif",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#FB7185",
+      "Label": "DOLOMITES · 2840M"
+    },
+    {
+      "Type": 8,
+      "NormX": 0.74,
+      "NormY": 0.11,
+      "NormW": 0,
+      "NormH": 0,
+      "ScalePercent": 92,
+      "StyleMode": 2,
+      "OpacityPercent": 86,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -298619,
+      "Archetype": "focus-pill",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#FB7185",
+      "Label": ""
     }
   ],
   "Lyrics": {
-    "Preset": 6,
+    "Preset": 0,
     "FloatingEnabled": true,
     "DesktopLayerEnabled": false,
     "FloatingLayout": 0,
-    "NormX": 0.28,
-    "NormY": 0.78,
-    "NormW": 0.44,
-    "NormH": 0.11,
+    "NormX": 0.26,
+    "NormY": 0.77,
+    "NormW": 0.48,
+    "NormH": 0.12,
     "ShowTranslation": false,
-    "ShowRomanization": false
+    "ShowRomanization": false,
+    "Align": "center",
+    "FontFamily": "\"Playfair Display\", \"Georgia\", serif",
+    "AccentHex": "#FB7185",
+    "GlowColor": "#FB7185"
   }
 }

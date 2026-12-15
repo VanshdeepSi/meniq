@@ -1,7 +1,7 @@
 {
   "Id": "fc-barcelona-nou",
-  "Name": "FC Barcelona · Camp Nou",
-  "Description": "FC Barcelona 4K backdrop with Blaugrana glass rim accents, top-left poster clock, and floating lyrics.",
+  "Name": "FC Barcelona — Més Que Un Club",
+  "Description": "Blaugrana floodlit stadium paired with a live scoreboard capsule and symmetrical center-stage vinyl.",
   "IsBuiltIn": false,
   "Wallpaper": {
     "ProceduralTheme": 0,
@@ -22,26 +22,40 @@
   },
   "Widgets": [
     {
-      "Type": 0,
+      "Type": 20,
       "NormX": 0.04,
-      "NormY": 0.07,
-      "ScalePercent": 108,
-      "StyleMode": 3,
-      "OpacityPercent": 98,
-      "GlassBlurOverride": 0,
-      "CornerRadiusDip": 20,
-      "CustomAccentArgb": 0
-    },
-    {
-      "Type": 9,
-      "NormX": 0.78,
-      "NormY": 0.08,
-      "ScalePercent": 92,
+      "NormY": 0.11,
+      "NormW": 0.26,
+      "NormH": 0.13,
+      "ScalePercent": 100,
       "StyleMode": 0,
       "OpacityPercent": 90,
       "GlassBlurOverride": -1,
       "CornerRadiusDip": 20,
-      "CustomAccentArgb": 0
+      "CustomAccentArgb": -1197312,
+      "Archetype": "broadcast-scoreboard",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#EDBB00",
+      "Label": "MÉS QUE UN CLUB"
+    },
+    {
+      "Type": 14,
+      "NormX": 0.73,
+      "NormY": 0.69,
+      "NormW": 0,
+      "NormH": 0,
+      "ScalePercent": 94,
+      "StyleMode": 0,
+      "OpacityPercent": 88,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -16757352,
+      "Archetype": "vinyl-sleeve",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#004D98",
+      "Label": ""
     }
   ],
   "Lyrics": {
@@ -49,11 +63,15 @@
     "FloatingEnabled": true,
     "DesktopLayerEnabled": false,
     "FloatingLayout": 0,
-    "NormX": 0.28,
+    "NormX": 0.26,
     "NormY": 0.78,
-    "NormW": 0.44,
+    "NormW": 0.48,
     "NormH": 0.12,
     "ShowTranslation": false,
-    "ShowRomanization": false
+    "ShowRomanization": false,
+    "Align": "center",
+    "FontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
+    "AccentHex": "#A50044",
+    "GlowColor": "#A50044"
   }
 }

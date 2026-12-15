@@ -1,0 +1,77 @@
+{
+  "Id": "spiderman-neon-rain",
+  "Name": "Spider-Man — Midnight Symbiote",
+  "Description": "Black-suit perched atop a crimson beacon in pouring Manhattan rain with tall crimson-cyan neon column time.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/spiderman-neon-rain-4k.jpg"
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 0,
+    "GlassBlurRadius": 22,
+    "AccentColorArgb": -770210,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 20,
+      "NormX": 0.05,
+      "NormY": 0.16,
+      "NormW": 0.13,
+      "NormH": 0.35,
+      "ScalePercent": 100,
+      "StyleMode": 3,
+      "OpacityPercent": 96,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -770210,
+      "Archetype": "vertical-stacked-neon",
+      "Align": "left",
+      "FontFamily": "Oswald",
+      "AccentHex": "#F43F5E",
+      "Label": "MANHATTAN · 02"
+    },
+    {
+      "Type": 21,
+      "NormX": 0.72,
+      "NormY": 0.14,
+      "NormW": 0,
+      "NormH": 0,
+      "ScalePercent": 95,
+      "StyleMode": 0,
+      "OpacityPercent": 86,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -14494738,
+      "Archetype": "vinyl-sleeve",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#22D3EE",
+      "Label": ""
+    }
+  ],
+  "Lyrics": {
+    "Preset": 1,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.05,
+    "NormY": 0.76,
+    "NormW": 0.36,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false,
+    "Align": "left",
+    "FontFamily": "\"Oswald\", \"Bahnschrift Condensed\", sans-serif",
+    "AccentHex": "#F43F5E",
+    "GlowColor": "#F43F5E"
+  }
+}

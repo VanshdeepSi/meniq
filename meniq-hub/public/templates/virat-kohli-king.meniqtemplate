@@ -1,0 +1,77 @@
+{
+  "Id": "virat-kohli-king",
+  "Name": "Virat Kohli — King #18",
+  "Description": "Test match concentration framed in deep pitch contrast with condensed azure-blue scoreboard & right-side focus.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/virat-kohli-king-4k.jpg"
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 0,
+    "GlassBlurRadius": 22,
+    "AccentColorArgb": -13058568,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 20,
+      "NormX": 0.04,
+      "NormY": 0.09,
+      "NormW": 0.27,
+      "NormH": 0.13,
+      "ScalePercent": 100,
+      "StyleMode": 0,
+      "OpacityPercent": 90,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -13058568,
+      "Archetype": "broadcast-scoreboard",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#38BDF8",
+      "Label": "INDIA · NO. 18"
+    },
+    {
+      "Type": 12,
+      "NormX": 0.74,
+      "NormY": 0.7,
+      "NormW": 0,
+      "NormH": 0,
+      "ScalePercent": 94,
+      "StyleMode": 0,
+      "OpacityPercent": 88,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -340971,
+      "Archetype": "matchday-badge",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#FACC15",
+      "Label": "TEST · DAY NIGHT"
+    }
+  ],
+  "Lyrics": {
+    "Preset": 0,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.04,
+    "NormY": 0.77,
+    "NormW": 0.44,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false,
+    "Align": "left",
+    "FontFamily": "\"Oswald\", \"Bahnschrift Condensed\", sans-serif",
+    "AccentHex": "#38BDF8",
+    "GlowColor": "#38BDF8"
+  }
+}

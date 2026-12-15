@@ -1,0 +1,77 @@
+{
+  "Id": "cyberpunk-tokyo-drift",
+  "Name": "Neo-Tokyo — Orbital Rain",
+  "Description": "Rain-slick Shinjuku backstreet shimmer matched to Retro CRT synth lyrics and monospace system telemetry.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/cyberpunk-tokyo-drift-4k.jpg"
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 0,
+    "GlassBlurRadius": 22,
+    "AccentColorArgb": -13900566,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 20,
+      "NormX": 0.04,
+      "NormY": 0.14,
+      "NormW": 0.13,
+      "NormH": 0.34,
+      "ScalePercent": 100,
+      "StyleMode": 0,
+      "OpacityPercent": 86,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 14,
+      "CustomAccentArgb": -13900566,
+      "Archetype": "vertical-stacked-neon",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#2BE4EA",
+      "Label": "SHINJUKU · 2077"
+    },
+    {
+      "Type": 9,
+      "NormX": 0.73,
+      "NormY": 0.12,
+      "NormW": 0,
+      "NormH": 0,
+      "ScalePercent": 94,
+      "StyleMode": 0,
+      "OpacityPercent": 88,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 14,
+      "CustomAccentArgb": -770210,
+      "Archetype": "telemetry-cluster",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#F43F5E",
+      "Label": ""
+    }
+  ],
+  "Lyrics": {
+    "Preset": 3,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.25,
+    "NormY": 0.76,
+    "NormW": 0.5,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false,
+    "Align": "center",
+    "FontFamily": "Consolas",
+    "AccentHex": "#2BE4EA",
+    "GlowColor": "#2BE4EA"
+  }
+}
