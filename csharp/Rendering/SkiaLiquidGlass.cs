@@ -980,10 +980,16 @@ half4 main(float2 fragCoord) {
                 Rectangle mon = Screen.FromPoint(new Point(rawCenterX, Math.Max(0, screenRect.Top))).Bounds;
                 int monCenterX = mon.Left + mon.Width / 2;
                 int centerX = Math.Abs(rawCenterX - monCenterX) <= 64 ? monCenterX : rawCenterX;
-                int zoneW = Math.Clamp(Math.Max(screenRect.Width + 64, 960), 64, 1920);
-                int zoneH = Math.Clamp(Math.Max(screenRect.Height + 48, 560), 32, 1080);
-                if (_zoneBitmap != null && _zoneRect.Width > zoneW) zoneW = Math.Min(_zoneRect.Width, 1920);
-                if (_zoneBitmap != null && _zoneRect.Height > zoneH) zoneH = Math.Min(_zoneRect.Height, 1080);
+                bool isBottomBar = screenRect.Top > mon.Top + 120 && screenRect.Height <= 140;
+                int zoneW = Math.Clamp(Math.Max(screenRect.Width + 64, isBottomBar ? screenRect.Width + 16 : 640), 64, 1920);
+                int zoneH = isBottomBar
+                    ? Math.Clamp(screenRect.Height + 16, 24, 180)
+                    : Math.Clamp(Math.Max(screenRect.Height + 48, 420), 32, 900);
+                if (!isBottomBar)
+                {
+                    if (_zoneBitmap != null && _zoneRect.Width > zoneW) zoneW = Math.Min(_zoneRect.Width, 1920);
+                    if (_zoneBitmap != null && _zoneRect.Height > zoneH) zoneH = Math.Min(_zoneRect.Height, 900);
+                }
                 int zx = Math.Clamp(centerX - zoneW / 2, mon.Left, Math.Max(mon.Left, mon.Right - zoneW));
                 int zy = (screenRect.Top <= mon.Top + 64)
                     ? mon.Top
@@ -992,9 +998,9 @@ half4 main(float2 fragCoord) {
                 zoneH = Math.Min(zoneH, mon.Bottom - zy);
                 var targetZone = new Rectangle(zx, zy, zoneW, zoneH);
 
-                // Crisp 0.65x internal blur/refraction scale
-                int capW = Math.Clamp((int)MathF.Round(targetZone.Width * 0.65f), 48, 1280);
-                int capH = Math.Clamp((int)MathF.Round(targetZone.Height * 0.65f), 24, 720);
+                // Crisp 0.45x internal blur/refraction scale (< 6ms raster SkSL/blur even at max blur)
+                int capW = Math.Clamp((int)MathF.Round(targetZone.Width * 0.45f), 48, 960);
+                int capH = Math.Clamp((int)MathF.Round(targetZone.Height * 0.45f), 20, 540);
                 int totalPixels = capW * capH;
 
                 bool excludeFromCapture = OpenPixel.Services.WindowsSystemHooks.ShouldExcludeFromCapture(OpenPixel.Core.GlobalAppState.Instance);
