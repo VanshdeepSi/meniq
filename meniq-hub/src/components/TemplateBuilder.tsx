@@ -129,22 +129,25 @@ export const TemplateBuilder: React.FC<{ onPublished?: () => void }> = ({ onPubl
       31: 'ios-now-playing',
     };
     const isSmallDefault = kind === 24 || kind === 27 || kind === 28 || kind === 30;
-    const next: TemplateWidgetSpec = {
-      Type: kind,
-      NormX: Number((0.06 + (widgets.length % 4) * 0.18).toFixed(2)),
-      NormY: Number((0.12 + (widgets.length % 3) * 0.18).toFixed(2)),
-      ScalePercent: 100,
-      StyleMode: surfaceMode === 'light' ? 2 : 0,
-      OpacityPercent: 95,
-      GlassBlurOverride: -1,
-      CornerRadiusDip: kind >= 24 ? 26 : 20,
-      CustomAccentArgb: 0,
-      Archetype: iosArchetype[kind] || '',
-      SizeClass: kind >= 24 ? (isSmallDefault ? 'small' : 'medium') : undefined,
-      StackTypes: kind === 25 ? [26, 27, 28, 29] : undefined,
-    };
-    setWidgets((prev) => [...prev, next]);
-    setSelectedIdx(widgets.length);
+    setWidgets((prev) => {
+      const idx = prev.length;
+      const next: TemplateWidgetSpec = {
+        Type: kind,
+        NormX: Number((0.06 + (idx % 4) * 0.20).toFixed(2)),
+        NormY: Number((0.12 + (idx % 3) * 0.24).toFixed(2)),
+        ScalePercent: 100,
+        StyleMode: surfaceMode === 'light' ? 2 : 0,
+        OpacityPercent: 95,
+        GlassBlurOverride: -1,
+        CornerRadiusDip: kind >= 24 ? 26 : 20,
+        CustomAccentArgb: 0,
+        Archetype: iosArchetype[kind] || '',
+        SizeClass: kind >= 24 ? (isSmallDefault ? 'small' : 'medium') : undefined,
+        StackTypes: kind === 25 ? [26, 27, 28, 29] : undefined,
+      };
+      setSelectedIdx(idx);
+      return [...prev, next];
+    });
   };
 
   const handleMoveWidget = (idx: number, nx: number, ny: number) => {

@@ -583,7 +583,7 @@ function renderWidgetInner(
   const muted = lightText ? 'text-zinc-600' : 'text-zinc-300/85';
   const arch = (w.Archetype || '').trim().toLowerCase();
 
-  if (arch && (w.Type === 0 || w.Type === 20 || arch.includes('clock') || arch.includes('serif') || arch.includes('neon') || arch.includes('condensed') || arch.includes('orbital') || arch.includes('pitwall') || arch.includes('scoreboard') || arch.includes('editorial'))) {
+  if (w.Type < 24 && arch && (w.Type === 0 || w.Type === 20 || arch.includes('clock') || arch.includes('serif') || arch.includes('neon') || arch.includes('condensed') || arch.includes('orbital') || arch.includes('pitwall') || arch.includes('scoreboard') || arch.includes('editorial'))) {
     return renderArchetypeClockInner(arch, w, accentHex, secondaryHex, lightText, fontFamily);
   }
 
