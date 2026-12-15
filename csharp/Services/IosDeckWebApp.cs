@@ -640,31 +640,42 @@ namespace OpenPixel.Services
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
-    margin: 0; padding: 0; width: 100%; height: 100%;
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
     background: radial-gradient(120% 80% at 20% -10%, rgba(43,228,234,0.11), transparent 55%),
                 radial-gradient(100% 70% at 90% 10%, rgba(124,140,255,0.09), transparent 52%),
                 var(--bg);
     color: var(--ink);
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
     overscroll-behavior: none;
-    overflow-x: hidden;
   }
   .shell {
     max-width: 1040px;
+    width: 100%;
+    height: 100dvh;
     margin: 0 auto;
-    padding: calc(var(--safe-top) + 10px) 14px calc(var(--safe-bot) + 92px);
-    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
   }
   .topbar {
-    position: sticky; top: calc(var(--safe-top) + 4px); z-index: 40;
+    flex: 0 0 auto;
+    z-index: 40;
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     padding: 10px 14px;
-    margin-bottom: 14px;
+    margin: max(10px, var(--safe-top)) 14px 10px;
     border-radius: 20px;
-    background: rgba(12, 14, 20, 0.78);
+    background: rgba(12, 14, 20, 0.84);
     backdrop-filter: blur(var(--blur)); -webkit-backdrop-filter: blur(var(--blur));
     border: 1px solid var(--border);
     box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+  }
+  .scroll-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px 14px 28px;
   }
   .brand-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .brand-dot {
@@ -740,13 +751,14 @@ namespace OpenPixel.Services
   .macro-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .macro-btn {
     display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between;
-    min-height: 70px; padding: 11px; border-radius: 16px;
+    min-height: 68px; padding: 11px 10px; border-radius: 16px;
     border: 1px solid var(--border); background: var(--surface); color: var(--ink);
     cursor: pointer; text-align: left; font-size: 12px; font-weight: 600;
     transition: transform .1s ease, background .15s ease;
   }
+  .macro-btn > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .macro-btn:active { transform: scale(0.95); background: rgba(255,255,255,0.14); }
-  .macro-btn .sub { font-size: 10px; color: var(--muted); font-weight: 500; margin-top: 2px; }
+  .macro-btn .sub { font-size: 10px; color: var(--muted); font-weight: 500; margin-top: 2px; white-space: nowrap; }
 
   .stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
   .stat-box { background: rgba(255,255,255,0.04); border: 1px solid var(--border); border-radius: 14px; padding: 9px 10px; }
@@ -819,24 +831,26 @@ namespace OpenPixel.Services
   .thumb-sm { width: 42px; height: 42px; border-radius: 10px; object-fit: cover; flex: 0 0 auto; border: 1px solid var(--border); }
 
   .dock-wrap {
-    position: fixed; left: 0; right: 0; bottom: calc(var(--safe-bot) + 6px); z-index: 50;
-    display: flex; justify-content: center; padding: 0 14px; pointer-events: none;
+    flex: 0 0 auto; z-index: 50;
+    display: flex; justify-content: center;
+    padding: 8px 12px max(14px, var(--safe-bot));
+    background: rgba(10, 12, 16, 0.94);
+    backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+    border-top: 1px solid rgba(255,255,255,0.08);
   }
   .dock {
-    pointer-events: auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
-    width: 100%; max-width: 460px; padding: 6px;
-    border-radius: 26px;
-    background: rgba(15, 17, 24, 0.82);
-    backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
-    border: 1px solid var(--border-strong);
-    box-shadow: 0 18px 40px rgba(0,0,0,0.62);
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+    width: 100%; max-width: 460px; padding: 4px;
+    border-radius: 22px;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.08);
   }
   .dock-btn {
-    border: none; background: transparent; color: var(--muted); border-radius: 20px;
-    padding: 9px 4px; font-size: 11px; font-weight: 600; cursor: pointer;
-    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    border: none; background: transparent; color: var(--muted); border-radius: 18px;
+    padding: 8px 4px; font-size: 11px; font-weight: 600; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 3px; white-space: nowrap;
   }
-  .dock-btn.active { background: rgba(255,255,255,0.14); color: var(--ink); }
+  .dock-btn.active { background: rgba(43,228,234,0.16); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(43,228,234,0.32); }
   .dock-ico { font-size: 16px; line-height: 1; }
 
   .toast {
@@ -872,15 +886,16 @@ namespace OpenPixel.Services
 <div class="shell">
   <header class="topbar">
     <div class="brand-row">
-      <div class="brand-dot"><img src="/icons/icon-192.png?v=meniq3" alt="meniq"></div>
+      <div class="brand-dot"><img src="/icons/icon-192.png?v=meniq4" alt="meniq"></div>
       <div class="brand-meta">
-        <div class="brand-title">meniq Link &middot; {{safePc}}</div>
+        <div class="brand-title">meniq Link <span style="font-weight:500;color:var(--muted);font-size:12px;">&middot; {{safePc}}</span></div>
         <div id="subMeta" class="brand-sub">Connecting...</div>
       </div>
     </div>
     <div id="connPill" class="status-pill warn"><span class="sdot"></span><span id="connTxt">Syncing</span></div>
   </header>
 
+  <div class="scroll-body">
   <div id="relinkCard" class="card" style="display:none;margin-bottom:14px;border-color:rgba(255,190,40,0.45);background:rgba(255,190,40,0.08);">
     <div class="card-hd">
       <span class="card-title" style="color:#FFBE28;">Re-link PC Required</span>
@@ -1023,11 +1038,11 @@ namespace OpenPixel.Services
         </div>
         <div class="macro-grid" style="margin-bottom:12px;">
           <button class="macro-btn" onclick="pwrCmd('lock')"><span>&#128274; Lock PC</span><span class="sub">1-tap lock</span></button>
-          <button class="macro-btn" onclick="pwrCmd('display_off')"><span>&#128421; Screen Off</span><span class="sub">Keep audio/DL</span></button>
+          <button class="macro-btn" onclick="pwrCmd('display_off')"><span>&#128421; Display Off</span><span class="sub">Keep audio/DL</span></button>
           <button id="btnSleepGuard" class="macro-btn" onclick="armedPower('sleep',this,'Sleep PC?')"><span>&#9790; Sleep</span><span class="sub">Tap twice</span></button>
           <button id="btnRestartGuard" class="macro-btn" onclick="armedPower('restart',this,'Confirm Restart?')"><span>&#10227; Restart</span><span class="sub">Tap twice</span></button>
           <button id="btnShutGuard" class="macro-btn" style="border-color:rgba(255,89,89,0.28);" onclick="armedPower('shutdown',this,'Shut Down Now?')"><span>&#9211; Shut Down</span><span class="sub">Tap twice</span></button>
-          <button class="macro-btn" onclick="captureShot()"><span>&#128247; Screen</span><span class="sub">Save to phone</span></button>
+          <button class="macro-btn" onclick="captureShot()"><span>&#128247; Screenshot</span><span class="sub">Save to phone</span></button>
         </div>
         <div class="card-hd" style="margin-top:4px;margin-bottom:6px;">
           <span class="card-title" style="font-size:12px;">Sleep / Shutdown Timer</span>
@@ -1088,16 +1103,17 @@ namespace OpenPixel.Services
       </div>
     </div>
   </section>
-</div>
-
-<nav class="dock-wrap">
-  <div class="dock">
-    <button class="dock-btn active" onclick="switchTab('deck',this)"><span class="dock-ico">&#8962;</span><span>Deck</span></button>
-    <button class="dock-btn" onclick="switchTab('pad',this)"><span class="dock-ico">&#9635;</span><span>Trackpad</span></button>
-    <button class="dock-btn" onclick="switchTab('clip',this)"><span class="dock-ico">&#9094;</span><span>Clip &amp; Files</span></button>
-    <button class="dock-btn" onclick="switchTab('ctrl',this)"><span class="dock-ico">&#9881;</span><span>Controls</span></button>
   </div>
-</nav>
+
+  <nav class="dock-wrap">
+    <div class="dock">
+      <button class="dock-btn active" onclick="switchTab('deck',this)"><span class="dock-ico">&#8962;</span><span>Deck</span></button>
+      <button class="dock-btn" onclick="switchTab('pad',this)"><span class="dock-ico">&#9635;</span><span>Trackpad</span></button>
+      <button class="dock-btn" onclick="switchTab('clip',this)"><span class="dock-ico">&#9094;</span><span>Clip &amp; Files</span></button>
+      <button class="dock-btn" onclick="switchTab('ctrl',this)"><span class="dock-ico">&#9881;</span><span>Controls</span></button>
+    </div>
+  </nav>
+</div>
 
 <script>
 const URL_PARAMS = new URLSearchParams(location.search);
