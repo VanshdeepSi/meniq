@@ -556,13 +556,24 @@ namespace OpenPixel.Services
                         if (chosen == null)
                         {
                             string hubBase = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
-                            try
+                            string[] bases = hubBase.Contains("localhost", StringComparison.OrdinalIgnoreCase)
+                                ? new[] { hubBase, hubBase.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase) }
+                                : new[] { hubBase };
+                            foreach (string b in bases)
                             {
-                                using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(6) };
-                                string json = await http.GetStringAsync($"{hubBase}/templates/{Uri.EscapeDataString(tplId)}.meniqtemplate").ConfigureAwait(false);
-                                chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(json);
+                                try
+                                {
+                                    using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+                                    string json = await http.GetStringAsync($"{b}/templates/{Uri.EscapeDataString(tplId)}.meniqtemplate").ConfigureAwait(false);
+                                    chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(json);
+                                    if (chosen != null)
+                                    {
+                                        state.Settings.MeniqHubUrl = b;
+                                        break;
+                                    }
+                                }
+                                catch { }
                             }
-                            catch { }
                         }
                     }
 

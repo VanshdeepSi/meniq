@@ -293,8 +293,10 @@ namespace OpenPixel.Services
             bool isTplApply = path.Equals("/api/template/apply", StringComparison.OrdinalIgnoreCase);
             bool isShot = path.Equals("/api/shot", StringComparison.OrdinalIgnoreCase);
             bool isDisconnect = path.Equals("/api/disconnect", StringComparison.OrdinalIgnoreCase);
+            bool isShelfMutate = path.Equals("/api/shelf/delete", StringComparison.OrdinalIgnoreCase) ||
+                                 path.Equals("/api/shelf/clear", StringComparison.OrdinalIgnoreCase);
 
-            if (!isClipboard && !isShelfDl && !isShelfList && !isAudioSel && !isMixerSet && !isTplApply && !isShot && !isDisconnect)
+            if (!isClipboard && !isShelfDl && !isShelfList && !isAudioSel && !isMixerSet && !isTplApply && !isShot && !isDisconnect && !isShelfMutate)
                 return false;
 
             if (!IsTokenValid(state, qParams, bearer, xTok, remoteIp))
