@@ -61,7 +61,43 @@ namespace OpenPixel.Rendering
         // primitive) every frame is what made theme/scroll animations stutter:
         // dozens of fonts per frame cost more than the drawing itself.
         private readonly Dictionary<(int FontIndex, bool Mono, float Size, bool Bold), Font> _fontCache = new();
+        private readonly Dictionary<(string Family, float Size, int Style), Font> _customFontCache = new();
         private readonly Dictionary<(StringAlignment H, StringAlignment V, bool NoWrap), StringFormat> _formatCache = new();
+        private static readonly Lazy<HashSet<string>> InstalledFontFamilies = new(() =>
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using var ifc = new System.Drawing.Text.InstalledFontCollection();
+                foreach (var ff in ifc.Families)
+                {
+                    if (!string.IsNullOrWhiteSpace(ff.Name)) set.Add(ff.Name);
+                }
+            }
+            catch { }
+            return set;
+        });
+
+        public static string ResolveSafeFontFamily(string requested)
+        {
+            if (string.IsNullOrWhiteSpace(requested)) return "Segoe UI";
+            string primary = requested.Split(',')[0].Trim().Trim('"', '\'');
+            if (string.IsNullOrWhiteSpace(primary)) return "Segoe UI";
+            var installed = InstalledFontFamilies.Value;
+            if (installed.Contains(primary)) return primary;
+            string lower = primary.ToLowerInvariant();
+            if (lower.Contains("cinzel") || lower.Contains("playfair") || lower.Contains("garamond") || lower.Contains("serif"))
+                return installed.Contains("Georgia") ? "Georgia" : "Times New Roman";
+            if (lower.Contains("oswald") || lower.Contains("bebas") || lower.Contains("anton") || lower.Contains("condensed"))
+                return installed.Contains("Bahnschrift Condensed") ? "Bahnschrift Condensed" : (installed.Contains("Impact") ? "Impact" : "Arial Narrow");
+            if (lower.Contains("jetbrains") || lower.Contains("fira") || lower.Contains("ibm plex mono") || lower.Contains("mono"))
+                return installed.Contains("Consolas") ? "Consolas" : "Courier New";
+            if (lower.Contains("space grotesk") || lower.Contains("outfit") || lower.Contains("syne"))
+                return installed.Contains("Segoe UI Variable Display") ? "Segoe UI Variable Display" : "Bahnschrift";
+            if (lower.Contains("inter") || lower.Contains("geist") || lower.Contains("sf pro"))
+                return installed.Contains("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+            return "Segoe UI";
+        }
         private readonly SolidBrush _paintBrush = new(Color.White);
         private readonly Pen _paintPen = new(Color.White, 1.0f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         private readonly GraphicsPath _shapePath = new();
@@ -1124,6 +1160,63 @@ namespace OpenPixel.Rendering
             }
         }
 
+        public void DrawTextWithFamily(
+            string text, RectangleF rect, float fontSizeDip, string requestedFamily, FontStyle style, Color color,
+            StringAlignment hAlign = StringAlignment.Near, StringAlignment vAlign = StringAlignment.Center, bool noWrap = true)
+        {
+            if (_g == null || string.IsNullOrEmpty(text) || rect.Width <= 1 || rect.Height <= 1) return;
+            if (MultiScriptTextRenderer.NeedsComplexShaping(text))
+            {
+                MultiScriptTextRenderer.DrawOnGdiGraphics(_g, text, rect, fontSizeDip, (style & FontStyle.Bold) != 0, color, hAlign, vAlign);
+                return;
+            }
+            rect = new RectangleF(
+                SpringPresets.SnapDipToWholePixel(rect.X, _dpiScale),
+                SpringPresets.SnapDipToWholePixel(rect.Y, _dpiScale),
+                Math.Max(2.0f, SpringPresets.SnapDipToWholePixel(rect.Width, _dpiScale)),
+                Math.Max(2.0f, SpringPresets.SnapDipToWholePixel(rect.Height, _dpiScale)));
+            float scale = Math.Clamp(GlobalAppState.Instance.Settings.TextScale, 0.85f, 1.5f);
+            float surfaceDpi = _g.DpiY > 1.0f ? _g.DpiY : 96.0f;
+            float dipToPoints = 0.78f;
+            float sz = Math.Max(7.5f, fontSizeDip * scale * Math.Clamp(TextScaleMultiplier, 0.72f, 2.2f) * dipToPoints * (96.0f / surfaceDpi));
+            string safeFamily = ResolveSafeFontFamily(requestedFamily);
+            var key = (Family: safeFamily, Size: MathF.Round(sz * 10.0f) / 10.0f, Style: (int)style);
+            if (!_customFontCache.TryGetValue(key, out Font font))
+            {
+                if (_customFontCache.Count >= 96)
+                {
+                    foreach (Font cached in _customFontCache.Values) cached.Dispose();
+                    _customFontCache.Clear();
+                }
+                try { font = new Font(safeFamily, key.Size, style, GraphicsUnit.Point); }
+                catch { font = UiFonts.Get(key.Size, (style & FontStyle.Bold) != 0, false); }
+                _customFontCache[key] = font;
+            }
+            var formatKey = (H: hAlign, V: vAlign, NoWrap: noWrap);
+            if (!_formatCache.TryGetValue(formatKey, out StringFormat sf))
+            {
+                sf = new StringFormat
+                {
+                    Alignment = hAlign,
+                    LineAlignment = vAlign,
+                    Trimming = StringTrimming.EllipsisCharacter,
+                    FormatFlags = noWrap ? StringFormatFlags.NoWrap : 0
+                };
+                _formatCache[formatKey] = sf;
+            }
+            var prevPixelOffset = _g.PixelOffsetMode;
+            _g.PixelOffsetMode = PixelOffsetMode.Default;
+            try
+            {
+                _paintBrush.Color = ApplyOpacity(color);
+                _g.DrawString(text, font, _paintBrush, rect, sf);
+            }
+            finally
+            {
+                _g.PixelOffsetMode = prevPixelOffset;
+            }
+        }
+
         // Wide letter-spaced uppercase typography (day name, date, "- 11:30 AM -").
         // Each glyph is placed individually because GDI+ has no tracking support.
         public void DrawTrackedText(
@@ -1902,6 +1995,8 @@ namespace OpenPixel.Rendering
             _albumSatFilter = null;
             foreach (Font font in _fontCache.Values) font.Dispose();
             _fontCache.Clear();
+            foreach (Font font in _customFontCache.Values) font.Dispose();
+            _customFontCache.Clear();
             foreach (StringFormat sf in _formatCache.Values) sf.Dispose();
             _formatCache.Clear();
             _measureG?.Dispose();

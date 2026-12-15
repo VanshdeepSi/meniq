@@ -1,43 +1,55 @@
 export type HubCategory =
   | 'All'
   | 'Football'
+  | 'Cinema & Heroes'
   | 'Sports & Speed'
   | 'Cosmos'
   | 'Heritage'
+  | 'Anime & Cyber'
   | 'Landscapes'
+  | 'Gaming & Minimal'
   | 'Template Builder'
   | 'How to Install';
 
-export type WidgetKindId = 0 | 3 | 4 | 8 | 9 | 14 | 20 | 21 | 22;
+export type WidgetKindId = 0 | 3 | 4 | 8 | 9 | 12 | 14 | 20 | 21 | 22 | 23;
 
-export type ClockVisualVariant =
-  | 'messi-editorial'
-  | 'barca-blaugrana'
-  | 'cr7-nocturne'
-  | 'neymar-joga'
-  | 'scoreboard-mono'
-  | 'pit-telemetry'
-  | 'court-clutch'
-  | 'orbital-corner'
-  | 'horizon-wide'
-  | 'nebula-moon'
-  | 'serif-heritage'
-  | 'gold-serif'
-  | 'vermilion-zen'
-  | 'sky-alpenglow'
-  | 'nordic-clean'
-  | 'fuji-calm';
+export type ClockArchetype =
+  | 'giant-hero-serif'
+  | 'vertical-stacked-neon'
+  | 'split-poster-condensed'
+  | 'orbital-ring-minimal'
+  | 'pitwall-telemetry-hud'
+  | 'broadcast-scoreboard'
+  | 'bottom-left-editorial'
+  | 'minimal-bar-clock';
+
+export type CompanionArchetype =
+  | 'vinyl-sleeve'
+  | 'telemetry-cluster'
+  | 'astronomy-moon'
+  | 'focus-pill'
+  | 'matchday-badge'
+  | 'accent-stripe';
+
+export type ClockVisualVariant = string;
 
 export interface TemplateWidgetSpec {
   Type: WidgetKindId;
   NormX: number;
   NormY: number;
+  NormW?: number;
+  NormH?: number;
   ScalePercent: number;
   StyleMode: number; // 0 = Glass, 2 = Light, 3 = BorderlessText
   OpacityPercent: number;
   GlassBlurOverride: number;
   CornerRadiusDip: number;
   CustomAccentArgb: number;
+  Archetype?: string;
+  Align?: 'left' | 'center' | 'right';
+  FontFamily?: string;
+  AccentHex?: string;
+  Label?: string;
 }
 
 export interface TemplateWallpaperSpec {
@@ -71,6 +83,10 @@ export interface TemplateLyricsSpec {
   NormH: number;
   ShowTranslation: boolean;
   ShowRomanization: boolean;
+  Align?: 'left' | 'center' | 'right';
+  FontFamily?: string;
+  AccentHex?: string;
+  GlowColor?: string;
 }
 
 export interface DesktopTemplateSpec {
@@ -102,6 +118,10 @@ export interface HubTemplateItem {
   clockVariant: ClockVisualVariant;
   badgeText: string;
   templateUrl: string;
+  featured?: boolean;
+  applies_count?: number;
+  likes_count?: number;
+  created_at?: string;
   spec: DesktopTemplateSpec;
 }
 
@@ -121,10 +141,12 @@ export const WIDGET_LABELS: Record<WidgetKindId, string> = {
   4: 'Calendar Month',
   8: 'Focus + Ambient',
   9: 'Telemetry Rings',
+  12: 'Custom Accent Badge',
   14: 'Now Playing Glass',
-  20: 'Editorial Clock',
+  20: 'Archetype Clock',
   21: 'Vinyl Turntable',
   22: 'Album Cover Card',
+  23: 'Lyrics Studio Card',
 };
 
 export function hexToArgbInt32(hex: string): number {

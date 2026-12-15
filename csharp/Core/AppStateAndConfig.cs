@@ -23,6 +23,13 @@ namespace OpenPixel.Core
         public int OpacityPercent { get; set; } = 100;
         public float GlassBlurOverride { get; set; } = -1.0f;
         public float CornerRadiusDip { get; set; } = 22.0f;
+        public string Archetype { get; set; } = "";
+        public string FontFamily { get; set; } = "";
+        public string Align { get; set; } = "left";
+        public string AccentHex { get; set; } = "";
+        public string Label { get; set; } = "";
+        public double NormW { get; set; } = 0.0;
+        public double NormH { get; set; } = 0.0;
     }
 
     public sealed class AppAudioSession

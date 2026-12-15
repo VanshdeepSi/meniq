@@ -18,12 +18,19 @@ namespace OpenPixel.Services
         public int Type { get; set; }
         public double NormX { get; set; }
         public double NormY { get; set; }
+        public double NormW { get; set; } = 0.0;
+        public double NormH { get; set; } = 0.0;
         public int ScalePercent { get; set; } = 100;
         public int StyleMode { get; set; } = 0;
         public int OpacityPercent { get; set; } = 100;
         public float GlassBlurOverride { get; set; } = -1.0f;
         public float CornerRadiusDip { get; set; } = 22.0f;
         public int CustomAccentArgb { get; set; } = 0;
+        public string Archetype { get; set; } = "";
+        public string Align { get; set; } = "left";
+        public string FontFamily { get; set; } = "";
+        public string AccentHex { get; set; } = "";
+        public string Label { get; set; } = "";
     }
 
     public sealed class TemplateWallpaperSpec
@@ -61,6 +68,10 @@ namespace OpenPixel.Services
         public double NormH { get; set; } = 0.14;
         public bool ShowTranslation { get; set; } = true;
         public bool ShowRomanization { get; set; } = false;
+        public string Align { get; set; } = "center";
+        public string FontFamily { get; set; } = "";
+        public string AccentHex { get; set; } = "";
+        public string GlowColor { get; set; } = "";
     }
 
     public sealed class DesktopTemplateSpec
@@ -429,6 +440,7 @@ namespace OpenPixel.Services
                             if (tw == null) continue;
                             int px = wa.Left + (int)Math.Round(Math.Clamp(tw.NormX, 0.0, 0.92) * wa.Width);
                             int py = wa.Top + (int)Math.Round(Math.Clamp(tw.NormY, 0.0, 0.88) * wa.Height);
+                            int accentArgb = tw.CustomAccentArgb != 0 ? tw.CustomAccentArgb : ParseHexArgb(tw.AccentHex);
                             pinList.Add(new WidgetPinRecord
                             {
                                 Type = tw.Type,
@@ -439,7 +451,14 @@ namespace OpenPixel.Services
                                 OpacityPercent = tw.OpacityPercent > 0 ? Math.Clamp(tw.OpacityPercent, 35, 100) : 100,
                                 GlassBlurOverride = tw.GlassBlurOverride,
                                 CornerRadiusDip = tw.CornerRadiusDip > 1.0f ? tw.CornerRadiusDip : 22.0f,
-                                CustomAccentArgb = tw.CustomAccentArgb
+                                CustomAccentArgb = accentArgb,
+                                Archetype = tw.Archetype ?? "",
+                                FontFamily = tw.FontFamily ?? "",
+                                Align = string.IsNullOrWhiteSpace(tw.Align) ? "left" : tw.Align.Trim().ToLowerInvariant(),
+                                AccentHex = tw.AccentHex ?? "",
+                                Label = tw.Label ?? "",
+                                NormW = tw.NormW > 0 ? Math.Clamp(tw.NormW, 0.06, 0.80) : 0.0,
+                                NormH = tw.NormH > 0 ? Math.Clamp(tw.NormH, 0.04, 0.70) : 0.0
                             });
                         }
                     }
@@ -456,6 +475,24 @@ namespace OpenPixel.Services
                         s.LyricsStudio.FloatingLayout = spec.Lyrics.FloatingLayout;
                         s.LyricsStudio.ShowTranslation = spec.Lyrics.ShowTranslation;
                         s.LyricsStudio.ShowRomanization = spec.Lyrics.ShowRomanization;
+                        if (!string.IsNullOrWhiteSpace(spec.Lyrics.Align))
+                        {
+                            s.LyricsStudio.Alignment = spec.Lyrics.Align.Trim().ToLowerInvariant() switch
+                            {
+                                "left" => LyricsAlignment.Left,
+                                "right" => LyricsAlignment.Right,
+                                _ => LyricsAlignment.Center
+                            };
+                        }
+                        if (!string.IsNullOrWhiteSpace(spec.Lyrics.FontFamily))
+                        {
+                            s.LyricsStudio.FontFamily = LiquidGlassRenderer.ResolveSafeFontFamily(spec.Lyrics.FontFamily);
+                        }
+                        int lyrGlow = ParseHexArgb(!string.IsNullOrWhiteSpace(spec.Lyrics.GlowColor) ? spec.Lyrics.GlowColor : spec.Lyrics.AccentHex);
+                        if (lyrGlow != 0)
+                        {
+                            s.LyricsStudio.GradientTextEndArgb = lyrGlow;
+                        }
                         s.LyricsStudio.FloatingW = Math.Clamp((int)Math.Round(spec.Lyrics.NormW * wa.Width), 320, Math.Max(360, wa.Width - 40));
                         s.LyricsStudio.FloatingH = Math.Clamp((int)Math.Round(spec.Lyrics.NormH * wa.Height), 96, Math.Max(130, wa.Height - 40));
                         s.LyricsStudio.FloatingX = wa.Left + (int)Math.Round(Math.Clamp(spec.Lyrics.NormX, 0.0, 0.85) * wa.Width);
@@ -702,6 +739,17 @@ namespace OpenPixel.Services
             spec.IsBuiltIn = false;
             SaveCustomTemplate(spec);
             return spec;
+        }
+
+        private static int ParseHexArgb(string hex)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return 0;
+            string clean = hex.Trim().TrimStart('#');
+            if (clean.Length == 6 && int.TryParse(clean, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out int rgb))
+                return unchecked((int)(0xFF000000u | (uint)rgb));
+            if (clean.Length == 8 && int.TryParse(clean, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out int argb))
+                return argb;
+            return 0;
         }
 
         private static string SanitizeSlug(string name)

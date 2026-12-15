@@ -132,25 +132,33 @@ export const DesktopStage: React.FC<DesktopStageProps> = ({
       };
     };
 
+    const effAccent = w.AccentHex || accentHex;
+    const effFont = w.FontFamily || fontFamily;
+    const widthStyle = w.NormW && w.NormW > 0 ? { width: `${w.NormW * 100}%` } : undefined;
+    const heightStyle = w.NormH && w.NormH > 0 ? { minHeight: `${w.NormH * 100}%` } : undefined;
+    const alignCls = w.Align === 'center' ? 'text-center' : w.Align === 'right' ? 'text-right' : 'text-left';
+
     return (
       <div
-        key={`${w.Type}-${idx}`}
+        key={`${w.Type}-${w.Archetype || 'def'}-${idx}`}
         onPointerDown={onDown}
         style={{
           left: `${w.NormX * 100}%`,
           top: `${w.NormY * 100}%`,
+          ...widthStyle,
+          ...heightStyle,
           opacity: baseOpacity,
           transform: `scale(${scale})`,
           transformOrigin: 'top left',
           borderRadius: `${w.CornerRadiusDip || 20}px`,
-          fontFamily,
+          fontFamily: effFont,
           ...blurStyle,
         }}
-        className={`absolute select-none border transition-shadow ${containerCls} ${
+        className={`absolute select-none border transition-shadow ${alignCls} ${containerCls} ${
           interactiveDrag ? 'cursor-grab active:cursor-grabbing hover:ring-1 hover:ring-[#2BE4EA]/70' : ''
         } ${selected ? 'ring-2 ring-[#2BE4EA]' : ''}`}
       >
-        {renderWidgetInner(w.Type, accentHex, secondaryHex, isLight && !isBorderless, clockVariant, fontFamily)}
+        {renderWidgetInner(w, effAccent, secondaryHex, isLight && !isBorderless, clockVariant, effFont)}
       </div>
     );
   };
@@ -296,18 +304,23 @@ export const DesktopStage: React.FC<DesktopStageProps> = ({
             left: `${spec.Lyrics.NormX * 100}%`,
             top: `${spec.Lyrics.NormY * 100}%`,
             width: `${spec.Lyrics.NormW * 100}%`,
+            fontFamily: spec.Lyrics.FontFamily || fontFamily,
+            textAlign: spec.Lyrics.Align || 'center',
           }}
-          className={`pointer-events-none absolute z-20 rounded-xl px-3 py-1.5 text-center transition-all ${
+          className={`pointer-events-none absolute z-20 rounded-xl px-3 py-1.5 transition-all ${
             lyricPreset === 3
               ? 'border border-[#2BE4EA]/30 bg-black/65 font-mono shadow-[0_0_24px_rgba(240,78,152,0.22)]'
               : 'bg-transparent'
           }`}
         >
-          <div className="mb-0.5 text-[clamp(7px,0.85cqw,10px)] uppercase tracking-[0.2em] text-white/60 drop-shadow-[0_1px_6px_rgba(0,0,0,0.9)]">
+          <div
+            className="mb-0.5 text-[clamp(7px,0.85cqw,10px)] uppercase tracking-[0.2em] drop-shadow-[0_1px_6px_rgba(0,0,0,0.9)]"
+            style={{ color: spec.Lyrics.GlowColor || spec.Lyrics.AccentHex || 'rgba(255,255,255,0.68)' }}
+          >
             {LYRICS_PRESET_NAMES[lyricPreset] || 'Lyrics Studio'}
           </div>
           <div
-            className={`leading-snug transition-all drop-shadow-[0_2px_12px_rgba(0,0,0,0.95)] ${
+            className={`leading-snug transition-all ${
               lyricPreset === 1
                 ? 'text-[clamp(12px,1.55cqw,19px)] font-extrabold tracking-tight'
                 : lyricPreset === 2
@@ -320,6 +333,7 @@ export const DesktopStage: React.FC<DesktopStageProps> = ({
               backgroundImage: `linear-gradient(90deg, #FFFFFF ${lineProgress}%, rgba(255,255,255,0.62) ${lineProgress + 8}%)`,
               WebkitBackgroundClip: 'text',
               WebkitTextFillColor: 'transparent',
+              filter: `drop-shadow(0 2px 10px ${spec.Lyrics.GlowColor || accentHex}88)`,
             }}
           >
             {SAMPLE_LYRICS[activeLineIdx]}
@@ -376,8 +390,186 @@ export const DesktopStage: React.FC<DesktopStageProps> = ({
   );
 };
 
+function renderArchetypeClockInner(
+  arch: string,
+  w: TemplateWidgetSpec,
+  accentHex: string,
+  secondaryHex: string | undefined,
+  lightText: boolean,
+  fontFamily: string,
+) {
+  const inkCol = lightText ? '#0f172a' : '#ffffff';
+  const mutedCls = lightText ? 'text-zinc-600' : 'text-zinc-300/85';
+  const label = (w.Label || 'MON 14 DEC').toUpperCase();
+  const align = w.Align || 'left';
+  const flexAlign = align === 'center' ? 'items-center text-center' : align === 'right' ? 'items-end text-right' : 'items-start text-left';
+
+  switch (arch) {
+    case 'giant-hero-serif':
+      return (
+        <div className={`flex flex-col px-3 py-1 ${flexAlign}`} style={{ fontFamily }}>
+          <div className="text-[clamp(7px,0.85cqw,10px)] font-semibold uppercase tracking-[0.28em]" style={{ color: accentHex }}>
+            {label}
+          </div>
+          <div
+            className="mt-0.5 text-[clamp(26px,4.8cqw,62px)] font-semibold italic leading-none tracking-tight"
+            style={{ color: inkCol, textShadow: lightText ? 'none' : '0 4px 20px rgba(0,0,0,0.65)' }}
+          >
+            22<span style={{ color: accentHex }}>:</span>42
+          </div>
+          <div className="my-1.5 h-[1.5px] w-[clamp(36px,6cqw,72px)] rounded-full" style={{ backgroundColor: accentHex }} />
+          <div className={`text-[clamp(8px,0.9cqw,11px)] tracking-[0.16em] uppercase ${mutedCls}`}>December 14 · Tranquility</div>
+        </div>
+      );
+
+    case 'vertical-stacked-neon':
+      return (
+        <div
+          className={`flex flex-col px-3 py-2 ${flexAlign} ${align === 'right' ? 'border-r-[3px]' : 'border-l-[3px]'}`}
+          style={{ fontFamily, borderColor: accentHex }}
+        >
+          <div
+            className="text-[clamp(24px,3.8cqw,48px)] font-black leading-[0.86] tracking-tighter"
+            style={{ color: inkCol, textShadow: lightText ? 'none' : '0 4px 18px rgba(0,0,0,0.75)' }}
+          >
+            22
+          </div>
+          <div
+            className="text-[clamp(24px,3.8cqw,48px)] font-black leading-[0.86] tracking-tighter"
+            style={{ color: accentHex, textShadow: `0 0 18px ${accentHex}66` }}
+          >
+            42
+          </div>
+          <div className="mt-1.5 text-[clamp(7px,0.75cqw,9.5px)] font-bold uppercase tracking-[0.22em]" style={{ color: accentHex }}>
+            {label}
+          </div>
+          <div className={`text-[clamp(7.5px,0.8cqw,10px)] ${mutedCls}`}>MON 14 DEC</div>
+        </div>
+      );
+
+    case 'split-poster-condensed':
+      return (
+        <div
+          className={`flex flex-col px-3 py-1.5 ${flexAlign} ${align === 'right' ? 'border-r-[3.5px]' : 'border-l-[3.5px]'}`}
+          style={{ fontFamily, borderColor: accentHex }}
+        >
+          <div className="text-[clamp(7px,0.8cqw,10px)] font-bold uppercase tracking-[0.26em]" style={{ color: accentHex }}>
+            {label}
+          </div>
+          <div
+            className="mt-0.5 text-[clamp(26px,4.5cqw,56px)] font-extrabold leading-[0.9] tracking-tight uppercase"
+            style={{ color: inkCol, textShadow: lightText ? 'none' : '0 4px 22px rgba(0,0,0,0.85)' }}
+          >
+            22<span style={{ color: secondaryHex || accentHex }}>:</span>42
+          </div>
+          <div className={`mt-1 text-[clamp(7.5px,0.85cqw,10px)] uppercase tracking-[0.2em] ${mutedCls}`}>MON · DEC 14</div>
+        </div>
+      );
+
+    case 'orbital-ring-minimal':
+      return (
+        <div className="flex items-center gap-3 px-3 py-2" style={{ fontFamily }}>
+          <div
+            className="relative flex h-[clamp(36px,4.2cqw,54px)] w-[clamp(36px,4.2cqw,54px)] shrink-0 items-center justify-center rounded-full border-2"
+            style={{ borderColor: `${accentHex}55`, boxShadow: `inset 0 0 12px ${accentHex}33` }}
+          >
+            <span
+              className="absolute -top-0.5 h-2 w-2 rounded-full"
+              style={{ backgroundColor: accentHex, boxShadow: `0 0 10px ${accentHex}` }}
+            />
+            <Moon className="h-[clamp(14px,1.6cqw,20px)] w-[clamp(14px,1.6cqw,20px)]" style={{ color: accentHex }} />
+          </div>
+          <div className="text-left">
+            <div className="text-[clamp(7px,0.78cqw,9.5px)] font-semibold uppercase tracking-[0.24em]" style={{ color: accentHex }}>
+              {label}
+            </div>
+            <div className="text-[clamp(18px,2.8cqw,34px)] font-light leading-tight tracking-tight" style={{ color: inkCol }}>
+              22<span className="opacity-45">:</span>42
+            </div>
+            <div className={`text-[clamp(7px,0.8cqw,9.5px)] ${mutedCls}`}>Waxing Gibbous · 78%</div>
+          </div>
+        </div>
+      );
+
+    case 'pitwall-telemetry-hud':
+      return (
+        <div className="px-3.5 py-2 text-left" style={{ fontFamily, borderTop: `2px solid ${accentHex}` }}>
+          <div className="flex items-center justify-between gap-3 text-[clamp(7px,0.75cqw,9px)] font-mono uppercase tracking-[0.2em]">
+            <span style={{ color: accentHex }}>{label}</span>
+            <span className={mutedCls}>SYNC LOCK</span>
+          </div>
+          <div className="mt-0.5 font-mono text-[clamp(18px,2.7cqw,32px)] font-bold tracking-tight" style={{ color: inkCol }}>
+            22:42:08
+          </div>
+          <div className={`mt-1 flex items-center gap-3 font-mono text-[clamp(7.5px,0.8cqw,10px)] ${mutedCls}`}>
+            <span>CPU 14%</span>
+            <span>RAM 41%</span>
+            <span style={{ color: accentHex }}>BAT 86%</span>
+          </div>
+        </div>
+      );
+
+    case 'broadcast-scoreboard':
+      return (
+        <div
+          className="flex items-center justify-between gap-4 border-l-4 px-3.5 py-2 text-left"
+          style={{ fontFamily, borderLeftColor: accentHex }}
+        >
+          <div>
+            <div className="text-[clamp(7px,0.78cqw,9.5px)] font-bold uppercase tracking-[0.22em]" style={{ color: accentHex }}>
+              {label}
+            </div>
+            <div className="text-[clamp(20px,2.9cqw,36px)] font-bold leading-none" style={{ color: inkCol }}>
+              22:42
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-[clamp(8px,0.9cqw,11px)] font-bold uppercase tracking-wider" style={{ color: inkCol }}>
+              MON 14 DEC
+            </div>
+            <div className={`text-[clamp(7.5px,0.82cqw,10px)] ${mutedCls}`}>14°C · 86%</div>
+          </div>
+        </div>
+      );
+
+    case 'minimal-bar-clock':
+      return (
+        <div className="flex items-center gap-2.5 px-3.5 py-1.5 text-left whitespace-nowrap" style={{ fontFamily }}>
+          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: accentHex }} />
+          <span className="text-[clamp(12px,1.5cqw,18px)] font-bold" style={{ color: inkCol }}>
+            22:42
+          </span>
+          <span className={`text-[clamp(8px,0.9cqw,11px)] ${mutedCls}`}>|</span>
+          <span className={`text-[clamp(8px,0.9cqw,11px)] font-medium ${mutedCls}`}>{label}</span>
+          <span className={`text-[clamp(8px,0.9cqw,11px)] ${mutedCls}`}>|</span>
+          <span className="text-[clamp(8px,0.9cqw,11px)] font-semibold" style={{ color: accentHex }}>
+            14°C
+          </span>
+        </div>
+      );
+
+    case 'bottom-left-editorial':
+    default:
+      return (
+        <div className={`flex flex-col px-3 py-1.5 ${flexAlign}`} style={{ fontFamily }}>
+          <div
+            className="text-[clamp(22px,3.6cqw,46px)] font-bold leading-none tracking-tight"
+            style={{ color: inkCol, textShadow: lightText ? 'none' : '0 3px 16px rgba(0,0,0,0.82)' }}
+          >
+            22:42
+          </div>
+          <div className="my-1.5 h-[2px] w-12 rounded-full" style={{ backgroundColor: accentHex }} />
+          <div className="text-[clamp(7.5px,0.85cqw,10px)] font-bold uppercase tracking-[0.22em]" style={{ color: accentHex }}>
+            {label}
+          </div>
+          <div className={`text-[clamp(7.5px,0.85cqw,10px)] ${mutedCls}`}>Monday, December 14</div>
+        </div>
+      );
+  }
+}
+
 function renderWidgetInner(
-  type: WidgetKindId,
+  w: TemplateWidgetSpec,
   accentHex: string,
   secondaryHex: string | undefined,
   lightText: boolean,
@@ -385,9 +577,46 @@ function renderWidgetInner(
   fontFamily: string,
 ) {
   const muted = lightText ? 'text-zinc-600' : 'text-zinc-300/85';
+  const arch = (w.Archetype || '').trim().toLowerCase();
+
+  if (arch && (w.Type === 0 || w.Type === 20 || arch.includes('clock') || arch.includes('serif') || arch.includes('neon') || arch.includes('condensed') || arch.includes('orbital') || arch.includes('pitwall') || arch.includes('scoreboard') || arch.includes('editorial'))) {
+    return renderArchetypeClockInner(arch, w, accentHex, secondaryHex, lightText, fontFamily);
+  }
+
+  if (arch === 'astronomy-moon' || (w.Type === 12 && arch.includes('moon'))) {
+    return (
+      <div className="flex items-center gap-2.5 px-3 py-2 text-left" style={{ fontFamily }}>
+        <div
+          className="flex h-[clamp(26px,2.8cqw,36px)] w-[clamp(26px,2.8cqw,36px)] items-center justify-center rounded-full border"
+          style={{ borderColor: `${accentHex}88`, backgroundColor: `${accentHex}22` }}
+        >
+          <Moon className="h-[clamp(12px,1.3cqw,16px)] w-[clamp(12px,1.3cqw,16px)]" style={{ color: accentHex }} />
+        </div>
+        <div>
+          <div className="text-[clamp(7px,0.78cqw,9.5px)] font-bold uppercase tracking-[0.18em]" style={{ color: accentHex }}>
+            {w.Label || 'LUNAR TELEMETRY'}
+          </div>
+          <div className="text-[clamp(9px,1.05cqw,12px)] font-semibold">Waxing Gibbous · 78%</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (arch === 'matchday-badge' || arch === 'accent-stripe' || w.Type === 12) {
+    return (
+      <div className="border-l-[3px] px-3 py-2 text-left" style={{ fontFamily, borderLeftColor: accentHex }}>
+        <div className="text-[clamp(7px,0.8cqw,9.5px)] font-bold uppercase tracking-[0.2em]" style={{ color: accentHex }}>
+          {w.Label || 'MENIQ LIVE'}
+        </div>
+        <div className="mt-0.5 text-[clamp(9.5px,1.1cqw,13px)] font-bold">14°C · Clear Night</div>
+        <div className={`text-[clamp(7.5px,0.8cqw,10px)] ${muted}`}>BAT 86% · CPU 14%</div>
+      </div>
+    );
+  }
+
   const bigDigits = 'text-[clamp(20px,3.6cqw,46px)] leading-none';
 
-  switch (type) {
+  switch (w.Type) {
     case 0:
       return (
         <div className="px-3 py-1.5 text-left" style={{ fontFamily }}>

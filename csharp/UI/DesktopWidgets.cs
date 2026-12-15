@@ -50,6 +50,68 @@ namespace OpenPixel.UI
         public float GlassBlurOverride { get; set; } = -1.0f;
         public float CornerRadiusDip { get; set; } = 22.0f;
         public int ScalePercent { get; private set; } = 100;
+        public string Archetype { get; set; } = "";
+        public string CustomFontFamily { get; set; } = "";
+        public string CustomAlign { get; set; } = "left";
+        public string CustomLabel { get; set; } = "";
+        public string CustomAccentHex { get; set; } = "";
+        public int ExplicitBaseWidth { get; set; } = 0;
+        public int ExplicitBaseHeight { get; set; } = 0;
+
+        public void ApplyArchetypeMetadata(WidgetPinRecord rec)
+        {
+            if (rec == null) return;
+            Archetype = rec.Archetype ?? "";
+            CustomFontFamily = rec.FontFamily ?? "";
+            CustomAlign = string.IsNullOrWhiteSpace(rec.Align) ? "left" : rec.Align.Trim().ToLowerInvariant();
+            CustomLabel = rec.Label ?? "";
+            CustomAccentHex = rec.AccentHex ?? "";
+
+            Rectangle wa = Screen.FromPoint(new Point(rec.X, rec.Y)).WorkingArea;
+            if (wa.Width <= 0) wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+
+            if (rec.NormW > 0.01)
+                ExplicitBaseWidth = Math.Clamp((int)Math.Round(rec.NormW * wa.Width), 116, Math.Min(920, wa.Width - 20));
+            else
+                ExplicitBaseWidth = DefaultArchetypeWidth(Archetype);
+
+            if (rec.NormH > 0.01)
+                ExplicitBaseHeight = Math.Clamp((int)Math.Round(rec.NormH * wa.Height), 52, Math.Min(640, wa.Height - 20));
+            else
+                ExplicitBaseHeight = DefaultArchetypeHeight(Archetype);
+        }
+
+        private static int DefaultArchetypeWidth(string arch) => (arch ?? "").Trim().ToLowerInvariant() switch
+        {
+            "giant-hero-serif" => 440,
+            "vertical-stacked-neon" => 152,
+            "split-poster-condensed" => 310,
+            "orbital-ring-minimal" => 260,
+            "pitwall-telemetry-hud" => 316,
+            "broadcast-scoreboard" => 296,
+            "bottom-left-editorial" => 340,
+            "minimal-bar-clock" => 380,
+            "astronomy-moon" => 250,
+            "matchday-badge" => 240,
+            "accent-stripe" => 240,
+            _ => 0
+        };
+
+        private static int DefaultArchetypeHeight(string arch) => (arch ?? "").Trim().ToLowerInvariant() switch
+        {
+            "giant-hero-serif" => 154,
+            "vertical-stacked-neon" => 248,
+            "split-poster-condensed" => 156,
+            "orbital-ring-minimal" => 148,
+            "pitwall-telemetry-hud" => 136,
+            "broadcast-scoreboard" => 116,
+            "bottom-left-editorial" => 148,
+            "minimal-bar-clock" => 70,
+            "astronomy-moon" => 104,
+            "matchday-badge" => 96,
+            "accent-stripe" => 96,
+            _ => 0
+        };
 
         private bool _isDragging;
         private bool _isResizing;
@@ -320,8 +382,10 @@ namespace OpenPixel.UI
             float k = ScalePercent / 100.0f;
             int cx = _screenX + Width / 2;
             int cy = _screenY + Height / 2;
-            int w = Math.Max(120, (int)MathF.Round(BaseWidth(WidgetType) * k));
-            int h = Math.Max(80, (int)MathF.Round(BaseHeight(WidgetType) * k));
+            int baseW = ExplicitBaseWidth > 0 ? ExplicitBaseWidth : BaseWidth(WidgetType);
+            int baseH = ExplicitBaseHeight > 0 ? ExplicitBaseHeight : BaseHeight(WidgetType);
+            int w = Math.Max(110, (int)MathF.Round(baseW * k));
+            int h = Math.Max(48, (int)MathF.Round(baseH * k));
             Width = w;
             Height = h;
             if (!keepTopLeft)
@@ -419,7 +483,10 @@ namespace OpenPixel.UI
                 DateTime now = DateTime.Now;
                 switch (type)
                 {
-                    case WidgetType.DayClock: DrawDayClock(now, ink, muted, faint); break;
+                    case WidgetType.DayClock:
+                        if (!string.IsNullOrWhiteSpace(Archetype)) DrawArchetypeClock(now, ink, muted, accent);
+                        else DrawDayClock(now, ink, muted, faint);
+                        break;
                     case WidgetType.AnalogClock: DrawAnalogClock(now, ink, muted, accent); break;
                     case WidgetType.Clock: DrawClock(now, ink, muted); break;
                     case WidgetType.WorldClock: DrawWorldClock(now, ink, muted); break;
@@ -432,7 +499,10 @@ namespace OpenPixel.UI
                     case WidgetType.FocusTimer: DrawFocusTimer(ink, muted, accent); break;
                     case WidgetType.PcStats: DrawPcStats(ink, muted, faint); break;
                     case WidgetType.NowPlaying: DrawNowPlaying(ink, muted, accent); break;
-                    case WidgetType.MinimalClock: DrawMinimalClock(now, ink, muted); break;
+                    case WidgetType.MinimalClock:
+                        if (!string.IsNullOrWhiteSpace(Archetype)) DrawArchetypeClock(now, ink, muted, accent);
+                        else DrawMinimalClock(now, ink, muted);
+                        break;
                     case WidgetType.VinylPlayer: DrawVinylPlayer(ink, muted, accent); break;
                     case WidgetType.AlbumCard: DrawAlbumCard(ink, muted, accent); break;
                     case WidgetType.LyricsCard: DrawLyricsCard(ink, muted, accent); break;
@@ -535,7 +605,7 @@ namespace OpenPixel.UI
                     // Tighten the invisible 1/255 alpha hit-box on DayClock to match only visible rows
                     // so empty space below it doesn't block clicks on overlapping widgets underneath!
                     RectangleF hitBox = box;
-                    if (WidgetType == WidgetType.DayClock)
+                    if (WidgetType == WidgetType.DayClock && string.IsNullOrWhiteSpace(Archetype))
                     {
                         var ds = _state.Settings;
                         float dk = ScalePercent / 100.0f;
@@ -629,7 +699,10 @@ namespace OpenPixel.UI
                 DateTime now = DateTime.Now;
                 switch (WidgetType)
                 {
-                    case WidgetType.DayClock: DrawDayClock(now, ink, muted, faint); break;
+                    case WidgetType.DayClock:
+                        if (!string.IsNullOrWhiteSpace(Archetype)) DrawArchetypeClock(now, ink, muted, accent);
+                        else DrawDayClock(now, ink, muted, faint);
+                        break;
                     case WidgetType.AnalogClock: DrawAnalogClock(now, ink, muted, accent); break;
                     case WidgetType.Clock: DrawClock(now, ink, muted); break;
                     case WidgetType.WorldClock: DrawWorldClock(now, ink, muted); break;
@@ -643,7 +716,10 @@ namespace OpenPixel.UI
                     case WidgetType.PcStats: DrawPcStats(ink, muted, faint); break;
                     case WidgetType.StockPrices: DrawStocks(ink, muted, faint, accent); break;
                     case WidgetType.NowPlaying: DrawNowPlaying(ink, muted, accent); break;
-                    case WidgetType.MinimalClock: DrawMinimalClock(now, ink, muted); break;
+                    case WidgetType.MinimalClock:
+                        if (!string.IsNullOrWhiteSpace(Archetype)) DrawArchetypeClock(now, ink, muted, accent);
+                        else DrawMinimalClock(now, ink, muted);
+                        break;
                     case WidgetType.VinylPlayer: DrawVinylPlayer(ink, muted, accent); break;
                     case WidgetType.AlbumCard: DrawAlbumCard(ink, muted, accent); break;
                     case WidgetType.LyricsCard: DrawLyricsCard(ink, muted, accent); break;
@@ -697,14 +773,14 @@ namespace OpenPixel.UI
                     _renderer.AddHitRegion("dw-sz-minus", minusR, () =>
                     {
                         ApplyScale(Math.Clamp(ScalePercent - 15, 60, 200));
-                        if (WidgetType == WidgetType.DayClock) _state.Settings.DayClockScalePercent = ScalePercent;
+                        if (WidgetType == WidgetType.DayClock && string.IsNullOrWhiteSpace(Archetype)) _state.Settings.DayClockScalePercent = ScalePercent;
                         AuxiliaryWindows.NotifyWidgetLayoutChanged(_state, this);
                         ConfigManager.SaveAtomic(_state);
                     });
                     _renderer.AddHitRegion("dw-sz-plus", plusR, () =>
                     {
                         ApplyScale(Math.Clamp(ScalePercent + 15, 60, 200));
-                        if (WidgetType == WidgetType.DayClock) _state.Settings.DayClockScalePercent = ScalePercent;
+                        if (WidgetType == WidgetType.DayClock && string.IsNullOrWhiteSpace(Archetype)) _state.Settings.DayClockScalePercent = ScalePercent;
                         AuxiliaryWindows.NotifyWidgetLayoutChanged(_state, this);
                         ConfigManager.SaveAtomic(_state);
                     });
@@ -1557,6 +1633,11 @@ namespace OpenPixel.UI
         // ------------------------------------------------------------------
         private void DrawMinimalClock(DateTime now, Color ink, Color muted)
         {
+            if (!string.IsNullOrWhiteSpace(Archetype))
+            {
+                DrawArchetypeClock(now, ink, muted, CustomColorArgb != 0 ? Color.FromArgb(CustomColorArgb) : _state.Settings.AccentColorArgb != 0 ? Color.FromArgb(_state.Settings.AccentColorArgb) : CustomAccent);
+                return;
+            }
             float k = ScalePercent / 100.0f;
             string timeText = _state.Settings.Use24HourClock ? now.ToString("HH:mm") : now.ToString("h:mm");
             string ampm = _state.Settings.Use24HourClock ? "" : now.ToString("tt");
@@ -1574,6 +1655,149 @@ namespace OpenPixel.UI
             _renderer.DrawTextStr(sub, new RectangleF(subRect.X, subRect.Y + 1.5f * k, subRect.Width, subRect.Height),
                 12.0f * k, false, Color.FromArgb(90, 0, 0, 0), hAlign: StringAlignment.Center);
             _renderer.DrawTextStr(sub, subRect, 12.0f * k, false, muted, hAlign: StringAlignment.Center);
+        }
+
+        private void DrawArchetypeClock(DateTime now, Color ink, Color muted, Color accent)
+        {
+            float k = ScalePercent / 100.0f;
+            string arch = (Archetype ?? "").Trim().ToLowerInvariant();
+            string fam = string.IsNullOrWhiteSpace(CustomFontFamily) ? "Segoe UI" : CustomFontFamily;
+            StringAlignment hAlign = CustomAlign switch
+            {
+                "center" => StringAlignment.Center,
+                "right" => StringAlignment.Far,
+                _ => StringAlignment.Near
+            };
+            string timeText = _state.Settings.Use24HourClock ? now.ToString("HH:mm") : now.ToString("h:mm");
+            string hh = _state.Settings.Use24HourClock ? now.ToString("HH") : now.ToString("hh");
+            string mm = now.ToString("mm");
+            string dateUpper = now.ToString("ddd · MMM dd", System.Globalization.CultureInfo.InvariantCulture).ToUpperInvariant();
+            string label = string.IsNullOrWhiteSpace(CustomLabel) ? dateUpper : CustomLabel.ToUpperInvariant();
+            Color shadow = Color.FromArgb(145, 0, 0, 0);
+            float pad = 12.0f * k;
+
+            switch (arch)
+            {
+                case "giant-hero-serif":
+                {
+                    string serif = string.IsNullOrWhiteSpace(CustomFontFamily) ? "Georgia" : fam;
+                    _renderer.DrawTextWithFamily(label, new RectangleF(pad, 6.0f * k, Width - pad * 2, 20.0f * k), 11.5f * k, serif, FontStyle.Regular, accent, hAlign);
+                    float tSz = Math.Clamp(Height * 0.48f, 38.0f * k, 84.0f * k);
+                    var tRect = new RectangleF(pad, 24.0f * k, Width - pad * 2, tSz * 1.15f);
+                    _renderer.DrawTextWithFamily(timeText, new RectangleF(tRect.X, tRect.Y + 2.5f * k, tRect.Width, tRect.Height), tSz, serif, FontStyle.Italic | FontStyle.Bold, shadow, hAlign);
+                    _renderer.DrawTextWithFamily(timeText, tRect, tSz, serif, FontStyle.Italic | FontStyle.Bold, Color.FromArgb(242, ink.R, ink.G, ink.B), hAlign);
+                    float lineY = tRect.Bottom + 4.0f * k;
+                    float lineW = Math.Min(110.0f * k, Width * 0.34f);
+                    float lineX = hAlign == StringAlignment.Center ? (Width - lineW) * 0.5f : (hAlign == StringAlignment.Far ? Width - pad - lineW : pad);
+                    using (var pen = new Pen(Color.FromArgb(180, accent.R, accent.G, accent.B), 1.6f * k))
+                        _renderer.G.DrawLine(pen, lineX, lineY, lineX + lineW, lineY);
+                    _renderer.DrawTextWithFamily(now.ToString("dddd, MMMM d", System.Globalization.CultureInfo.InvariantCulture),
+                        new RectangleF(pad, lineY + 6.0f * k, Width - pad * 2, 20.0f * k), 12.0f * k, serif, FontStyle.Regular, muted, hAlign);
+                    break;
+                }
+                case "vertical-stacked-neon":
+                {
+                    float barX = hAlign == StringAlignment.Far ? Width - 5.0f * k : 3.0f * k;
+                    using (var barPen = new Pen(accent, 3.0f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        _renderer.G.DrawLine(barPen, barX, 16.0f * k, barX, Height - 16.0f * k);
+                    float digitSz = Math.Clamp(Height * 0.25f, 34.0f * k, 64.0f * k);
+                    var r1 = new RectangleF(pad, 14.0f * k, Width - pad * 2, digitSz * 1.1f);
+                    var r2 = new RectangleF(pad, r1.Bottom - 4.0f * k, Width - pad * 2, digitSz * 1.1f);
+                    _renderer.DrawTextWithFamily(hh, new RectangleF(r1.X, r1.Y + 2.0f * k, r1.Width, r1.Height), digitSz, fam, FontStyle.Bold, shadow, hAlign);
+                    _renderer.DrawTextWithFamily(hh, r1, digitSz, fam, FontStyle.Bold, ink, hAlign);
+                    _renderer.DrawTextWithFamily(mm, new RectangleF(r2.X, r2.Y + 2.0f * k, r2.Width, r2.Height), digitSz, fam, FontStyle.Bold, Color.FromArgb(120, accent.R, accent.G, accent.B), hAlign);
+                    _renderer.DrawTextWithFamily(mm, r2, digitSz, fam, FontStyle.Bold, accent, hAlign);
+                    _renderer.DrawTextWithFamily(label, new RectangleF(pad, Height - 44.0f * k, Width - pad * 2, 16.0f * k), 9.5f * k, fam, FontStyle.Bold, muted, hAlign);
+                    _renderer.DrawTextWithFamily(now.ToString("ddd dd MMM", System.Globalization.CultureInfo.InvariantCulture).ToUpperInvariant(),
+                        new RectangleF(pad, Height - 26.0f * k, Width - pad * 2, 16.0f * k), 10.0f * k, fam, FontStyle.Regular, ink, hAlign);
+                    break;
+                }
+                case "split-poster-condensed":
+                {
+                    string cond = string.IsNullOrWhiteSpace(CustomFontFamily) ? "Bahnschrift Condensed" : fam;
+                    float stripeX = hAlign == StringAlignment.Far ? Width - pad - 4.0f * k : pad;
+                    using (var sp = new Pen(accent, 4.0f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        _renderer.G.DrawLine(sp, stripeX, 14.0f * k, stripeX, Height - 14.0f * k);
+                    float textL = hAlign == StringAlignment.Far ? pad : pad + 12.0f * k;
+                    float textW = Math.Max(60.0f, Width - pad * 2 - 14.0f * k);
+                    _renderer.DrawTextWithFamily(label, new RectangleF(textL, 12.0f * k, textW, 18.0f * k), 10.5f * k, cond, FontStyle.Bold, accent, hAlign);
+                    float dSz = Math.Clamp(Height * 0.46f, 38.0f * k, 72.0f * k);
+                    var dRect = new RectangleF(textL, 30.0f * k, textW, dSz * 1.12f);
+                    _renderer.DrawTextWithFamily(timeText, new RectangleF(dRect.X, dRect.Y + 2.5f * k, dRect.Width, dRect.Height), dSz, cond, FontStyle.Bold, shadow, hAlign);
+                    _renderer.DrawTextWithFamily(timeText, dRect, dSz, cond, FontStyle.Bold, ink, hAlign);
+                    _renderer.DrawTextWithFamily(dateUpper, new RectangleF(textL, Height - 26.0f * k, textW, 18.0f * k), 10.5f * k, fam, FontStyle.Regular, muted, hAlign);
+                    break;
+                }
+                case "orbital-ring-minimal":
+                {
+                    float ringD = Math.Clamp(Height - 28.0f * k, 64.0f * k, 114.0f * k);
+                    float rx = 14.0f * k;
+                    float ry = (Height - ringD) * 0.5f;
+                    var ring = new RectangleF(rx, ry, ringD, ringD);
+                    using (var track = new Pen(Color.FromArgb(55, accent.R, accent.G, accent.B), 1.8f * k))
+                        _renderer.G.DrawEllipse(track, ring);
+                    using (var orb = new Pen(accent, 2.2f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        _renderer.G.DrawArc(orb, ring, -90.0f, (now.Second / 60.0f) * 360.0f + 18.0f);
+                    var moon = DesktopTemplateService.ComputeMoonPhase(DateTime.UtcNow);
+                    _renderer.DrawTextStr(moon.Glyph, ring, 22.0f * k, false, accent, hAlign: StringAlignment.Center);
+                    float tx = ring.Right + 14.0f * k;
+                    float tw = Math.Max(80.0f, Width - tx - pad);
+                    _renderer.DrawTextWithFamily(label, new RectangleF(tx, ry + 4.0f * k, tw, 16.0f * k), 9.2f * k, fam, FontStyle.Bold, accent);
+                    _renderer.DrawTextWithFamily(timeText, new RectangleF(tx, ry + 20.0f * k, tw, 44.0f * k), 34.0f * k, fam, FontStyle.Regular, ink);
+                    _renderer.DrawTextWithFamily($"{moon.PhaseName} · {moon.IlluminationPercent}%", new RectangleF(tx, ry + 66.0f * k, tw, 18.0f * k), 10.0f * k, fam, FontStyle.Regular, muted);
+                    break;
+                }
+                case "pitwall-telemetry-hud":
+                {
+                    using (var topBar = new Pen(accent, 2.5f * k))
+                        _renderer.G.DrawLine(topBar, 14.0f * k, 10.0f * k, Width - 14.0f * k, 10.0f * k);
+                    _renderer.DrawTextWithFamily(label, new RectangleF(pad, 14.0f * k, Width * 0.55f, 16.0f * k), 9.0f * k, "Consolas", FontStyle.Bold, accent);
+                    _renderer.DrawTextWithFamily("SYNC LOCK", new RectangleF(Width * 0.5f, 14.0f * k, Width * 0.5f - pad, 16.0f * k), 8.5f * k, "Consolas", FontStyle.Regular, muted, StringAlignment.Far);
+                    _renderer.DrawTextWithFamily(now.ToString("HH:mm:ss"), new RectangleF(pad, 32.0f * k, Width - pad * 2, 42.0f * k), 30.0f * k, "Consolas", FontStyle.Bold, ink);
+                    var t = _state.Telemetry;
+                    float by = Height - 34.0f * k;
+                    int batPct = (int)Math.Clamp(Math.Round(SystemInformation.PowerStatus.BatteryLifePercent * 100.0f), 0, 100);
+                    string stats = $"CPU {t.CpuPercent:0}%   RAM {t.RamPercent:0}%   BAT {batPct}%";
+                    _renderer.DrawTextWithFamily(stats, new RectangleF(pad, by, Width - pad * 2, 18.0f * k), 10.0f * k, "Consolas", FontStyle.Regular, muted);
+                    break;
+                }
+                case "broadcast-scoreboard":
+                {
+                    using (var sp = new Pen(accent, 4.0f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        _renderer.G.DrawLine(sp, 12.0f * k, 14.0f * k, 12.0f * k, Height - 14.0f * k);
+                    _renderer.DrawTextWithFamily(label, new RectangleF(24.0f * k, 12.0f * k, Width - 38.0f * k, 18.0f * k), 9.5f * k, fam, FontStyle.Bold, accent);
+                    _renderer.DrawTextWithFamily(timeText, new RectangleF(24.0f * k, 32.0f * k, Width * 0.56f, 44.0f * k), 33.0f * k, fam, FontStyle.Bold, ink);
+                    float rx = Width * 0.58f;
+                    _renderer.DrawTextWithFamily(now.ToString("ddd d MMM", System.Globalization.CultureInfo.InvariantCulture).ToUpperInvariant(),
+                        new RectangleF(rx, 36.0f * k, Width - rx - pad, 18.0f * k), 10.0f * k, fam, FontStyle.Bold, ink, StringAlignment.Far);
+                    int batPct2 = (int)Math.Clamp(Math.Round(SystemInformation.PowerStatus.BatteryLifePercent * 100.0f), 0, 100);
+                    _renderer.DrawTextWithFamily($"{_state.Settings.WeatherTempC:0}°C · {batPct2}%",
+                        new RectangleF(rx, 56.0f * k, Width - rx - pad, 18.0f * k), 10.0f * k, fam, FontStyle.Regular, muted, StringAlignment.Far);
+                    break;
+                }
+                case "minimal-bar-clock":
+                {
+                    string pillText = $"{timeText}   |   {now.ToString("ddd MMM d", System.Globalization.CultureInfo.InvariantCulture)}   |   {_state.Settings.WeatherTempC:0}°C";
+                    _renderer.FillCircle(18.0f * k, Height * 0.5f, 4.0f * k, accent);
+                    _renderer.DrawTextWithFamily(pillText, new RectangleF(30.0f * k, 6.0f * k, Width - 42.0f * k, Height - 12.0f * k),
+                        16.5f * k, fam, FontStyle.Bold, ink, StringAlignment.Near, StringAlignment.Center);
+                    break;
+                }
+                case "bottom-left-editorial":
+                default:
+                {
+                    float tSz = Math.Clamp(Height * 0.44f, 34.0f * k, 64.0f * k);
+                    var tRect = new RectangleF(pad, 10.0f * k, Width - pad * 2, tSz * 1.15f);
+                    _renderer.DrawTextWithFamily(timeText, new RectangleF(tRect.X, tRect.Y + 2.0f * k, tRect.Width, tRect.Height), tSz, fam, FontStyle.Bold, shadow, hAlign);
+                    _renderer.DrawTextWithFamily(timeText, tRect, tSz, fam, FontStyle.Bold, ink, hAlign);
+                    using (var pen = new Pen(Color.FromArgb(190, accent.R, accent.G, accent.B), 1.8f * k))
+                        _renderer.G.DrawLine(pen, pad, tRect.Bottom + 4.0f * k, Math.Min(Width - pad, pad + 64.0f * k), tRect.Bottom + 4.0f * k);
+                    _renderer.DrawTextWithFamily(label, new RectangleF(pad, tRect.Bottom + 10.0f * k, Width - pad * 2, 18.0f * k), 10.5f * k, fam, FontStyle.Bold, accent, hAlign);
+                    _renderer.DrawTextWithFamily(now.ToString("dddd, MMMM d", System.Globalization.CultureInfo.InvariantCulture),
+                        new RectangleF(pad, Height - 24.0f * k, Width - pad * 2, 18.0f * k), 10.5f * k, fam, FontStyle.Regular, muted, hAlign);
+                    break;
+                }
+            }
         }
 
         private void DrawVinylPlayer(Color ink, Color muted, Color accent)
@@ -2159,6 +2383,41 @@ namespace OpenPixel.UI
         private void DrawCustomTile(Color ink, Color muted, Color faint, Color accent)
         {
             float k = ScalePercent / 100.0f;
+            string arch = (Archetype ?? "").Trim().ToLowerInvariant();
+            string fam = string.IsNullOrWhiteSpace(CustomFontFamily) ? "Segoe UI" : CustomFontFamily;
+            if (arch == "astronomy-moon")
+            {
+                var moon = DesktopTemplateService.ComputeMoonPhase(DateTime.UtcNow);
+                float pad = 14.0f * k;
+                float orbR = 20.0f * k;
+                float cx = pad + orbR;
+                float cy = Height * 0.5f;
+                using (var orbBr = new SolidBrush(Color.FromArgb(40, accent.R, accent.G, accent.B)))
+                    _renderer.G.FillEllipse(orbBr, cx - orbR, cy - orbR, orbR * 2, orbR * 2);
+                using (var orbPen = new Pen(Color.FromArgb(165, accent.R, accent.G, accent.B), 1.4f * k))
+                    _renderer.G.DrawEllipse(orbPen, cx - orbR, cy - orbR, orbR * 2, orbR * 2);
+                _renderer.DrawTextStr(moon.Glyph, new RectangleF(cx - orbR, cy - orbR, orbR * 2, orbR * 2), 18.0f * k, false, ink, hAlign: StringAlignment.Center);
+                float tx = cx + orbR + 12.0f * k;
+                float tw = Math.Max(70.0f, Width - tx - pad);
+                string top = string.IsNullOrWhiteSpace(CustomLabel) ? "LUNAR TELEMETRY" : CustomLabel.ToUpperInvariant();
+                _renderer.DrawTextWithFamily(top, new RectangleF(tx, 14.0f * k, tw, 16.0f * k), 8.8f * k, fam, FontStyle.Bold, accent);
+                _renderer.DrawTextWithFamily(moon.PhaseName, new RectangleF(tx, 34.0f * k, tw, 22.0f * k), 13.0f * k, fam, FontStyle.Bold, ink);
+                _renderer.DrawTextWithFamily($"{moon.IlluminationPercent}% Illuminated", new RectangleF(tx, Height - 30.0f * k, tw, 18.0f * k), 10.0f * k, fam, FontStyle.Regular, muted);
+                return;
+            }
+            if (arch == "matchday-badge" || arch == "accent-stripe")
+            {
+                using (var sp = new Pen(accent, 3.5f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    _renderer.G.DrawLine(sp, 14.0f * k, 14.0f * k, 14.0f * k, Height - 14.0f * k);
+                string lbl = string.IsNullOrWhiteSpace(CustomLabel) ? "MATCHDAY · LIVE" : CustomLabel.ToUpperInvariant();
+                _renderer.DrawTextWithFamily(lbl, new RectangleF(26.0f * k, 16.0f * k, Width - 38.0f * k, 20.0f * k), 10.5f * k, fam, FontStyle.Bold, accent);
+                _renderer.DrawTextWithFamily($"{_state.Settings.WeatherTempC:0}°C · {_state.Settings.WeatherCity}",
+                    new RectangleF(26.0f * k, 40.0f * k, Width - 38.0f * k, 22.0f * k), 12.5f * k, fam, FontStyle.Bold, ink);
+                int batPct3 = (int)Math.Clamp(Math.Round(SystemInformation.PowerStatus.BatteryLifePercent * 100.0f), 0, 100);
+                _renderer.DrawTextWithFamily($"BAT {batPct3}% · CPU {_state.Telemetry.CpuPercent:0}%",
+                    new RectangleF(26.0f * k, Height - 28.0f * k, Width - 38.0f * k, 18.0f * k), 9.5f * k, fam, FontStyle.Regular, muted);
+                return;
+            }
             if (_state.CustomTiles.Count == 0)
             {
                 _renderer.DrawTextStr("\u25A2", new RectangleF(16, 18, Width - 32, 34), 24.0f * k, false, faint, hAlign: StringAlignment.Center);

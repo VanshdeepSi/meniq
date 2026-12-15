@@ -182,7 +182,11 @@ namespace OpenPixel.UI
 
         public static void NotifyWidgetLayoutChanged(GlobalAppState state, DesktopWidgetForm form)
         {
-            WidgetPinRecord record = state.Settings.PinnedWidgets.Find(p => p.Type == (int)form.WidgetType);
+            WidgetPinRecord record = state.Settings.PinnedWidgets.Find(p =>
+                p.Type == (int)form.WidgetType &&
+                string.Equals(p.Archetype ?? "", form.Archetype ?? "", StringComparison.OrdinalIgnoreCase));
+            if (record == null)
+                record = state.Settings.PinnedWidgets.Find(p => p.Type == (int)form.WidgetType);
             if (record == null)
             {
                 record = new WidgetPinRecord { Type = (int)form.WidgetType };
@@ -196,6 +200,11 @@ namespace OpenPixel.UI
             record.GlassBlurOverride = form.GlassBlurOverride;
             record.CornerRadiusDip = form.CornerRadiusDip;
             record.CustomAccentArgb = form.CustomColorArgb != 0 ? form.CustomColorArgb : form.CustomAccent.ToArgb();
+            record.Archetype = form.Archetype ?? "";
+            record.FontFamily = form.CustomFontFamily ?? "";
+            record.Align = form.CustomAlign ?? "left";
+            record.Label = form.CustomLabel ?? "";
+            record.AccentHex = form.CustomAccentHex ?? "";
             SaveCurrentWallpaperLayout(state);
         }
 
@@ -380,10 +389,17 @@ namespace OpenPixel.UI
                     OpacityPercent = rec.OpacityPercent > 0 ? rec.OpacityPercent : 100,
                     GlassBlurOverride = rec.GlassBlurOverride,
                     CornerRadiusDip = rec.CornerRadiusDip > 1.0f ? rec.CornerRadiusDip : 22.0f,
-                    CustomAccentArgb = rec.CustomAccentArgb
+                    CustomAccentArgb = rec.CustomAccentArgb,
+                    Archetype = rec.Archetype ?? "",
+                    FontFamily = rec.FontFamily ?? "",
+                    Align = string.IsNullOrWhiteSpace(rec.Align) ? "left" : rec.Align,
+                    AccentHex = rec.AccentHex ?? "",
+                    Label = rec.Label ?? "",
+                    NormW = rec.NormW,
+                    NormH = rec.NormH
                 });
 
-                var existing = _widgets.Find(w => !w.IsDisposed && w.WidgetType == wt);
+                var existing = recreateAll ? null : _widgets.Find(w => !w.IsDisposed && w.WidgetType == wt);
                 if (existing != null)
                 {
                     existing.StyleMode = rec.StyleMode;
@@ -391,6 +407,7 @@ namespace OpenPixel.UI
                     existing.OpacityPercent = rec.OpacityPercent > 0 ? rec.OpacityPercent : 100;
                     existing.GlassBlurOverride = rec.GlassBlurOverride;
                     existing.CornerRadiusDip = rec.CornerRadiusDip > 1.0f ? rec.CornerRadiusDip : 22.0f;
+                    existing.ApplyArchetypeMetadata(rec);
                     existing.MoveAndScale(rec.X, rec.Y, rec.ScalePercent);
                 }
                 else
@@ -401,7 +418,8 @@ namespace OpenPixel.UI
                     form.OpacityPercent = rec.OpacityPercent > 0 ? rec.OpacityPercent : 100;
                     form.GlassBlurOverride = rec.GlassBlurOverride;
                     form.CornerRadiusDip = rec.CornerRadiusDip > 1.0f ? rec.CornerRadiusDip : 22.0f;
-                    if (rec.ScalePercent != 100) form.ApplyScale(rec.ScalePercent);
+                    form.ApplyArchetypeMetadata(rec);
+                    if (rec.ScalePercent != 100 || rec.NormW > 0.01 || rec.NormH > 0.01) form.ApplyScale(rec.ScalePercent, keepTopLeft: true);
                     _widgets.Add(form);
                     form.Show();
                     form.AttachAndRender();

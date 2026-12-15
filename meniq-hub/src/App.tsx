@@ -30,27 +30,20 @@ function renderUniqueCardComposition(item: HubTemplateItem) {
   const mainW = item.spec.Widgets[0];
   const secW = item.spec.Widgets[1];
   const clockX = mainW ? `${Math.min(72, Math.max(4, Math.round(mainW.NormX * 100)))}%` : '6%';
-  const clockY = mainW ? `${Math.min(62, Math.max(10, Math.round(mainW.NormY * 100)))}%` : '10%';
-  const isItalicSerif =
-    item.clockVariant.includes('serif') ||
-    item.clockVariant.includes('gold') ||
-    item.clockVariant.includes('alpenglow') ||
-    item.clockVariant === 'neymar-joga';
-  const isCondensed =
-    item.clockVariant === 'messi-editorial' ||
-    item.clockVariant === 'barca-blaugrana' ||
-    item.clockVariant === 'scoreboard-mono' ||
-    item.clockVariant === 'court-clutch';
+  const clockY = mainW ? `${Math.min(62, Math.max(8, Math.round(mainW.NormY * 100)))}%` : '10%';
+  const arch = (mainW?.Archetype || '').toLowerCase();
   const isLight = item.surfaceMode === 'light';
+  const effAccent = mainW?.AccentHex || item.accentHex;
+  const effFont = mainW?.FontFamily || item.fontFamily;
+  const labelText = (mainW?.Label || item.category).toUpperCase();
 
   return (
     <>
-      {/* Hero Time Overlay positioned to match negative space */}
       <div
         style={{
           left: clockX,
           top: clockY,
-          fontFamily: item.fontFamily,
+          fontFamily: effFont,
           color: isLight ? '#0f172a' : '#ffffff',
         }}
         className={`pointer-events-none absolute leading-none ${
@@ -59,33 +52,58 @@ function renderUniqueCardComposition(item: HubTemplateItem) {
             : 'drop-shadow-[0_2px_12px_rgba(0,0,0,0.92)]'
         }`}
       >
-        <div
-          className={`${
-            isItalicSerif
-              ? 'text-lg font-semibold italic'
-              : isCondensed
-              ? 'text-xl font-bold tracking-wide'
-              : 'text-base font-semibold tracking-tight'
-          }`}
-        >
-          {item.clockVariant === 'horizon-wide' ? '2 2 : 4 2' : '22:42'}
-        </div>
-        <div
-          className="mt-0.5 text-[7px] font-semibold uppercase tracking-[0.18em]"
-          style={{ color: isLight ? '#1e40af' : item.accentHex }}
-        >
-          {item.clockVariant === 'messi-editorial'
-            ? 'NO. 10 · CAMPEÓN'
-            : item.clockVariant === 'barca-blaugrana'
-            ? 'MÉS QUE UN CLUB'
-            : item.clockVariant === 'cr7-nocturne'
-            ? 'CR7 · NOCTURNE'
-            : item.clockVariant === 'orbital-corner'
-            ? 'ORBIT · SATURN'
-            : item.clockVariant === 'gold-serif'
-            ? 'DUSK · SAROVAR'
-            : item.category}
-        </div>
+        {arch === 'vertical-stacked-neon' ? (
+          <div className="border-l-2 pl-1.5" style={{ borderColor: effAccent }}>
+            <div className="text-base font-black leading-[0.88]">22</div>
+            <div className="text-base font-black leading-[0.88]" style={{ color: effAccent }}>
+              42
+            </div>
+            <div className="mt-0.5 text-[6.5px] font-bold uppercase tracking-[0.16em]" style={{ color: effAccent }}>
+              {labelText}
+            </div>
+          </div>
+        ) : arch === 'orbital-ring-minimal' ? (
+          <div className="flex items-center gap-1.5">
+            <div className="h-5 w-5 rounded-full border-2" style={{ borderColor: effAccent }} />
+            <div>
+              <div className="text-[6.5px] font-semibold uppercase tracking-[0.2em]" style={{ color: effAccent }}>
+                {labelText}
+              </div>
+              <div className="text-base font-light">22:42</div>
+            </div>
+          </div>
+        ) : arch === 'pitwall-telemetry-hud' ? (
+          <div className="border-t-2 pt-0.5 font-mono" style={{ borderColor: effAccent }}>
+            <div className="text-[6.5px] uppercase tracking-[0.18em]" style={{ color: effAccent }}>
+              {labelText}
+            </div>
+            <div className="text-sm font-bold">22:42:08</div>
+          </div>
+        ) : arch === 'minimal-bar-clock' ? (
+          <div className="rounded-full border border-white/15 bg-black/55 px-2 py-0.5 text-[9px] font-semibold backdrop-blur-md">
+            22:42 · {labelText}
+          </div>
+        ) : (
+          <div className={arch.includes('condensed') || arch === 'broadcast-scoreboard' ? 'border-l-2 pl-1.5' : ''} style={{ borderColor: effAccent }}>
+            <div
+              className={
+                arch === 'giant-hero-serif'
+                  ? 'text-xl font-semibold italic'
+                  : arch === 'split-poster-condensed'
+                  ? 'text-xl font-extrabold tracking-tight'
+                  : 'text-base font-bold tracking-tight'
+              }
+            >
+              22:42
+            </div>
+            <div
+              className="mt-0.5 text-[7px] font-semibold uppercase tracking-[0.18em]"
+              style={{ color: isLight ? '#1e40af' : effAccent }}
+            >
+              {labelText}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Distinct secondary widget silhouette */}
@@ -101,7 +119,17 @@ function renderUniqueCardComposition(item: HubTemplateItem) {
               : 'border-white/15 bg-black/58 text-zinc-200'
           }`}
         >
-          {secW.Type === 9 ? 'CPU 14% · RAM 41%' : secW.Type === 21 ? 'Vinyl · M83' : secW.Type === 3 ? 'Clear 14°C' : 'Telemetry'}
+          {secW.Archetype === 'astronomy-moon'
+            ? 'Lunar · 78%'
+            : secW.Archetype === 'matchday-badge'
+            ? secW.Label || 'Live · 14°C'
+            : secW.Type === 9
+            ? 'CPU 14% · RAM 41%'
+            : secW.Type === 21
+            ? 'Vinyl · M83'
+            : secW.Type === 3
+            ? 'Clear 14°C'
+            : 'Telemetry'}
         </div>
       )}
 
