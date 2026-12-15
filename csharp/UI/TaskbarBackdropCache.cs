@@ -59,7 +59,26 @@ namespace OpenPixel.UI
             float blurRadiusPx,
             bool isFullscreenActive,
             bool isAnimatingOrInteracting,
-            bool isOnBattery,
+            bool isBatterySaverOff,
+            out bool usedLiveGlass)
+            => GetBackdropImage(screenBounds, physW, physH, dipW, dipH, dpiScale, cornerRadiusDip, flarePadDip,
+                theme, blurRadiusPx, isFullscreenActive, isAnimatingOrInteracting, isBatterySaverOff, false, out usedLiveGlass);
+
+        public SKImage GetBackdropImage(
+            Rectangle screenBounds,
+            int physW,
+            int physH,
+            float dipW,
+            float dipH,
+            float dpiScale,
+            float cornerRadiusDip,
+            float flarePadDip,
+            SurfaceTheme theme,
+            float blurRadiusPx,
+            bool isFullscreenActive,
+            bool isAnimatingOrInteracting,
+            bool isBatterySaverOff,
+            bool isNormalBatteryRateLimit,
             out bool usedLiveGlass)
         {
             usedLiveGlass = false;
@@ -78,32 +97,33 @@ namespace OpenPixel.UI
                 return smoked;
             }
 
-            // Over fullscreen apps or on battery power: strictly 0 Hz readback — return pre-baked smoked Liquid Glass immediately.
+            // Over fullscreen apps or when Windows Battery Saver is ON: 0 Hz readback — return pre-baked smoked Liquid Glass.
             long curEpoch = SkiaLiquidGlass.SceneEpoch;
             bool sceneChanged = curEpoch != _lastSceneEpoch;
-            if (isFullscreenActive || isOnBattery)
+            if (isFullscreenActive || isBatterySaverOff)
             {
                 LastLuminance = 0.12f;
                 _lastSceneEpoch = curEpoch;
                 return smoked;
             }
 
-            // During slide animations or drag-reorder: freeze existing texture ONLY if scene behind has NOT changed!
-            if (isAnimatingOrInteracting && !sceneChanged && _liveGlassImg != null && _liveW == physW && _liveH == physH && _liveTheme == theme)
+            // During slide animations or drag-reorder: freeze existing texture cleanly so animation locks at native Hz!
+            if (isAnimatingOrInteracting && _liveGlassImg != null && _liveW == physW && _liveH == physH && _liveTheme == theme)
             {
                 usedLiveGlass = true;
                 return _liveGlassImg;
             }
 
-            // Settled or scene changed: refresh cleanly (rate-limited <= ~5 Hz unless sceneChanged).
+            // Settled or scene changed: refresh cleanly (rate-limited <= ~4-5 Hz).
             long nowMs = Environment.TickCount64;
+            int minInterval = isNormalBatteryRateLimit ? 320 : 180;
             bool sizeOrThemeChanged = _liveGlassImg == null ||
                                       _liveW != physW || _liveH != physH ||
                                       _liveTheme != theme ||
                                       MathF.Abs(_liveBlur - blurRadiusPx) >= 0.8f ||
                                       _liveScreenRect != screenBounds;
 
-            if (sceneChanged || sizeOrThemeChanged || (nowMs - _lastCaptureMs) >= 180)
+            if (sceneChanged || sizeOrThemeChanged || (nowMs - _lastCaptureMs) >= minInterval)
             {
                 _lastCaptureMs = nowMs;
                 if (RefreshLiveBackdrop(screenBounds, physW, physH, dipW, dipH, dpiScale, cornerRadiusDip, flarePadDip, theme, blurRadiusPx))

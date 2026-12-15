@@ -194,6 +194,18 @@ namespace OpenPixel.Services
             return state.Telemetry.HasBattery && !state.Telemetry.IsCharging;
         }
 
+        /// <summary>
+        /// True only when Windows Battery Saver is actually enabled (or under test override),
+        /// so normal unplugged battery mode keeps crystal-clear cached Liquid Glass at ~0% idle GPU.
+        /// </summary>
+        public static bool IsBatterySaverActiveForEffects(GlobalAppState state)
+        {
+            if (BypassBatteryProfileForGlassProbe) return false;
+            if (SimulateBatteryOverrideForTest.HasValue)
+                return SimulateBatteryOverrideForTest.Value;
+            return state?.Settings?.PauseEffectsOnBattery == true && IsWindowsBatterySaverActive();
+        }
+
         public static float RefreshDisplayRefreshRate(GlobalAppState state, Screen targetScreen = null)
         {
             float hz = 60.0f;

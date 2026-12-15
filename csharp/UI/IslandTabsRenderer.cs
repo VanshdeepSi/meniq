@@ -277,7 +277,7 @@ namespace OpenPixel.UI
                 state.ShownPanel = state.ActivePanel;
             }
 
-            GetTargetCardSize(state, state.ShownPanel, out float targetCardW, out float targetCardH);
+            GetTargetCardSize(state, state.ActivePanel, out float targetCardW, out float targetCardH);
             state.CardWidthSpring.SetTarget(targetCardW, s.ReduceMotion);
             state.CardHeightSpring.SetTarget(targetCardH, s.ReduceMotion);
 
@@ -300,9 +300,8 @@ namespace OpenPixel.UI
             bool isSlimStripActive = slimT > 0.70f && !state.IslandOpen && !state.ToastActive && outH <= 14.5f;
             float islandGap = Math.Max(8.0f, DipMetrics.TopOffsetIsland + s.TopEdgeDistanceDip);
             float rawTop = (notchT <= 0.5f) ? (islandGap * (1.0f - notchT * 2.0f)) : 0.0f;
-            // Island always floats detached 9px+ below top edge in resting & expanded states;
-            // only the ultra-slim <=14px strip over maximized windows hugs top=0.
-            outTop = isSlimStripActive ? rawTop * (1.0f - slimT) : rawTop;
+            float slimDockT = slimT * Math.Clamp(1.0f - openT * 2.4f, 0.0f, 1.0f);
+            outTop = rawTop * (1.0f - slimDockT);
 
             if (s.Edge == EdgePlacement.LeftEdge) outLeft = outTop;
             else if (s.Edge == EdgePlacement.RightEdge) outLeft = canvasW - outW - outTop;
@@ -349,11 +348,10 @@ namespace OpenPixel.UI
                 float openSizeScale = Math.Max(
                     s.OpenSizePercent / 100.0f,
                     1.0f + Math.Max(0.0f, s.PillSizePercent / 100.0f - 1.0f) * 0.55f);
-                float openTextScale = 1.0f + (openSizeScale - 1.0f) * openScaleT;
-                // When open, scale text with openSizeScale (not double-multiplying PillSizePercent * OpenSizePercent)
-                // so larger sizes never overflow the bottom of Shelf or other tabs.
-                float pillFactor = 1.0f + (s.PillSizePercent / 100.0f - 1.0f) * (1.0f - openScaleT);
-                r.TextScaleMultiplier = Math.Clamp(pillFactor * openTextScale * 1.06f, 0.72f, 1.65f);
+                float pillScale = Math.Clamp(s.PillSizePercent / 100.0f, 0.70f, 1.40f);
+                float restingTextScale = Math.Clamp(pillScale * 1.06f, 0.72f, 1.65f);
+                float openCardTextScale = Math.Clamp(openSizeScale * 1.06f, 0.72f, 1.65f);
+                r.TextScaleMultiplier = openScaleT > 0.25f ? openCardTextScale : restingTextScale;
                 // Cross-faded surface: a theme switch eases in instead of hard-cutting.
                 ThemeSpec theme = state.CurrentTheme;
                 float notchFactor01 = Math.Clamp(state.NotchSpring.Value / 100.0f, 0.0f, 1.0f);
@@ -386,7 +384,8 @@ namespace OpenPixel.UI
                 bool wantsHwGlass = useHardwareDwmGlass &&
                     (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic) &&
                     !(state.IsFullscreenGameActive && !state.IslandOpen && !s.GameStripShowBackground);
-                bool onBatteryLow = PowerAndDisplayProfile.IsBatteryLowPowerActive(state);
+                bool onBatteryEffectsOff = PowerAndDisplayProfile.IsBatterySaverActiveForEffects(state);
+                bool onBatteryNormal = PowerAndDisplayProfile.IsBatteryLowPowerActive(state);
                 if (wantsHwGlass)
                 {
                     Color hitAlphaTint = theme.IsLight
@@ -395,7 +394,7 @@ namespace OpenPixel.UI
                     r.FillRoundedRect(new RectangleF(left - 24, top - 24, width + 48, height + 48), 1.0f, hitAlphaTint);
                     drewGlass = true;
                 }
-                else if ((s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic) && !onBatteryLow)
+                else if ((s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic) && !onBatteryEffectsOff)
                 {
                     float flare = (s.Edge == EdgePlacement.TopCenter && shapeNotch > 0.5f)
                         ? DipMetrics.FlareR * ((shapeNotch - 0.5f) * 2.0f)
@@ -413,10 +412,11 @@ namespace OpenPixel.UI
                     bool liveGlass = state.IslandOpen || state.PointerInsideIsland;
                     bool springsMoving = !state.OpenSpring.IsSettled() || !state.PanelSpring.IsSettled() ||
                                          !state.CardWidthSpring.IsSettled() || !state.CardHeightSpring.IsSettled() ||
-                                         !state.ToastSpring.IsSettled() || !state.SlimIdleSpring.IsSettled();
-                    // Keep blur & sheen parameters invariant across collapse-to-idle and audio animations so
-                    // SkiaLiquidGlass slices smoothly from its persistent blurred zone without mid-animation recapture flashes!
-                    float glassRefreshMs = springsMoving ? 140.0f : (liveGlass ? 50.0f : 120.0f);
+                                         !state.ToastSpring.IsSettled() || !state.SlimIdleSpring.IsSettled() ||
+                                         !state.HoverBloomSpring.IsSettled() ||
+                                         (state.TabPillInitialized && (!state.TabPillXSpring.IsSettled() || !state.TabPillWSpring.IsSettled()));
+                    float settledMs = onBatteryNormal ? 260.0f : (liveGlass ? 90.0f : 180.0f);
+                    float glassRefreshMs = springsMoving ? 2500.0f : settledMs;
                     drewGlass = r.RenderLiquidGlassBackdrop(
                         subScreen, glassL, top, glassW, collapsedShape ? Math.Max(height, 6.0f) : height,
                         s.GlassBlurRadius,
@@ -426,20 +426,19 @@ namespace OpenPixel.UI
                         cornerSheen: 1.0f);
                     if (drewGlass && !collapsedShape)
                     {
-                        int minScrim = state.IslandOpen ? 34 : 18;
-                        int maxScrim = state.IslandOpen ? 190 : 158;
+                        int minScrim = state.IslandOpen ? 22 : 14;
+                        int maxScrim = state.IslandOpen ? 156 : 124;
                         r.ApplyAdaptiveGlassLegibilityScrim(
                             new RectangleF(left - 20, top - 20, width + 40, height + 40),
                             1.0f, s.Theme, minScrim, maxScrim);
                     }
                     else if (drewGlass && collapsedShape)
                     {
-                        // Subtle translucent smoked obsidian tint on blurred idle glass strip
                         Color idleTint = s.Theme switch
                         {
-                            SurfaceTheme.CandyGlass => Color.FromArgb(62, 218, 92, 170),
-                            SurfaceTheme.Acrylic    => Color.FromArgb(140, 10, 12, 18),
-                            _                       => theme.IsLight ? Color.FromArgb(32, 255, 255, 255) : Color.FromArgb(165, 8, 10, 15)
+                            SurfaceTheme.CandyGlass => Color.FromArgb(48, 218, 92, 170),
+                            SurfaceTheme.Acrylic    => Color.FromArgb(98, 10, 12, 18),
+                            _                       => theme.IsLight ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(92, 8, 10, 15)
                         };
                         r.FillRoundedRect(new RectangleF(left - 20, top - 20, width + 40, height + 40), 1.0f, idleTint);
                     }
@@ -507,22 +506,23 @@ namespace OpenPixel.UI
                 float restingAlpha = Math.Clamp(1.0f - openFactor01 / 0.3f, 0.0f, 1.0f);
                 if (restingAlpha > 0.02f)
                 {
+                    r.TextScaleMultiplier = restingTextScale;
                     r.Opacity = restingAlpha;
                     RenderRestingFace(r, state, left, top, width, height, theme, timeSec);
                     r.Opacity = 1.0f;
                 }
 
                 // 5. Expanded Card Content when open
-                // Keep the top tab strip steady across tab switches (never blink out with PanelSpring).
                 float openAlpha = state.IslandOpen
-                    ? Math.Clamp((openFactor01 - 0.30f) / 0.55f, 0.0f, 1.0f)
-                    : Math.Clamp((openFactor01 - 0.52f) / 0.48f, 0.0f, 1.0f);
+                    ? Math.Clamp((openFactor01 - 0.22f) / 0.62f, 0.0f, 1.0f)
+                    : Math.Clamp((openFactor01 - 0.48f) / 0.50f, 0.0f, 1.0f);
                 float panelAlpha = Math.Clamp(state.PanelSpring.Value / 100.0f, 0.0f, 1.0f);
                 if (openAlpha > 0.02f)
                 {
-                    float enter01 = s.ReduceMotion ? 1.0f : Math.Clamp((openFactor01 - 0.18f) / 0.82f, 0.0f, 1.0f);
-                    float slideY = -8.0f * (1.0f - enter01);
-                    float enterScale = 0.96f + 0.04f * enter01;
+                    r.TextScaleMultiplier = openCardTextScale;
+                    float enter01 = s.ReduceMotion ? 1.0f : Math.Clamp((openFactor01 - 0.16f) / 0.84f, 0.0f, 1.0f);
+                    float slideY = -6.0f * (1.0f - enter01);
+                    float enterScale = 0.94f + 0.06f * enter01;
                     float anchorX = left + width * 0.5f;
                     float anchorY = top + 20.0f;
                     var prevMatrix = r.G.Transform;

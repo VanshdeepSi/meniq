@@ -606,15 +606,26 @@ namespace OpenPixel.Core
             }
             ActivePanel = pid;
             TabBarEnsureVisible = true;
+            float targetW = pid switch
+            {
+                PanelId.Terminal => DipMetrics.CardWTerminal,
+                PanelId.GitHub => DipMetrics.CardWGitHub,
+                PanelId.Music when ShowLyricsInIsland => 560.0f,
+                _ => 492.0f
+            };
+            float targetH = ThemeSpec.GetExpandedHeight(pid) + (pid == PanelId.Music && ShowLyricsInIsland ? 140.0f : 0.0f);
             if (Settings.ReduceMotion)
             {
                 ShownPanel = pid;
                 PanelSpring.Snap(100.0f);
-                float h = ThemeSpec.GetExpandedHeight(pid) + (pid == PanelId.Music && ShowLyricsInIsland ? 140.0f : 0.0f);
-                CardHeightSpring.Snap(h);
+                CardWidthSpring.Snap(targetW);
+                CardHeightSpring.Snap(targetH);
             }
             else
             {
+                // Morph container width & height immediately in lockstep with tab highlight & content crossfade
+                CardWidthSpring.SetTarget(targetW, false);
+                CardHeightSpring.SetTarget(targetH, false);
                 PanelSpring.SetTarget(0.0f, false);
             }
         }
@@ -638,10 +649,13 @@ namespace OpenPixel.Core
             {
                 ShownPanel = PanelId.Widgets;
                 PanelSpring.Snap(100.0f);
+                CardWidthSpring.Snap(492.0f);
                 CardHeightSpring.Snap(ThemeSpec.GetExpandedHeight(PanelId.Widgets));
             }
             else
             {
+                CardWidthSpring.SetTarget(492.0f, false);
+                CardHeightSpring.SetTarget(ThemeSpec.GetExpandedHeight(PanelId.Widgets), false);
                 PanelSpring.SetTarget(0.0f, false);
             }
         }

@@ -18,13 +18,14 @@ namespace OpenPixel.Core
 
     public static class SpringPresets
     {
-        // Silky 60-240Hz critically-damped Dynamic Island spring curves (Fluid ~210ms settle, zero wobble)
-        public static readonly SpringSpec Open  = new(345.0f, 29.0f, 1.0f);
-        public static readonly SpringSpec Close = new(310.0f, 32.0f, 1.0f);
-        public static readonly SpringSpec Fade  = new(480.0f, 42.0f, 1.0f);
-        public static readonly SpringSpec Panel = new(560.0f, 47.0f, 1.0f);
-        public static readonly SpringSpec Bloom = new(420.0f, 36.0f, 1.0f);
-        public static readonly SpringSpec DockSlide = new(440.0f, 41.9f, 1.0f);
+        // Silky, critically-damped Dynamic Island spring curves (zero harsh snap or wobble)
+        public static readonly SpringSpec Open      = new(195.0f, 27.9f, 1.0f);
+        public static readonly SpringSpec Close     = new(175.0f, 26.5f, 1.0f);
+        public static readonly SpringSpec Fade      = new(320.0f, 35.8f, 1.0f);
+        public static readonly SpringSpec Panel     = new(420.0f, 41.0f, 1.0f);
+        public static readonly SpringSpec TabResize = new(245.0f, 31.3f, 1.0f);
+        public static readonly SpringSpec Bloom     = new(280.0f, 33.5f, 1.0f);
+        public static readonly SpringSpec DockSlide = new(290.0f, 34.0f, 1.0f);
 
         public static float CubicEaseOut(float t)
         {
@@ -77,7 +78,7 @@ namespace OpenPixel.Core
             }
         }
 
-        public bool IsSettled(float eps = 0.001f)
+        public bool IsSettled(float eps = 0.01f)
         {
             return MathF.Abs(Target - Value) < eps && MathF.Abs(Velocity) < eps;
         }

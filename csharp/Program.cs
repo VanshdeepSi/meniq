@@ -851,8 +851,16 @@ namespace OpenPixel
                     _state.PanelSpring.Snap(100.0f);
                 }
                 IslandTabsRenderer.GetTargetCardSize(_state, _state.ShownPanel, out float targetW, out float targetH);
-                _state.CardWidthSpring.SetTarget(targetW, _state.Settings.ReduceMotion);
-                _state.CardHeightSpring.SetTarget(targetH, _state.Settings.ReduceMotion);
+                if (!_state.IslandOpen && _state.OpenSpring.Value < 15.0f && !_state.Settings.ReduceMotion)
+                {
+                    _state.CardWidthSpring.Snap(targetW);
+                    _state.CardHeightSpring.Snap(targetH);
+                }
+                else
+                {
+                    _state.CardWidthSpring.SetTarget(targetW, _state.Settings.ReduceMotion);
+                    _state.CardHeightSpring.SetTarget(targetH, _state.Settings.ReduceMotion);
+                }
                 _state.TabBarEnsureVisible = true;
                 _state.IslandOpen = true;
                 _state.OpenSpring.SetTarget(100.0f, _state.Settings.ReduceMotion);
@@ -915,7 +923,7 @@ namespace OpenPixel
 
                 float speed = _state.Settings.MotionSpeed == MotionSpeed.Calm ? 0.78f
                             : (_state.Settings.MotionSpeed == MotionSpeed.Quick ? 1.32f : 1.05f);
-                bool red = _state.Settings.ReduceMotion || PowerAndDisplayProfile.IsBatteryLowPowerActive(_state) && _state.Settings.MotionSpeed == MotionSpeed.Calm;
+                bool red = _state.Settings.ReduceMotion;
                 SpringSpec openSpec = _state.IslandOpen ? SpringPresets.Open : SpringPresets.Close;
                 moving |= _state.OpenSpring.Step(dt, in openSpec, speed, red);
                 moving |= _state.FadeSpring.Step(dt, in SpringPresets.Fade, speed, red);
@@ -924,9 +932,8 @@ namespace OpenPixel
                 _state.HoverBloomSpring.SetTarget(wantHoverBloom ? 100.0f : 0.0f, red);
                 moving |= _state.HoverBloomSpring.Step(dt, in SpringPresets.Bloom, speed, red);
 
-                // Match the reference island.js: fade outgoing tab out quickly, swap ShownPanel,
-                // smoothly spring both CardWidthSpring and CardHeightSpring in lockstep, and fade in.
-                if (_state.ActivePanel != _state.ShownPanel && _state.PanelSpring.Value < 18.0f)
+                // Fade outgoing tab cleanly, swap ShownPanel, and spring width/height in lockstep.
+                if (_state.ActivePanel != _state.ShownPanel && _state.PanelSpring.Value <= 24.0f)
                 {
                     _state.ShownPanel = _state.ActivePanel;
                     IslandTabsRenderer.GetTargetCardSize(_state, _state.ShownPanel, out float targetW, out float targetH);
@@ -1034,22 +1041,21 @@ namespace OpenPixel
                     if (MathF.Abs(morphTarget - _state.MorphEase) > 0.004f) moving = true;
                     else _state.MorphEase = morphTarget;
                 }
-                moving |= _state.CardWidthSpring.Step(dt, in SpringPresets.Panel, speed, red);
-                moving |= _state.CardHeightSpring.Step(dt, in SpringPresets.Close, speed, red);
+                moving |= _state.CardWidthSpring.Step(dt, in SpringPresets.TabResize, speed, red);
+                moving |= _state.CardHeightSpring.Step(dt, in SpringPresets.TabResize, speed, red);
                 // WinOrbit-style organic spring morph for resting pill & hardware popup cards
                 // (damping ~0.80 on expand for ~1.5% bubble overshoot, ~0.90 on collapse for crisp settle).
                 var pillMorphSpec = _state.ToastActive
-                    ? new SpringSpec(260.0f, 25.5f, 1.0f)
-                    : new SpringSpec(290.0f, 30.5f, 1.0f);
+                    ? new SpringSpec(240.0f, 25.0f, 1.0f)
+                    : new SpringSpec(260.0f, 29.0f, 1.0f);
                 moving |= _state.PillWidthSpring.Step(dt, in pillMorphSpec, speed, red);
                 moving |= _state.PillHeightSpring.Step(dt, in pillMorphSpec, speed, red);
                 _state.ToastSpring.SetTarget(_state.ToastActive ? 100.0f : 0.0f, red);
                 moving |= _state.ToastSpring.Step(dt, in SpringPresets.Fade, speed, red);
                 if (_state.TabPillInitialized)
                 {
-                    var tabPillSpec = new SpringSpec(420.0f, 36.0f, 1.0f);
-                    moving |= _state.TabPillXSpring.Step(dt, in tabPillSpec, speed, red);
-                    moving |= _state.TabPillWSpring.Step(dt, in tabPillSpec, speed, red);
+                    moving |= _state.TabPillXSpring.Step(dt, in SpringPresets.DockSlide, speed, red);
+                    moving |= _state.TabPillWSpring.Step(dt, in SpringPresets.DockSlide, speed, red);
                 }
                 moving |= _state.IsThemeBlending;
 
@@ -1097,8 +1103,10 @@ namespace OpenPixel
                 if (needsHighHz) _vsyncWake.Set();
                 else _vsyncWake.Reset();
 
+                // When VSync DwmFlush() pump is active, let it drive frames exclusively without timer fighting;
+                // keep _animTimer as a 90ms safety watchdog during VSync bursts.
                 int wantedInterval = needsHighHz
-                    ? PowerAndDisplayProfile.GetAdaptiveTimerIntervalMs(_state)
+                    ? 90
                     : (_state.IslandOpen
                         ? (needsLiveMotion ? 22 : 66)
                         : ((_state.ToastActive || _state.IsFullscreenGameActive) ? 22 : 50));
@@ -1160,9 +1168,9 @@ namespace OpenPixel
             if (!_state.IsFullscreenGameActive && !_state.Settings.ReduceMotion)
                 _vsyncWake.Set();
             if (_animTimer.Enabled) return;
-            _lastAnimTimestamp = Stopwatch.GetTimestamp();
+            _lastAnimTimestamp = Stopwatch.GetTimestamp() - (long)(0.008 * Stopwatch.Frequency);
             Win32Layered.BeginHighResolutionTimer();
-            _animTimer.Interval = 16;
+            _animTimer.Interval = _vsyncWake.IsSet ? 90 : 16;
             _animTimer.Start();
         }
 
@@ -1190,7 +1198,7 @@ namespace OpenPixel
         {
             var s = _state.Settings;
             if (s.ReduceMotion || _state.IslandHidden || !Visible) return false;
-            if (s.PauseEffectsOnBattery && SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Online) return false;
+            if (PowerAndDisplayProfile.IsBatterySaverActiveForEffects(_state)) return false;
             if (_state.IslandOpen || _state.PointerInsideIsland || _state.ToastActive) return true;
             // Never run the 120Hz frame loop during fullscreen games (prevents DWM stutter & FPS drops).
             if (_state.IsFullscreenGameActive) return false;
@@ -1208,7 +1216,7 @@ namespace OpenPixel
             var s = _state.Settings;
             if (s.ReduceMotion || _state.IslandHidden || !Visible) return false;
             if (_state.IsFullscreenGameActive && !_state.IslandOpen) return false;
-            if (s.PauseEffectsOnBattery && SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Online) return false;
+            if (PowerAndDisplayProfile.IsBatterySaverActiveForEffects(_state)) return false;
             // Theme particle ambience only runs while the island is actually being
             // looked at. Keeping it alive behind a static desktop was the reason a
             // settled island still burned a full core's worth of frames.
@@ -1966,9 +1974,7 @@ namespace OpenPixel
                         _pendingMusicSeek = true;
                 }
                 catch { /* island actions must never crash the host */ }
-                if (_state.ReminderComposerOpen || _state.InlineInputActive ||
-                    clickedId.StartsWith("tab-", StringComparison.Ordinal) ||
-                    clickedId.StartsWith("pinw-", StringComparison.Ordinal))
+                if (_state.ReminderComposerOpen || _state.InlineInputActive)
                 {
                     try { Win32Layered.SetForegroundWindow(Handle); Activate(); Focus(); } catch { }
                 }

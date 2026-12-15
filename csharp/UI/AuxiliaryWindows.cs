@@ -745,6 +745,23 @@ namespace OpenPixel.UI
             catch { }
         }
 
+        public static void RequestTaskbarGlassWake()
+        {
+            BottomTaskbarForm tb = _taskbarForm;
+            if (tb == null || tb.IsDisposed || !tb.IsHandleCreated) return;
+            try
+            {
+                tb.BeginInvoke(new Action(() =>
+                {
+                    if (!tb.IsDisposed && tb.IsHandleCreated)
+                    {
+                        tb.InvalidateBackdropAndPaint();
+                    }
+                }));
+            }
+            catch { }
+        }
+
         public static void UpdateBottomTaskbar(GlobalAppState state)
         {
             if (state.Settings.BottomTaskbarEnabled)
@@ -2521,18 +2538,34 @@ namespace OpenPixel.UI
             catch { return null; }
         }
 
-        public void RenderNow()
-        {
-            if (IsDisposed || !IsHandleCreated) return;
-            _lastPaintTicks = Stopwatch.GetTimestamp();
-            _paintPending = false;
-
-            if (_hideSlide01 >= 0.995f && _hideSlideTarget >= 0.995f)
+            internal void InvalidateBackdropAndPaint()
             {
-                _hoverPopup?.HidePopup();
-                if (Visible) Hide();
-                return;
+                _backdropCache.Invalidate();
+                _paintPending = true;
+                if (!_animTimer.Enabled) RenderNow();
+                else WakeTaskbarAnimation();
             }
+
+            public void RenderNow()
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                _lastPaintTicks = Stopwatch.GetTimestamp();
+                _paintPending = false;
+
+                if (_hideSlide01 >= 0.995f && _hideSlideTarget >= 0.995f)
+                {
+                    _hoverPopup?.HidePopup();
+                    _dwmBacking.HideBacking();
+                    Rectangle monOff = TargetMonitor().Bounds;
+                    int offY = monOff.Bottom + 4;
+                    if (_lastWinY != offY)
+                    {
+                        _lastWinY = offY;
+                        Win32Layered.SetWindowPos(Handle, IntPtr.Zero, _lastWinX, offY, 0, 0,
+                            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOREDRAW);
+                    }
+                    return;
+                }
 
             float tbScale = Math.Clamp(_state.Settings.PillSizePercent / 100.0f, 0.72f, 1.25f);
             _tbScale = tbScale;
@@ -2646,7 +2679,8 @@ namespace OpenPixel.UI
             canvas.Save();
             canvas.ClipPath(skPath, SKClipOperation.Intersect, true);
 
-            bool onBattery = PowerAndDisplayProfile.IsBatteryLowPowerActive(_state);
+            bool onBatteryEffectsOff = PowerAndDisplayProfile.IsBatterySaverActiveForEffects(_state);
+            bool onBatteryNormal = PowerAndDisplayProfile.IsBatteryLowPowerActive(_state);
             // Optical Liquid Glass routes through cached Skia engine (zero milky DWM Acrylic glare, live Blur slider).
             bool wantsHwGlass = false;
             bool usedLiveGlass = false;
@@ -2657,14 +2691,14 @@ namespace OpenPixel.UI
             }
             else
             {
-                SKImage backdropImg = onBattery && theme.IsGlass
+                SKImage backdropImg = onBatteryEffectsOff && theme.IsGlass
                     ? null
                     : _backdropCache.GetBackdropImage(
                         new Rectangle(x, monitor.Bottom - physH - BottomMargin, physW, physH),
                         physW, physH, logicalW, logicalH, tbScale, notchR, FlarePad,
                         _state.Settings.Theme, Math.Clamp(_state.Settings.GlassBlurRadius, 0.0f, 40.0f),
                         _tbIsFullscreen, MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f || _draggingPinActive,
-                        onBattery, out usedLiveGlass);
+                        onBatteryEffectsOff, onBatteryNormal, out usedLiveGlass);
 
                 if (backdropImg != null)
                 {
@@ -2673,7 +2707,7 @@ namespace OpenPixel.UI
                 else
                 {
                     Color sf = theme.Fill;
-                    _skFillPaint.Color = theme.IsGlass && onBattery
+                    _skFillPaint.Color = theme.IsGlass && onBatteryEffectsOff
                         ? (theme.IsLight ? new SKColor(232, 236, 244, 236) : new SKColor(8, 10, 15, 242))
                         : new SKColor(sf.R, sf.G, sf.B, 250);
                     canvas.DrawRect(0, 0, logicalW, logicalH, _skFillPaint);
@@ -2682,9 +2716,11 @@ namespace OpenPixel.UI
                 if (usedLiveGlass && !theme.IsLight)
                 {
                     float lum = Math.Clamp(_backdropCache.LastLuminance, 0.0f, 1.0f);
-                    float t = Math.Clamp((lum - 0.18f) / 0.65f, 0.0f, 1.0f);
+                    float t = Math.Clamp((lum - 0.20f) / 0.65f, 0.0f, 1.0f);
                     float smooth = t * t * (3.0f - 2.0f * t);
-                    byte scrimA = (byte)Math.Clamp((int)MathF.Round(86 + (196 - 86) * smooth), 0, 255);
+                    byte scrimA = _state.Settings.Theme == SurfaceTheme.Acrylic
+                        ? (byte)Math.Clamp((int)MathF.Round(48 + (152 - 48) * smooth), 0, 255)
+                        : (byte)Math.Clamp((int)MathF.Round(18 + (128 - 18) * smooth), 0, 255);
                     _skFillPaint.Color = _state.Settings.Theme == SurfaceTheme.CandyGlass
                         ? new SKColor(26, 10, 24, scrimA)
                         : new SKColor(8, 10, 15, scrimA);
