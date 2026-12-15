@@ -1937,16 +1937,21 @@ namespace OpenPixel.UI
                                 NotifyChanged();
                             });
 
-                        FlatToggleRow(
-                            "Hide over maximized windows",
-                            "Maximized windows get the whole screen, and meniq's taskbar steps aside while one is in front. Push the pointer to the bottom edge to bring it back. Off, windows stop above the taskbar.",
-                            paneX, ref py, paneW, s.TaskbarAutoHideMaximized, "tb-autohide", contentTheme, 82.0f, tbOn,
-                            () =>
+                        Segmented(
+                            "Taskbar auto-hide",
+                            "Always On, Smart overlap, or Always Auto-Hide",
+                            paneX, ref py, paneW,
+                            new[] { "Visible", "Smart", "Auto-Hide" },
+                            (int)s.TaskbarAutoHideMode,
+                            "tb-autohide-mode", contentTheme, idx =>
                             {
-                                s.TaskbarAutoHideMaximized = !s.TaskbarAutoHideMaximized;
+                                s.TaskbarAutoHideMode = (TaskbarAutoHideMode)Math.Clamp(idx, 0, 2);
+                                s.TaskbarAutoHideMaximized = s.TaskbarAutoHideMode != TaskbarAutoHideMode.AlwaysVisible;
                                 AuxiliaryWindows.UpdateBottomTaskbar(_state);
+                                AuxiliaryWindows.NotifyTaskbarAutoHideChanged();
                                 NotifyChanged();
                             });
+                        py += 8.0f;
 
                         FlatToggleRow(
                             "Window previews",

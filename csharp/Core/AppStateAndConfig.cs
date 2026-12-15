@@ -223,6 +223,7 @@ namespace OpenPixel.Core
         public bool TaskbarMultiMonitor { get; set; } = false;
         public bool TaskbarPerScreenApps { get; set; } = true;
         public bool TaskbarAutoHideMaximized { get; set; } = false; // OFF by default: always show
+        public TaskbarAutoHideMode TaskbarAutoHideMode { get; set; } = TaskbarAutoHideMode.AlwaysVisible;
         public bool TaskbarDockMagnification { get; set; } = true;
         public bool TaskbarLiveHoverPreviews { get; set; } = true;
         public bool TaskbarWinNumberHotkeys { get; set; } = true;
@@ -1197,6 +1198,14 @@ namespace OpenPixel.Core
                                 }
 
                                 state.Settings = loaded;
+                                if (loaded.TaskbarAutoHideMode == TaskbarAutoHideMode.AlwaysVisible && loaded.TaskbarAutoHideMaximized)
+                                {
+                                    loaded.TaskbarAutoHideMode = TaskbarAutoHideMode.SmartIntellihide;
+                                }
+                                else if (loaded.TaskbarAutoHideMode != TaskbarAutoHideMode.AlwaysVisible)
+                                {
+                                    loaded.TaskbarAutoHideMaximized = true;
+                                }
                                 int prevRev = loaded.ConfigRevision;
                                 // Note: never force-insert PhoneDeck or other modules on startup so
                                 // disabled modules stay disabled across restarts.

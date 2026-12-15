@@ -39,6 +39,7 @@ namespace OpenPixel.Core
 
     public enum IslandShape { Island = 0, Notch = 1 }
     public enum EdgePlacement { TopCenter = 0, LeftEdge = 1, RightEdge = 2 }
+    public enum TaskbarAutoHideMode { AlwaysVisible = 0, SmartIntellihide = 1, AlwaysAutoHide = 2 }
 
     public enum SurfaceTheme
     {

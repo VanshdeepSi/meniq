@@ -594,6 +594,16 @@ namespace OpenPixel.UI
             }
         }
 
+        public static void NotifyTaskbarAutoHideChanged()
+        {
+            try
+            {
+                if (_taskbarForm != null && !_taskbarForm.IsDisposed)
+                    _taskbarForm.NotifyAutoHideModeChanged();
+            }
+            catch { }
+        }
+
         public static void UpdateBottomTaskbar(GlobalAppState state)
         {
             if (state.Settings.BottomTaskbarEnabled)
@@ -604,7 +614,8 @@ namespace OpenPixel.UI
                     SpawnTaskbarWatchdogProcess();
                 }
                 HideWindowsNativeTaskbar();
-                _taskbarForm.Show();
+                if (!_taskbarForm.IsHandleCreated) _taskbarForm.Show();
+                _taskbarForm.ReconcileVisibilityState(fromEvent: true);
                 _taskbarForm.RenderNow();
             }
             else
@@ -1111,6 +1122,7 @@ namespace OpenPixel.UI
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
         [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+        [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
 
         private delegate void WinEventProc(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
         [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventProc lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
@@ -1181,6 +1193,7 @@ namespace OpenPixel.UI
         private readonly System.Windows.Forms.Timer _safetyTimer = new() { Interval = 500 };
         private readonly System.Windows.Forms.Timer _edgeCheckTimer = new() { Interval = 80 };
         private readonly System.Windows.Forms.Timer _dragHoverTimer = new() { Interval = 450 };
+        private readonly System.Windows.Forms.Timer _reconcileDebounceTimer = new() { Interval = 40 };
 
         private List<TaskbarApp> _cachedDockApps = new();
         private IReadOnlyList<TrayEntry> _cachedTray = Array.Empty<TrayEntry>();
@@ -1246,6 +1259,7 @@ namespace OpenPixel.UI
         private long _edgeDwellStartMs;
         private long _edgeLeaveStartMs;
         private long _keyWakeUntilMs;
+        private long _startupGlideHideUntilMs;
         private int _safetyTickCounter;
 
         private static long _netCheckMs;
@@ -1269,6 +1283,17 @@ namespace OpenPixel.UI
             _safetyTimer.Tick += (_, _) => OnSafetyHeartbeat();
             _safetyTimer.Start();
             _edgeCheckTimer.Tick += (_, _) => OnEdgeCheckTick();
+            _reconcileDebounceTimer.Tick += (_, _) =>
+            {
+                _reconcileDebounceTimer.Stop();
+                if (!IsDisposed) ReconcileVisibilityState(fromEvent: true);
+            };
+            if (GetEffectiveAutoHideMode() == TaskbarAutoHideMode.AlwaysAutoHide)
+            {
+                _startupGlideHideUntilMs = Environment.TickCount64 + 750;
+                _edgeRevealed = true;
+                _edgeCheckTimer.Start();
+            }
             _dragHoverTimer.Tick += (_, _) =>
             {
                 _dragHoverTimer.Stop();
@@ -1312,12 +1337,13 @@ namespace OpenPixel.UI
                     Win32Layered.GetWindowThreadProcessId(hwnd, out uint evPid);
                     if (evPid == 0 || evPid == (uint)Environment.ProcessId) return;
 
-                    if (eventType == 0x800B) // EVENT_OBJECT_LOCATIONCHANGE
+                    if (eventType == 0x800B) // EVENT_OBJECT_LOCATIONCHANGE (filtered to top-level app windows)
                     {
                         long now = Environment.TickCount64;
-                        if (now - _lastLocEventMs < 120) return;
-                        IntPtr curFg = Win32Layered.GetForegroundWindow();
-                        if (hwnd != curFg && hwnd != _lastFullscreenHwnd) return;
+                        if (now - _lastLocEventMs < 40) return;
+                        IntPtr root = GetAncestor(hwnd, 2 /* GA_ROOT */);
+                        if (root != hwnd) return;
+                        if (hwnd != _lastFullscreenHwnd && !IsWindowVisible(hwnd)) return;
                         _lastLocEventMs = now;
                         RequestReconcileState();
                         return;
@@ -1325,15 +1351,14 @@ namespace OpenPixel.UI
 
                     if (eventType == 0x8001 || eventType == 0x8003) // DESTROY / HIDE
                     {
-                        if (hwnd != _lastFullscreenHwnd && !TaskbarApps.HasTrackedWindow(hwnd)) return;
                         TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: true);
                         RequestReconcileState();
                         return;
                     }
 
-                    if (eventType == 0x8002) // SHOW
+                    if (eventType == 0x8000 || eventType == 0x8002) // CREATE / SHOW
                     {
-                        if (!IsWindowVisible(hwnd)) return;
+                        if (eventType == 0x8002 && !IsWindowVisible(hwnd)) return;
                         long ex = Win32Layered.GetWindowLongPtr(hwnd, -20).ToInt64();
                         if ((ex & 0x08000080L) != 0) return; // skip tool windows & no-activate overlays
                         TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: false);
@@ -1365,7 +1390,7 @@ namespace OpenPixel.UI
             if (_tbMinHook == IntPtr.Zero)
                 try { _tbMinHook = SetWinEventHook(0x0016, 0x0017, IntPtr.Zero, _tbWinEventProc, 0, 0, 0x0000); } catch { }
             if (_tbObjHook == IntPtr.Zero)
-                try { _tbObjHook = SetWinEventHook(0x8001, 0x8003, IntPtr.Zero, _tbWinEventProc, 0, 0, 0x0000); } catch { }
+                try { _tbObjHook = SetWinEventHook(0x8000, 0x8003, IntPtr.Zero, _tbWinEventProc, 0, 0, 0x0000); } catch { }
             if (_tbLocHook == IntPtr.Zero)
                 try { _tbLocHook = SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, _tbWinEventProc, 0, 0, 0x0000); } catch { }
         }
@@ -1373,7 +1398,9 @@ namespace OpenPixel.UI
         private void OnEdgeStripTriggered()
         {
             if (IsDisposed || !IsHandleCreated) return;
-            if (_edgeDwellStartMs == 0) _edgeDwellStartMs = Environment.TickCount64;
+            _edgeDwellStartMs = Environment.TickCount64;
+            _edgeRevealed = true;
+            _edgeLeaveStartMs = 0;
             if (!_edgeCheckTimer.Enabled) _edgeCheckTimer.Start();
             ReconcileVisibilityState(fromEvent: false);
         }
@@ -1387,7 +1414,9 @@ namespace OpenPixel.UI
                 BeginInvoke(new Action(() =>
                 {
                     Interlocked.Exchange(ref _reconcilePending, 0);
-                    if (!IsDisposed) ReconcileVisibilityState(fromEvent: true);
+                    if (IsDisposed) return;
+                    _reconcileDebounceTimer.Stop();
+                    _reconcileDebounceTimer.Start();
                 }));
             }
             catch
@@ -1744,7 +1773,70 @@ namespace OpenPixel.UI
             return isFs;
         }
 
-        private void ReconcileVisibilityState(bool fromEvent)
+        private TaskbarAutoHideMode GetEffectiveAutoHideMode()
+        {
+            if (_state?.Settings == null) return TaskbarAutoHideMode.AlwaysVisible;
+            if (_state.Settings.TaskbarAutoHideMode != TaskbarAutoHideMode.AlwaysVisible)
+                return _state.Settings.TaskbarAutoHideMode;
+            return _state.Settings.TaskbarAutoHideMaximized
+                ? TaskbarAutoHideMode.SmartIntellihide
+                : TaskbarAutoHideMode.AlwaysVisible;
+        }
+
+        private bool DoesAnyWindowOverlapDockZone(Rectangle mon)
+        {
+            var dockZone = new Rectangle(
+                mon.Left + 8,
+                mon.Bottom - (BarHeight + BottomMargin + 4),
+                Math.Max(60, mon.Width - 16),
+                BarHeight + BottomMargin + 4);
+            bool overlaps = false;
+            int ownPid = Environment.ProcessId;
+            try
+            {
+                Win32Layered.EnumWindows((hwnd, _) =>
+                {
+                    if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd) || WindowsSystemHooks.IsCloaked(hwnd))
+                        return true;
+                    Win32Layered.GetWindowThreadProcessId(hwnd, out uint pid);
+                    if (pid == 0 || (int)pid == ownPid) return true;
+                    long ex = Win32Layered.GetWindowLongPtr(hwnd, -20).ToInt64();
+                    if ((ex & 0x80L) != 0 || (ex & 0x08000000L) != 0 || (ex & 0x20L) != 0) return true; // TOOLWINDOW | NOACTIVATE | TRANSPARENT
+                    var clsSb = new System.Text.StringBuilder(64);
+                    GetClassName(hwnd, clsSb, clsSb.Capacity);
+                    string cls = clsSb.ToString();
+                    if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                        cls == "Shell_SecondaryTrayWnd" || cls == "NotifyIconOverflowWindow" ||
+                        cls == "ApplicationManager_DesktopShellWindow" || cls == "tooltips_class32" ||
+                        cls == "Windows.UI.Core.CoreWindow")
+                        return true;
+                    if (!Win32Layered.GetWindowRect(hwnd, out Win32Layered.RECT rc)) return true;
+                    var wr = Rectangle.FromLTRB(rc.left, rc.top, rc.right, rc.bottom);
+                    if (wr.Width < 80 || wr.Height < 80) return true;
+                    var inter = Rectangle.Intersect(wr, dockZone);
+                    if (inter.Width >= 24 && inter.Height >= 6)
+                    {
+                        overlaps = true;
+                        return false;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+            return overlaps;
+        }
+
+        internal void NotifyAutoHideModeChanged()
+        {
+            _startupGlideHideUntilMs = 0;
+            _edgeRevealed = false;
+            _edgeDwellStartMs = 0;
+            _edgeLeaveStartMs = 0;
+            _paintPending = true;
+            ReconcileVisibilityState(fromEvent: true);
+        }
+
+        internal void ReconcileVisibilityState(bool fromEvent)
         {
             if (IsDisposed) return;
 
@@ -1753,8 +1845,6 @@ namespace OpenPixel.UI
             bool isFs = EvaluateLiveFullscreenState(mon);
             _tbIsFullscreen = isFs;
 
-            // Transitioning out of fullscreen (minimized / closed / Win+D / desktop focus):
-            // immediately clear any hover-hide latch and restore taskbar smoothly!
             if (wasFs && !isFs)
             {
                 _edgeRevealed = false;
@@ -1764,9 +1854,11 @@ namespace OpenPixel.UI
                 _paintPending = true;
             }
 
-            bool autoHideSetting = _state.Settings.TaskbarAutoHideMaximized;
-            bool autoHideMax = !isFs && autoHideSetting && IsForegroundMaximized();
-            bool hideMode = isFs || autoHideMax;
+            TaskbarAutoHideMode autoMode = GetEffectiveAutoHideMode();
+            bool smartOverlap = !isFs && autoMode == TaskbarAutoHideMode.SmartIntellihide &&
+                                (IsForegroundMaximized() || DoesAnyWindowOverlapDockZone(mon));
+            bool alwaysHide = !isFs && autoMode == TaskbarAutoHideMode.AlwaysAutoHide;
+            bool hideMode = isFs || alwaysHide || smartOverlap;
             bool modeChanged = hideMode != _lastHideMode;
             _lastHideMode = hideMode;
 
@@ -1799,9 +1891,11 @@ namespace OpenPixel.UI
             // Fullscreen or Auto-Hide active: manage responsive bottom-edge reveal
             Point pt = Cursor.Position;
             long nowMs = Environment.TickCount64;
+            bool startupConfirming = autoMode == TaskbarAutoHideMode.AlwaysAutoHide && nowMs < _startupGlideHideUntilMs;
             bool onTriggerEdge = pt.Y >= mon.Bottom - 3 && pt.X >= mon.Left && pt.X <= mon.Right;
             bool popupBlockingHide = AnyTaskbarPopupOpen() || _draggingPinActive;
-            bool insideKeepZone = popupBlockingHide ||
+            bool insideKeepZone = startupConfirming ||
+                                  popupBlockingHide ||
                                   (Visible && Bounds.Contains(pt)) ||
                                   (pt.Y >= mon.Bottom - (BarHeight + 18) && pt.X >= Left - 12 && pt.X <= Right + 12) ||
                                   nowMs < _keyWakeUntilMs;
@@ -1809,7 +1903,7 @@ namespace OpenPixel.UI
             if (onTriggerEdge && !_edgeRevealed)
             {
                 if (_edgeDwellStartMs == 0) _edgeDwellStartMs = nowMs;
-                if (nowMs - _edgeDwellStartMs >= 80)
+                if (nowMs - _edgeDwellStartMs >= 70)
                 {
                     _edgeRevealed = true;
                     _edgeDwellStartMs = 0;
@@ -1822,7 +1916,13 @@ namespace OpenPixel.UI
                 _edgeDwellStartMs = 0;
             }
 
-            if (_edgeRevealed)
+            if (startupConfirming)
+            {
+                _edgeRevealed = true;
+                _edgeLeaveStartMs = 0;
+                if (!_edgeCheckTimer.Enabled) _edgeCheckTimer.Start();
+            }
+            else if (_edgeRevealed)
             {
                 if (onTriggerEdge || insideKeepZone)
                 {
@@ -1831,7 +1931,7 @@ namespace OpenPixel.UI
                 else
                 {
                     if (_edgeLeaveStartMs == 0) _edgeLeaveStartMs = nowMs;
-                    else if (nowMs - _edgeLeaveStartMs >= 300)
+                    else if (nowMs - _edgeLeaveStartMs >= 350)
                     {
                         _edgeRevealed = false;
                         _edgeLeaveStartMs = 0;
@@ -1845,7 +1945,8 @@ namespace OpenPixel.UI
             }
 
             _hideSlideTarget = _edgeRevealed ? 0.0f : 1.0f;
-            if (!_edgeRevealed && !popupBlockingHide)
+            bool blockEdgeInGame = isFs && _state.IsFullscreenGameActive && _state.Settings.HideNotchWhileGaming;
+            if (!_edgeRevealed && !popupBlockingHide && !blockEdgeInGame)
             {
                 _edgeTriggerForm ??= new TaskbarEdgeTriggerForm(OnEdgeStripTriggered);
                 _edgeTriggerForm.ShowAtBottomEdge(mon);
@@ -3552,19 +3653,27 @@ namespace OpenPixel.UI
                     Icon = "settings",
                     OnClick = OpenTaskbarSettingsPanel
                 });
-                items.Add(new TaskbarMenuItemSpec
+                var curAuto = GetEffectiveAutoHideMode();
+                void AddAutoMode(string lbl, TaskbarAutoHideMode modeVal)
                 {
-                    Label = "Auto-hide taskbar",
-                    Icon = "check",
-                    Checked = _state.Settings.TaskbarAutoHideMaximized,
-                    OnClick = () =>
+                    items.Add(new TaskbarMenuItemSpec
                     {
-                        _state.Settings.TaskbarAutoHideMaximized = !_state.Settings.TaskbarAutoHideMaximized;
-                        _ = System.Threading.Tasks.Task.Run(() => { try { ConfigManager.SaveAtomic(_state); } catch { } });
-                        ReconcileVisibilityState(fromEvent: true);
-                        RenderNow();
-                    }
-                });
+                        Label = lbl,
+                        Icon = "check",
+                        Checked = curAuto == modeVal,
+                        OnClick = () =>
+                        {
+                            _state.Settings.TaskbarAutoHideMode = modeVal;
+                            _state.Settings.TaskbarAutoHideMaximized = modeVal != TaskbarAutoHideMode.AlwaysVisible;
+                            _ = System.Threading.Tasks.Task.Run(() => { try { ConfigManager.SaveAtomic(_state); } catch { } });
+                            NotifyAutoHideModeChanged();
+                            RenderNow();
+                        }
+                    });
+                }
+                AddAutoMode("Always visible", TaskbarAutoHideMode.AlwaysVisible);
+                AddAutoMode("Smart auto-hide (overlap)", TaskbarAutoHideMode.SmartIntellihide);
+                AddAutoMode("Always auto-hide", TaskbarAutoHideMode.AlwaysAutoHide);
                 items.Add(new TaskbarMenuItemSpec { IsSeparator = true });
                 items.Add(new TaskbarMenuItemSpec
                 {
@@ -3621,6 +3730,7 @@ namespace OpenPixel.UI
                 _safetyTimer.Dispose();
                 _edgeCheckTimer.Dispose();
                 _dragHoverTimer.Dispose();
+                _reconcileDebounceTimer.Dispose();
                 _hoverDwellTimer?.Dispose();
                 _hoverHideGraceTimer?.Dispose();
                 _hoverPopup?.Dispose();
