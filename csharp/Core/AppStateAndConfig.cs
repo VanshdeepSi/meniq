@@ -86,7 +86,7 @@ namespace OpenPixel.Core
         public bool ClipboardHistoryEnabled { get; set; } = true;
         public bool DrawWithProcessor { get; set; } = false;
         public bool ReverseScrolling { get; set; } = false;
-        public bool PauseEffectsOnBattery { get; set; } = true;
+        public bool PauseEffectsOnBattery { get; set; } = false;
         public bool AutoCheckUpdates { get; set; } = true;
         public bool AutoInstallUpdates { get; set; } = false;
         // Optional once-a-day GitHub star reminder. Never gates a feature.

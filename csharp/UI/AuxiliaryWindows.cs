@@ -295,29 +295,24 @@ namespace OpenPixel.UI
                 string vp = state.Settings.LiveVideoWallpaperPath.Trim();
                 return ("video:" + vp, "video:" + vp);
             }
-            string path = "";
+            string path = WallpaperSyncService.ResolveActiveWallpaperPath(state, state?.Settings?.MonitorIndex ?? 0);
+            if (string.IsNullOrWhiteSpace(path)) return ("", "");
+            long ticks = 0;
+            long len = 0;
             try
             {
-                var sb = new System.Text.StringBuilder(520);
-                if (SystemParametersInfoW(0x0073, (uint)sb.Capacity, sb, 0))
-                    path = sb.ToString().TrimEnd('\0');
-                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                if (File.Exists(path))
                 {
-                    string transcoded = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                        "Microsoft", "Windows", "Themes", "TranscodedWallpaper");
-                    if (File.Exists(transcoded)) path = transcoded;
+                    var fi = new FileInfo(path);
+                    ticks = fi.LastWriteTimeUtc.Ticks;
+                    len = fi.Length;
                 }
             }
             catch { }
-            if (string.IsNullOrWhiteSpace(path)) return ("", "");
-            long ticks = 0;
-            try { if (File.Exists(path)) ticks = File.GetLastWriteTimeUtc(path).Ticks; } catch { }
-            // Key distinguishes distinct wallpaper files; if Windows only exposes TranscodedWallpaper, include ticks
             string key = path.EndsWith("TranscodedWallpaper", StringComparison.OrdinalIgnoreCase)
-                ? path + "#" + ticks
+                ? $"{path}#{ticks}#{len}"
                 : path;
-            return (key, path + "#" + ticks);
+            return (key, $"{path}#{ticks}#{len}");
         }
 
         private static WidgetPinRecord ClonePinRecord(WidgetPinRecord p) => new()
@@ -1344,7 +1339,14 @@ namespace OpenPixel.UI
 
         private readonly Dictionary<string, float> _animValues = new();
         private readonly Dictionary<string, float> _animTargets = new();
-        private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 8 };
+        private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 45 };
+        private readonly ManualResetEventSlim _tbVsyncWake = new(false);
+        private Thread _tbVsyncThread;
+        private volatile bool _tbVsyncDisposed;
+        private int _tbVsyncQueued;
+        private bool _tbHighResActive;
+        private const int WM_APP_TICK_ANIM_TB = 0x8000 + 19;
+        [DllImport("dwmapi.dll")] private static extern int DwmFlush();
         private readonly System.Windows.Forms.Timer _safetyTimer = new() { Interval = 500 };
         private readonly System.Windows.Forms.Timer _edgeCheckTimer = new() { Interval = 80 };
         private readonly System.Windows.Forms.Timer _dragHoverTimer = new() { Interval = 450 };
@@ -1658,11 +1660,66 @@ namespace OpenPixel.UI
             return value;
         }
 
+        private void EnsureTbVsyncThreadStarted()
+        {
+            if (_formHwnd == IntPtr.Zero && IsHandleCreated)
+                _formHwnd = Handle;
+            if (_tbVsyncThread != null || _tbVsyncDisposed) return;
+            _tbVsyncThread = new Thread(() =>
+            {
+                while (!_tbVsyncDisposed)
+                {
+                    _tbVsyncWake.Wait();
+                    if (_tbVsyncDisposed) break;
+                    long t0 = Stopwatch.GetTimestamp();
+                    int hr = DwmFlush();
+                    double elapsedMs = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                    if (hr < 0 || elapsedMs < 2.0) Thread.Sleep(7);
+                    if (_tbVsyncDisposed || !_tbVsyncWake.IsSet) continue;
+                    IntPtr hwnd = Volatile.Read(ref _formHwnd);
+                    if (hwnd != IntPtr.Zero && Interlocked.CompareExchange(ref _tbVsyncQueued, 1, 0) == 0)
+                    {
+                        if (!PostMessageW(hwnd, WM_APP_TICK_ANIM_TB, IntPtr.Zero, IntPtr.Zero))
+                            Interlocked.Exchange(ref _tbVsyncQueued, 0);
+                    }
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "MeniqTaskbarVsyncPump",
+                Priority = ThreadPriority.AboveNormal
+            };
+            _tbVsyncThread.Start();
+        }
+
         private void WakeTaskbarAnimation()
         {
-            if (IsDisposed || _animTimer.Enabled) return;
+            if (IsDisposed) return;
+            if (_formHwnd == IntPtr.Zero && IsHandleCreated)
+                _formHwnd = Handle;
+            EnsureTbVsyncThreadStarted();
+            if (!_state.Settings.ReduceMotion)
+                _tbVsyncWake.Set();
+            if (!_tbHighResActive)
+            {
+                _tbHighResActive = true;
+                Win32Layered.BeginHighResolutionTimer();
+            }
+            if (_animTimer.Enabled) return;
             _lastAnimTicks = Stopwatch.GetTimestamp();
+            _animTimer.Interval = _tbVsyncWake.IsSet ? 45 : PowerAndDisplayProfile.GetAdaptiveTimerIntervalMs(_state);
             _animTimer.Start();
+        }
+
+        private void StopTaskbarAnimation()
+        {
+            _tbVsyncWake.Reset();
+            if (_tbHighResActive)
+            {
+                _tbHighResActive = false;
+                Win32Layered.EndHighResolutionTimer();
+            }
+            if (_animTimer.Enabled) _animTimer.Stop();
         }
 
         private bool AreTaskbarAnimationsSettled()
@@ -1681,10 +1738,10 @@ namespace OpenPixel.UI
 
         private void StepTaskbarAnimations()
         {
-            if (IsDisposed) { _animTimer.Stop(); return; }
+            if (IsDisposed) { StopTaskbarAnimation(); return; }
             long nowTicks = Stopwatch.GetTimestamp();
             float dt = _lastAnimTicks > 0
-                ? Math.Clamp((float)Stopwatch.GetElapsedTime(_lastAnimTicks, nowTicks).TotalSeconds, 0.001f, 0.033f)
+                ? Math.Clamp((float)Stopwatch.GetElapsedTime(_lastAnimTicks, nowTicks).TotalSeconds, 0.002f, 0.020f)
                 : 0.016f;
             _lastAnimTicks = nowTicks;
 
@@ -1708,7 +1765,15 @@ namespace OpenPixel.UI
             bool slideStepMoved = _hideSlideSpring.Step(dt, in SpringPresets.DockSlide, 1.0f, _state.Settings.ReduceMotion);
             float slideNext = Math.Clamp(_hideSlideSpring.Value / 100.0f, 0.0f, 1.0f);
             if (slideStepMoved || MathF.Abs(slideNext - _hideSlide01) > 0.0005f)
+            {
                 slideMoved = true;
+                DiagLogger.OnTaskbarSlideStart();
+                DiagLogger.OnTaskbarSlideFrame();
+            }
+            else if (_hideSlideSpring.IsSettled())
+            {
+                DiagLogger.OnTaskbarSlideSettled(_state);
+            }
             _hideSlide01 = slideNext;
 
             float waveAlpha = 1.0f - MathF.Exp(-dt * 14.0f);
@@ -1773,11 +1838,20 @@ namespace OpenPixel.UI
             }
 
             if (!contentMoved && !slideMoved && AreTaskbarAnimationsSettled())
-                _animTimer.Stop();
+                StopTaskbarAnimation();
+            DiagLogger.RecordUiTickMs(Stopwatch.GetElapsedTime(nowTicks).TotalMilliseconds);
         }
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == WM_APP_TICK_ANIM_TB)
+            {
+                Interlocked.Exchange(ref _tbVsyncQueued, 0);
+                if (!IsDisposed && _tbVsyncWake.IsSet)
+                    StepTaskbarAnimations();
+                m.Result = IntPtr.Zero;
+                return;
+            }
             const int WM_DISPLAYCHANGE = 0x007E;
             if (m.Msg == WM_POWERBROADCAST && m.WParam.ToInt32() == PBT_APMPOWERSTATUSCHANGE)
             {
@@ -2691,7 +2765,12 @@ namespace OpenPixel.UI
             }
             else
             {
-                SKImage backdropImg = onBatteryEffectsOff && theme.IsGlass
+                bool wantsGlassTheme = theme.IsGlass ||
+                                       _state.Settings.Theme == SurfaceTheme.Rose ||
+                                       _state.Settings.Theme == SurfaceTheme.Lavender ||
+                                       _state.Settings.Theme == SurfaceTheme.Peach ||
+                                       _state.Settings.Theme == SurfaceTheme.Sakura;
+                SKImage backdropImg = onBatteryEffectsOff && wantsGlassTheme
                     ? null
                     : _backdropCache.GetBackdropImage(
                         new Rectangle(x, monitor.Bottom - physH - BottomMargin, physW, physH),
@@ -2700,6 +2779,7 @@ namespace OpenPixel.UI
                         _tbIsFullscreen, MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f || _draggingPinActive,
                         onBatteryEffectsOff, onBatteryNormal, out usedLiveGlass);
 
+                DiagLogger.ReportTaskbarBackdrop(backdropImg != null);
                 if (backdropImg != null)
                 {
                     canvas.DrawImage(backdropImg, new SKRect(0, 0, logicalW, logicalH), LinearSampling, _skImgPaint);
@@ -2718,12 +2798,21 @@ namespace OpenPixel.UI
                     float lum = Math.Clamp(_backdropCache.LastLuminance, 0.0f, 1.0f);
                     float t = Math.Clamp((lum - 0.20f) / 0.65f, 0.0f, 1.0f);
                     float smooth = t * t * (3.0f - 2.0f * t);
+                    bool isSoftTint = _state.Settings.Theme == SurfaceTheme.Rose ||
+                                      _state.Settings.Theme == SurfaceTheme.Lavender ||
+                                      _state.Settings.Theme == SurfaceTheme.Peach ||
+                                      _state.Settings.Theme == SurfaceTheme.Sakura;
                     byte scrimA = _state.Settings.Theme == SurfaceTheme.Acrylic
-                        ? (byte)Math.Clamp((int)MathF.Round(48 + (152 - 48) * smooth), 0, 255)
-                        : (byte)Math.Clamp((int)MathF.Round(18 + (128 - 18) * smooth), 0, 255);
+                        ? (byte)Math.Clamp((int)MathF.Round(105 + (155 - 105) * smooth), 0, 255)
+                        : (isSoftTint
+                            ? (byte)Math.Clamp((int)MathF.Round(40 + (95 - 40) * smooth), 0, 255)
+                            : (byte)Math.Clamp((int)MathF.Round(45 + (105 - 45) * smooth), 0, 255));
+                    Color tf = theme.Fill;
                     _skFillPaint.Color = _state.Settings.Theme == SurfaceTheme.CandyGlass
                         ? new SKColor(26, 10, 24, scrimA)
-                        : new SKColor(8, 10, 15, scrimA);
+                        : (isSoftTint
+                            ? new SKColor(tf.R, tf.G, tf.B, scrimA)
+                            : new SKColor(8, 10, 15, scrimA));
                     canvas.DrawRect(0, 0, logicalW, logicalH, _skFillPaint);
                 }
             }
@@ -3038,8 +3127,8 @@ namespace OpenPixel.UI
 
             SKColor rimTop = theme.IsLight
                 ? new SKColor(255, 255, 255, 96)
-                : new SKColor(255, 255, 255, (byte)(usedLiveGlass ? 54 : (theme.Edge.A > 20 ? 44 : 26)));
-            SKColor rimBot = theme.IsLight ? new SKColor(255, 255, 255, 18) : new SKColor(theme.Edge.R, theme.Edge.G, theme.Edge.B, 8);
+                : new SKColor(255, 255, 255, (byte)(usedLiveGlass ? 61 : (theme.Edge.A > 20 ? 44 : 26)));
+            SKColor rimBot = theme.IsLight ? new SKColor(255, 255, 255, 18) : new SKColor(255, 255, 255, 15);
             _skRimPaint.StrokeWidth = 1.0f;
             _skRimPaint.Shader = GetOrCreateInnerRimShader(rimTop, rimBot, rimGradTop, rimGradBot);
             canvas.DrawPath(skPath, _skRimPaint);
@@ -4068,6 +4157,14 @@ namespace OpenPixel.UI
                 _edgeTriggerForm = null;
 
                 SyncAppBarReservation(false);
+                _tbVsyncDisposed = true;
+                _tbVsyncWake.Set();
+                if (_tbHighResActive)
+                {
+                    _tbHighResActive = false;
+                    Win32Layered.EndHighResolutionTimer();
+                }
+                _tbVsyncWake.Dispose();
                 _animTimer.Dispose();
                 _safetyTimer.Dispose();
                 _edgeCheckTimer.Dispose();
@@ -4231,7 +4328,6 @@ namespace OpenPixel.UI
         [DllImport("dwmapi.dll")] private static extern int DwmUpdateThumbnailProperties(IntPtr hThumbnailId, ref DWM_THUMBNAIL_PROPERTIES ptnProperties);
         [DllImport("dwmapi.dll")] private static extern int DwmQueryThumbnailSourceSize(IntPtr hThumbnailId, out PSIZE pSize);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hWnd);
-        [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
         [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
         private readonly GlobalAppState _state;
@@ -4515,10 +4611,8 @@ namespace OpenPixel.UI
                     }
                 }
 
-                // Fallback capture when minimized or when DWM has no composition texture
-                int pw = Math.Max(40, (int)MathF.Round(card.ThumbRect.Width * _scale));
-                int ph = Math.Max(40, (int)MathF.Round(card.ThumbRect.Height * _scale));
-                card.FallbackThumb = CaptureWindowThumb(card.Hwnd, pw, ph);
+                // Minimized/non-DWM fallback uses styled app icon & title card (zero cross-process window stalls)
+                card.FallbackThumb = null;
             }
         }
 
@@ -4573,34 +4667,7 @@ namespace OpenPixel.UI
             }
         }
 
-        private static Bitmap CaptureWindowThumb(IntPtr hwnd, int dstW, int dstH)
-        {
-            try
-            {
-                if (Win32Layered.IsIconic(hwnd)) return null;
-                if (!Win32Layered.GetWindowRect(hwnd, out Win32Layered.RECT wr)) return null;
-                int sw = wr.right - wr.left;
-                int sh = wr.bottom - wr.top;
-                if (sw < 40 || sh < 40 || sw > 4096 || sh > 4096) return null;
-
-                using var full = new Bitmap(sw, sh, PixelFormat.Format32bppPArgb);
-                using (var g = Graphics.FromImage(full))
-                {
-                    IntPtr hdc = g.GetHdc();
-                    bool ok = PrintWindow(hwnd, hdc, 2 /* PW_RENDERFULLCONTENT */);
-                    g.ReleaseHdc(hdc);
-                    if (!ok) return null;
-                }
-                var thumb = new Bitmap(dstW, dstH, PixelFormat.Format32bppPArgb);
-                using (var g = Graphics.FromImage(thumb))
-                {
-                    g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                    g.DrawImage(full, 0, 0, dstW, dstH);
-                }
-                return thumb;
-            }
-            catch { return null; }
-        }
+        private static Bitmap CaptureWindowThumb(IntPtr hwnd, int dstW, int dstH) => null;
 
         private void RenderNow()
         {

@@ -88,16 +88,22 @@
     <PackageReference Include="System.Management" Version="10.0.2" />
   </ItemGroup>
 
-  <!-- Generate the only compiled version constant from version.txt, so a release
-       is a one-line version bump instead of four edited files. -->
+  <!-- Generate the compiled version and git commit constants from version.txt + git HEAD -->
   <Target Name="GenerateAppVersionSource" BeforeTargets="CoreCompile">
     <PropertyGroup>
       <AppVersionGeneratedFile>$(IntermediateOutputPath)AppVersion.g.cs</AppVersionGeneratedFile>
+      <GitShortHash>dev</GitShortHash>
+    </PropertyGroup>
+    <Exec Command="git rev-parse --short HEAD" WorkingDirectory="$(MSBuildProjectDirectory)" ConsoleToMsBuild="true" IgnoreExitCode="true" StandardErrorImportance="low" Condition="Exists('$(MSBuildProjectDirectory)\.git')">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_RawGitHash" />
+    </Exec>
+    <PropertyGroup>
+      <GitShortHash Condition="'$(_RawGitHash)' != ''">$(_RawGitHash.Trim())</GitShortHash>
     </PropertyGroup>
     <MakeDir Directories="$(IntermediateOutputPath)" />
     <WriteLinesToFile
       File="$(AppVersionGeneratedFile)"
-      Lines="// &lt;auto-generated/&gt; generated from version.txt;namespace OpenPixel.Core;{;    internal static class AppVersion;    {;        public const string Value = &quot;$(AppVersion)&quot;%3B;    };;}"
+      Lines="// &lt;auto-generated/&gt; generated from version.txt;namespace OpenPixel.Core;{;    internal static class AppVersion;    {;        public const string Value = &quot;$(AppVersion)&quot;%3B;        public const string GitHash = &quot;$(GitShortHash)&quot;%3B;    };;}"
       Overwrite="true"
       WriteOnlyWhenDifferent="true" />
     <ItemGroup>

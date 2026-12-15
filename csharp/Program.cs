@@ -65,8 +65,13 @@ namespace OpenPixel
         private Thread _vsyncThread;
         private volatile bool _vsyncDisposed;
         private int _vsyncFrameQueued;
+        private IntPtr _islandHwnd;
+        private bool _highResTimerActive;
+        private const int WM_APP_TICK_ANIM = 0x8000 + 17;
         [DllImport("dwmapi.dll")]
         private static extern int DwmFlush();
+        [DllImport("user32.dll")]
+        private static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
         private readonly System.Windows.Forms.Timer _telemetryTimer;
         private readonly System.Windows.Forms.Timer _oneHzTimer;
         private readonly System.Windows.Forms.Timer _hoverOpenTimer;
@@ -585,6 +590,7 @@ namespace OpenPixel
             else if (_state.Settings.ProceduralWallpaperTheme > 0) AuxiliaryWindows.UpdateProceduralWallpaper(_state);
             RegisterUsbDeviceNotifications();
             RenderIslandNow();
+            DiagLogger.LogStartup(_state);
             try
             {
                 using var cp = Process.GetCurrentProcess();
@@ -866,6 +872,7 @@ namespace OpenPixel
                 _state.OpenSpring.SetTarget(100.0f, _state.Settings.ReduceMotion);
                 _state.FadeSpring.SetTarget(100.0f, _state.Settings.ReduceMotion);
             }
+            if (!_state.Settings.ReduceMotion) DiagLogger.OnNotchOpenStart();
             StartAnimTimer();
             StepSpringsAndRender();
         }
@@ -886,7 +893,7 @@ namespace OpenPixel
         {
             long nowTs = Stopwatch.GetTimestamp();
             float dt = _lastAnimTimestamp > 0
-                ? Math.Clamp((float)Stopwatch.GetElapsedTime(_lastAnimTimestamp, nowTs).TotalSeconds, 0.001f, 0.033f)
+                ? Math.Clamp((float)Stopwatch.GetElapsedTime(_lastAnimTimestamp, nowTs).TotalSeconds, 0.002f, 0.020f)
                 : 0.016f;
             _lastAnimTimestamp = nowTs;
             float nowSec = (float)Stopwatch.GetElapsedTime(AnimClockStart, nowTs).TotalSeconds;
@@ -1077,6 +1084,15 @@ namespace OpenPixel
             }
 
             RenderIslandNow();
+            double tickMs = Stopwatch.GetElapsedTime(nowTs).TotalMilliseconds;
+            DiagLogger.RecordUiTickMs(tickMs);
+            if (_state.IslandOpen)
+            {
+                if (moving && !_state.OpenSpring.IsSettled())
+                    DiagLogger.OnNotchOpenFrame();
+                else if (_state.OpenSpring.IsSettled() && _state.OpenSpring.Target >= 99.0f)
+                    DiagLogger.OnNotchOpenSettled(_state);
+            }
 
             // Keep the loop alive while a timed toast is active (even under ReduceMotion / battery saver),
             // while a theme cross-fades, an ambience is on screen, or the resting island is breathing.
@@ -1103,10 +1119,10 @@ namespace OpenPixel
                 if (needsHighHz) _vsyncWake.Set();
                 else _vsyncWake.Reset();
 
-                // When VSync DwmFlush() pump is active, let it drive frames exclusively without timer fighting;
-                // keep _animTimer as a 90ms safety watchdog during VSync bursts.
+                // When VSync DwmFlush() pump is active, let PostMessage(WM_APP_TICK_ANIM) drive frames exclusively;
+                // keep _animTimer as a lightweight 45ms safety watchdog during VSync bursts.
                 int wantedInterval = needsHighHz
-                    ? 90
+                    ? 45
                     : (_state.IslandOpen
                         ? (needsLiveMotion ? 22 : 66)
                         : ((_state.ToastActive || _state.IsFullscreenGameActive) ? 22 : 50));
@@ -1118,6 +1134,8 @@ namespace OpenPixel
 
         private void EnsureVsyncThreadStarted()
         {
+            if (_islandHwnd == IntPtr.Zero && IsHandleCreated)
+                _islandHwnd = Handle;
             if (_vsyncThread != null || _vsyncDisposed) return;
             _vsyncThread = new Thread(() =>
             {
@@ -1125,38 +1143,24 @@ namespace OpenPixel
                 {
                     _vsyncWake.Wait();
                     if (_vsyncDisposed) break;
-                    // Sync directly to the monitor's native hardware VSync (120Hz / 144Hz / 165Hz / 240Hz / 360Hz)!
+                    // Sync directly to monitor DWM composition VSync (60/120/144/240Hz);
+                    // if DwmFlush returns fast (< 2ms), sleep 7ms so we never spin CPU.
+                    long t0 = Stopwatch.GetTimestamp();
                     int hr = DwmFlush();
-                    if (hr < 0) Thread.Sleep(4);
+                    double elapsedMs = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                    if (hr < 0 || elapsedMs < 2.0) Thread.Sleep(7);
                     if (_vsyncDisposed || !_vsyncWake.IsSet) continue;
-                    if (Interlocked.CompareExchange(ref _vsyncFrameQueued, 1, 0) == 0)
+                    IntPtr hwnd = Volatile.Read(ref _islandHwnd);
+                    if (hwnd != IntPtr.Zero && Interlocked.CompareExchange(ref _vsyncFrameQueued, 1, 0) == 0)
                     {
-                        try
-                        {
-                            if (!IsDisposed && IsHandleCreated)
-                            {
-                                BeginInvoke(new Action(() =>
-                                {
-                                    Interlocked.Exchange(ref _vsyncFrameQueued, 0);
-                                    if (!IsDisposed && Visible && _vsyncWake.IsSet)
-                                        StepSpringsAndRender();
-                                }));
-                            }
-                            else
-                            {
-                                Interlocked.Exchange(ref _vsyncFrameQueued, 0);
-                            }
-                        }
-                        catch
-                        {
+                        if (!PostMessageW(hwnd, WM_APP_TICK_ANIM, IntPtr.Zero, IntPtr.Zero))
                             Interlocked.Exchange(ref _vsyncFrameQueued, 0);
-                        }
                     }
                 }
             })
             {
                 IsBackground = true,
-                Name = "OpenPixelVsyncPump",
+                Name = "MeniqNotchVsyncPump",
                 Priority = ThreadPriority.AboveNormal
             };
             _vsyncThread.Start();
@@ -1164,22 +1168,32 @@ namespace OpenPixel
 
         private void StartAnimTimer()
         {
+            if (_islandHwnd == IntPtr.Zero && IsHandleCreated)
+                _islandHwnd = Handle;
             EnsureVsyncThreadStarted();
             if (!_state.IsFullscreenGameActive && !_state.Settings.ReduceMotion)
                 _vsyncWake.Set();
+            if (!_highResTimerActive)
+            {
+                _highResTimerActive = true;
+                Win32Layered.BeginHighResolutionTimer();
+            }
             if (_animTimer.Enabled) return;
             _lastAnimTimestamp = Stopwatch.GetTimestamp() - (long)(0.008 * Stopwatch.Frequency);
-            Win32Layered.BeginHighResolutionTimer();
-            _animTimer.Interval = _vsyncWake.IsSet ? 90 : 16;
+            _animTimer.Interval = _vsyncWake.IsSet ? 45 : 16;
             _animTimer.Start();
         }
 
         private void StopAnimTimer()
         {
             _vsyncWake.Reset();
+            if (_highResTimerActive)
+            {
+                _highResTimerActive = false;
+                Win32Layered.EndHighResolutionTimer();
+            }
             if (!_animTimer.Enabled) return;
             _animTimer.Stop();
-            Win32Layered.EndHighResolutionTimer();
             // When the island finishes collapsing to idle (Auto-Hide OR Always-On resting pill),
             // release transient Skia/DIB/wallpaper buffers (DWM retains the rendered layered window cleanly)
             // and trim working set so resting RAM stays minimal.
@@ -1371,6 +1385,20 @@ namespace OpenPixel
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == WM_APP_TICK_ANIM)
+            {
+                Interlocked.Exchange(ref _vsyncFrameQueued, 0);
+                if (!IsDisposed && Visible && _vsyncWake.IsSet)
+                    StepSpringsAndRender();
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            if (m.Msg == 0x001A /* WM_SETTINGCHANGE */)
+            {
+                WallpaperSyncService.NotifyWallpaperChanged();
+                RequestGlassRefresh();
+            }
+
             const int WM_NCHITTEST = 0x0084;
             const int WM_MOUSEHWHEEL = 0x020E;
             const int WM_DEVICECHANGE = 0x0219;
@@ -2330,6 +2358,11 @@ namespace OpenPixel
             _settingsWindow?.Dispose();
             _vsyncDisposed = true;
             _vsyncWake.Set();
+            if (_highResTimerActive)
+            {
+                _highResTimerActive = false;
+                Win32Layered.EndHighResolutionTimer();
+            }
             _vsyncWake.Dispose();
             _renderer.Dispose();
             base.OnFormClosed(e);

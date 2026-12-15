@@ -88,9 +88,17 @@ namespace OpenPixel.UI
         [DllImport("gdi32.dll")]
         private static extern bool DeleteObject(IntPtr hObject);
 
+        private const uint SMTO_NORMAL = 0x0000;
+        private const uint SMTO_ABORTIFHUNG = 0x0002;
         [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr hIcon);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hWnd);
-        [DllImport("user32.dll")] private static extern IntPtr SendMessageW(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern IntPtr SendMessageTimeoutW(
+            IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+        private static IntPtr SafeGetWindowIcon(IntPtr hwnd, int iconKind)
+        {
+            IntPtr r = SendMessageTimeoutW(hwnd, WM_GETICON, new IntPtr(iconKind), IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_NORMAL, 40, out IntPtr res);
+            return r != IntPtr.Zero ? res : IntPtr.Zero;
+        }
         [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")] private static extern IntPtr GetClassLongPtrW(IntPtr hWnd, int nIndex);
 
         [DllImport("user32.dll")]
@@ -532,10 +540,10 @@ namespace OpenPixel.UI
             Bitmap result = null;
             try
             {
-                IntPtr icon = SendMessageW(hwnd, WM_GETICON, new IntPtr(ICON_BIG), IntPtr.Zero);
+                IntPtr icon = SafeGetWindowIcon(hwnd, ICON_BIG);
                 if (icon == IntPtr.Zero) icon = GetClassLongPtrW(hwnd, GCLP_HICON);
-                if (icon == IntPtr.Zero) icon = SendMessageW(hwnd, WM_GETICON, new IntPtr(ICON_SMALL2), IntPtr.Zero);
-                if (icon == IntPtr.Zero) icon = SendMessageW(hwnd, WM_GETICON, new IntPtr(ICON_SMALL), IntPtr.Zero);
+                if (icon == IntPtr.Zero) icon = SafeGetWindowIcon(hwnd, ICON_SMALL2);
+                if (icon == IntPtr.Zero) icon = SafeGetWindowIcon(hwnd, ICON_SMALL);
                 if (icon == IntPtr.Zero) icon = GetClassLongPtrW(hwnd, GCLP_HICONSM);
                 if (icon != IntPtr.Zero)
                 {

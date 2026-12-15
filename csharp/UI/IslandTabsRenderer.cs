@@ -381,8 +381,16 @@ namespace OpenPixel.UI
                 // 1. Surface Fill: Hardware Windows DWM Acrylic when enabled on AC (0ms readback, live composite),
                 //    with pre-baked obsidian gradient on battery or CPU backdrop fallback when requested.
                 bool drewGlass = false;
+                bool isGlassSurface = theme.IsGlass ||
+                                      s.Theme == SurfaceTheme.LiquidGlass ||
+                                      s.Theme == SurfaceTheme.CandyGlass ||
+                                      s.Theme == SurfaceTheme.Acrylic ||
+                                      s.Theme == SurfaceTheme.Rose ||
+                                      s.Theme == SurfaceTheme.Lavender ||
+                                      s.Theme == SurfaceTheme.Peach ||
+                                      s.Theme == SurfaceTheme.Sakura;
                 bool wantsHwGlass = useHardwareDwmGlass &&
-                    (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic) &&
+                    isGlassSurface &&
                     !(state.IsFullscreenGameActive && !state.IslandOpen && !s.GameStripShowBackground);
                 bool onBatteryEffectsOff = PowerAndDisplayProfile.IsBatterySaverActiveForEffects(state);
                 bool onBatteryNormal = PowerAndDisplayProfile.IsBatteryLowPowerActive(state);
@@ -394,7 +402,7 @@ namespace OpenPixel.UI
                     r.FillRoundedRect(new RectangleF(left - 24, top - 24, width + 48, height + 48), 1.0f, hitAlphaTint);
                     drewGlass = true;
                 }
-                else if ((s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic) && !onBatteryEffectsOff)
+                else if (isGlassSurface && !onBatteryEffectsOff)
                 {
                     float flare = (s.Edge == EdgePlacement.TopCenter && shapeNotch > 0.5f)
                         ? DipMetrics.FlareR * ((shapeNotch - 0.5f) * 2.0f)
@@ -415,8 +423,8 @@ namespace OpenPixel.UI
                                          !state.ToastSpring.IsSettled() || !state.SlimIdleSpring.IsSettled() ||
                                          !state.HoverBloomSpring.IsSettled() ||
                                          (state.TabPillInitialized && (!state.TabPillXSpring.IsSettled() || !state.TabPillWSpring.IsSettled()));
-                    float settledMs = onBatteryNormal ? 260.0f : (liveGlass ? 90.0f : 180.0f);
-                    float glassRefreshMs = springsMoving ? 2500.0f : settledMs;
+                    float settledMs = onBatteryNormal ? 220.0f : (liveGlass ? 90.0f : 180.0f);
+                    float glassRefreshMs = springsMoving ? 450.0f : settledMs;
                     drewGlass = r.RenderLiquidGlassBackdrop(
                         subScreen, glassL, top, glassW, collapsedShape ? Math.Max(height, 6.0f) : height,
                         s.GlassBlurRadius,
@@ -424,21 +432,25 @@ namespace OpenPixel.UI
                         reuseWithoutCaptureMs: glassRefreshMs,
                         minRefreshIntervalMs: glassRefreshMs,
                         cornerSheen: 1.0f);
+                    DiagLogger.ReportNotchBackdrop(drewGlass, r.BackdropAlphaSample);
                     if (drewGlass && !collapsedShape)
                     {
-                        int minScrim = state.IslandOpen ? 22 : 14;
-                        int maxScrim = state.IslandOpen ? 156 : 124;
+                        int minScrim = state.IslandOpen ? 20 : 12;
+                        int maxScrim = state.IslandOpen ? 98 : 78;
                         r.ApplyAdaptiveGlassLegibilityScrim(
                             new RectangleF(left - 20, top - 20, width + 40, height + 40),
                             1.0f, s.Theme, minScrim, maxScrim);
                     }
                     else if (drewGlass && collapsedShape)
                     {
+                        bool isSoftTint = s.Theme == SurfaceTheme.Rose || s.Theme == SurfaceTheme.Lavender ||
+                                          s.Theme == SurfaceTheme.Peach || s.Theme == SurfaceTheme.Sakura;
                         Color idleTint = s.Theme switch
                         {
                             SurfaceTheme.CandyGlass => Color.FromArgb(48, 218, 92, 170),
                             SurfaceTheme.Acrylic    => Color.FromArgb(98, 10, 12, 18),
-                            _                       => theme.IsLight ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(92, 8, 10, 15)
+                            _ when isSoftTint       => Color.FromArgb(62, theme.Fill.R, theme.Fill.G, theme.Fill.B),
+                            _                       => theme.IsLight ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(72, 8, 10, 15)
                         };
                         r.FillRoundedRect(new RectangleF(left - 20, top - 20, width + 40, height + 40), 1.0f, idleTint);
                     }

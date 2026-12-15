@@ -110,683 +110,52 @@ half4 main(float2 fragCoord) {
             0f,     0f,     0f,    1f, 0.0f
         };
 
-        // Compact shared Windows desktop wallpaper cache (max 960x540 -> ~2 MB RAM)
-        private static readonly object WallpaperSync = new();
-        private static Bitmap _wallpaperFullCache;
-        private static string _wallpaperCachedPath = "";
-        private static DateTime _wallpaperCachedMtime = DateTime.MinValue;
-        private static Rectangle _wallpaperCachedBounds = Rectangle.Empty;
-        private static long _lastWallpaperCheckMs;
+        // Shared screen / ambient snapshots published atomically from non-blocking background workers.
+        private sealed class ScreenCaptureSnapshot
+        {
+            public byte[] Bgra;
+            public int W;
+            public int H;
+            public Rectangle TargetRect;
+            public long CapturedMs;
+        }
 
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, StringBuilder pvParam, uint fWinIni);
-
-        [DllImport("user32.dll")]
-        private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetTopWindow(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        private static extern bool IsIconic(IntPtr hWnd);
-
-        [DllImport("dwmapi.dll")]
-        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
-
-        [DllImport("dwmapi.dll")]
-        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out Win32Layered.RECT pvAttribute, int cbAttribute);
+        private sealed class AmbientEdgeSnapshot
+        {
+            public byte[] Bgra; // 16x4 BGRA opaque ambient strip
+            public int W;
+            public int H;
+            public Rectangle MonitorBounds;
+            public bool IsTopAnchor;
+            public long CapturedMs;
+        }
 
         private static long _sceneEpoch = 1;
         public static long SceneEpoch => Volatile.Read(ref _sceneEpoch);
         public static void NotifySceneChanged() => Interlocked.Increment(ref _sceneEpoch);
         private long _renderedSceneEpoch = -1;
-        private IntPtr _lastCaptureTopHwnd = IntPtr.Zero;
 
-        private static bool IsWindowCloaked(IntPtr hwnd)
-        {
-            try
-            {
-                return DwmGetWindowAttribute(hwnd, 14, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
-            }
-            catch { return false; }
-        }
+        private ScreenCaptureSnapshot _screenSnap;
+        private int _screenInFlight;
+        private AmbientEdgeSnapshot _ambientSnap;
+        private int _ambientInFlight;
+        private int _asyncBackdropVersion;
+        private int _lastRenderedBackdropVersion;
 
-        private readonly object _printLock = new();
-        private Bitmap _printWinBmp;
-        private Rectangle _printWinRect;
-        private IntPtr _lastPrintHwnd;
-        private long _lastPrintMs;
-        private int _printInFlight;
-        private int _printVersion;
-        private int _lastRenderedPrintVersion;
+        // Worker-only GDI capture buffer (accessed strictly when _screenInFlight / _ambientInFlight == 1, never on UI thread).
+        private IntPtr _workerCapDc;
+        private IntPtr _workerCapBmp;
+        private IntPtr _workerCapOldBmp;
+        private IntPtr _workerCapBits;
+        private int _workerCapW;
+        private int _workerCapH;
 
-        private readonly object _behindLock = new();
-        private Bitmap _behindBmp;
-        private Rectangle _behindTargetRect;
-        private IntPtr _behindTopHwnd;
-        private long _behindCapMs;
-        private int _behindInFlight;
-        private IntPtr _cachedLiveWallHwnd;
-        private Rectangle _cachedLiveWallRect;
-        private long _lastLiveWallScanMs;
 
-        /// <summary>
-        /// Locates a live wallpaper renderer window (Wallpaper Engine, Lively Wallpaper, Sucrose, etc.)
-        /// hosted as a visible child of WorkerW or Progman behind desktop icons.
-        /// </summary>
-        private IntPtr FindLiveWallpaperHwnd(Rectangle targetRect, out Rectangle liveRect)
-        {
-            long now = Environment.TickCount64;
-            if (_cachedLiveWallHwnd != IntPtr.Zero && (now - _lastLiveWallScanMs) < 1500)
-            {
-                if (Win32Layered.IsWindowVisible(_cachedLiveWallHwnd) &&
-                    Win32Layered.GetWindowRect(_cachedLiveWallHwnd, out var cachedWr))
-                {
-                    var cr = Rectangle.FromLTRB(cachedWr.left, cachedWr.top, cachedWr.right, cachedWr.bottom);
-                    if (cr.Width >= 400 && cr.Height >= 300 && cr.IntersectsWith(targetRect))
-                    {
-                        liveRect = cr;
-                        return _cachedLiveWallHwnd;
-                    }
-                }
-                _cachedLiveWallHwnd = IntPtr.Zero;
-            }
 
-            _lastLiveWallScanMs = now;
-            liveRect = Rectangle.Empty;
-            uint ownPid = (uint)Environment.ProcessId;
 
-            // 1. Direct instant lookup on Progman first (Windows 11 24H2+ hosts live wallpapers as direct children of Progman,
-            //    which sits at the very bottom of the Z-order past window #200+ so GetTopWindow loops miss it!).
-            IntPtr progman = Win32Layered.FindWindowW("Progman", null);
-            if (progman != IntPtr.Zero)
-            {
-                IntPtr pChild = Win32Layered.GetWindow(progman, 5); // GW_CHILD
-                int pGuard = 0;
-                while (pChild != IntPtr.Zero && ++pGuard < 32)
-                {
-                    if (Win32Layered.IsWindowVisible(pChild))
-                    {
-                        Win32Layered.GetWindowThreadProcessId(pChild, out uint cPid);
-                        if (cPid != ownPid && cPid != 0)
-                        {
-                            var cCls = new StringBuilder(64);
-                            Win32Layered.GetClassNameW(pChild, cCls, cCls.Capacity);
-                            string cc = cCls.ToString();
-                            if (!cc.Equals("SHELLDLL_DefView", StringComparison.OrdinalIgnoreCase) &&
-                                !cc.Equals("SysListView32", StringComparison.OrdinalIgnoreCase) &&
-                                !cc.Equals("WorkerW", StringComparison.OrdinalIgnoreCase))
-                            {
-                                if (Win32Layered.GetWindowRect(pChild, out var wr))
-                                {
-                                    var r = Rectangle.FromLTRB(wr.left, wr.top, wr.right, wr.bottom);
-                                    if (r.Width >= 400 && r.Height >= 300 && r.IntersectsWith(targetRect))
-                                    {
-                                        _cachedLiveWallHwnd = pChild;
-                                        _cachedLiveWallRect = r;
-                                        liveRect = r;
-                                        return pChild;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    pChild = Win32Layered.GetWindow(pChild, 2); // GW_HWNDNEXT
-                }
-            }
 
-            // 2. Classic WorkerW scan (Windows 10 / 11 23H2 Wallpaper Engine & Lively)
-            IntPtr cur = GetTopWindow(IntPtr.Zero);
-            int guard = 0;
-            while (cur != IntPtr.Zero && ++guard < 600)
-            {
-                var cls = new StringBuilder(64);
-                Win32Layered.GetClassNameW(cur, cls, cls.Capacity);
-                string cName = cls.ToString();
-                if (cName.Equals("WorkerW", StringComparison.OrdinalIgnoreCase) ||
-                    cName.Equals("Progman", StringComparison.OrdinalIgnoreCase))
-                {
-                    IntPtr child = Win32Layered.GetWindow(cur, 5); // GW_CHILD
-                    int cGuard = 0;
-                    while (child != IntPtr.Zero && ++cGuard < 24)
-                    {
-                        if (Win32Layered.IsWindowVisible(child))
-                        {
-                            Win32Layered.GetWindowThreadProcessId(child, out uint cPid);
-                            if (cPid != ownPid && cPid != 0)
-                            {
-                                var cCls = new StringBuilder(64);
-                                Win32Layered.GetClassNameW(child, cCls, cCls.Capacity);
-                                string cc = cCls.ToString();
-                                if (!cc.Equals("SHELLDLL_DefView", StringComparison.OrdinalIgnoreCase) &&
-                                    !cc.Equals("SysListView32", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    if (Win32Layered.GetWindowRect(child, out var wr))
-                                    {
-                                        var r = Rectangle.FromLTRB(wr.left, wr.top, wr.right, wr.bottom);
-                                        if (r.Width >= 400 && r.Height >= 300 && r.IntersectsWith(targetRect))
-                                        {
-                                            _cachedLiveWallHwnd = child;
-                                            _cachedLiveWallRect = r;
-                                            liveRect = r;
-                                            return child;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        child = Win32Layered.GetWindow(child, 2); // GW_HWNDNEXT
-                    }
-                }
-                cur = Win32Layered.GetWindow(cur, 2); // GW_HWNDNEXT
-            }
 
-            _cachedLiveWallHwnd = IntPtr.Zero;
-            return IntPtr.Zero;
-        }
 
-        private void KickAsyncPrintWindow(IntPtr targetHwnd, Rectangle targetBounds)
-        {
-            if (Interlocked.CompareExchange(ref _printInFlight, 1, 0) != 0)
-                return;
-
-            int capW = Math.Clamp(targetBounds.Width, 16, 3840);
-            int capH = Math.Clamp(targetBounds.Height, 16, 2160);
-            Task.Run(() =>
-            {
-                Bitmap compact = null;
-                try
-                {
-                    using (var raw = new Bitmap(capW, capH, PixelFormat.Format32bppPArgb))
-                    {
-                        bool printed;
-                        using (var wg = Graphics.FromImage(raw))
-                        {
-                            IntPtr wHdc = wg.GetHdc();
-                            try
-                            {
-                                printed = PrintWindow(targetHwnd, wHdc, 0x00000002); // PW_RENDERFULLCONTENT
-                            }
-                            finally { wg.ReleaseHdc(wHdc); }
-                        }
-                        if (!printed) return;
-
-                        // Downscale immediately to max 960x540 (~2 MB instead of 15-33 MB)
-                        // since the glass backdrop is blurred anyway — cuts RAM by ~90%.
-                        float scale = MathF.Min(1.0f, MathF.Min(960.0f / capW, 540.0f / capH));
-                        int dw = Math.Max(16, (int)MathF.Round(capW * scale));
-                        int dh = Math.Max(16, (int)MathF.Round(capH * scale));
-                        compact = new Bitmap(dw, dh, PixelFormat.Format32bppPArgb);
-                        using (var dg = Graphics.FromImage(compact))
-                        {
-                            dg.InterpolationMode = InterpolationMode.Bilinear;
-                            dg.DrawImage(raw, 0, 0, dw, dh);
-                        }
-                    }
-
-                    Bitmap oldBmp;
-                    lock (_printLock)
-                    {
-                        oldBmp = _printWinBmp;
-                        _printWinBmp = compact;
-                        _printWinRect = targetBounds;
-                        _lastPrintHwnd = targetHwnd;
-                        _lastPrintMs = Environment.TickCount64;
-                        compact = null;
-                    }
-                    oldBmp?.Dispose();
-                    Interlocked.Increment(ref _printVersion);
-                    // Wake UI thread immediately so Liquid Glass / Acrylic repaints with the fresh
-                    // window capture instead of staying stuck on the wallpaper fallback.
-                    try { WindowsSystemHooks.RequestUiWake(); } catch { }
-                }
-                catch { }
-                finally
-                {
-                    compact?.Dispose();
-                    Volatile.Write(ref _printInFlight, 0);
-                }
-            });
-        }
-
-        /// <summary>
-        /// Captures the exact live pixels behind targetRect while our window stays WDA_NONE
-        /// (100% visible in screenshots, OBS, and Discord): starts with the clean desktop wallpaper,
-        /// then composites whatever is directly behind the notch — whether a foreground app window
-        /// (Opera, Chrome, VS Code, etc.) OR a live wallpaper renderer (Wallpaper Engine, Lively Wallpaper) —
-        /// using non-blocking background PrintWindow(PW_RENDERFULLCONTENT) so the UI thread never stutters.
-        /// </summary>
-        private bool CaptureWindowSync(IntPtr targetHwnd, Rectangle targetBounds)
-        {
-            int capW = Math.Clamp(targetBounds.Width, 16, 3840);
-            int capH = Math.Clamp(targetBounds.Height, 16, 2160);
-            Bitmap compact = null;
-            try
-            {
-                using (var raw = new Bitmap(capW, capH, PixelFormat.Format32bppPArgb))
-                {
-                    bool printed;
-                    using (var wg = Graphics.FromImage(raw))
-                    {
-                        IntPtr wHdc = wg.GetHdc();
-                        try
-                        {
-                            printed = PrintWindow(targetHwnd, wHdc, 0x00000002); // PW_RENDERFULLCONTENT
-                        }
-                        finally { wg.ReleaseHdc(wHdc); }
-                    }
-                    if (!printed) return false;
-
-                    float scale = MathF.Min(1.0f, MathF.Min(960.0f / capW, 540.0f / capH));
-                    int dw = Math.Max(16, (int)MathF.Round(capW * scale));
-                    int dh = Math.Max(16, (int)MathF.Round(capH * scale));
-                    compact = new Bitmap(dw, dh, PixelFormat.Format32bppPArgb);
-                    using (var dg = Graphics.FromImage(compact))
-                    {
-                        dg.InterpolationMode = InterpolationMode.Bilinear;
-                        dg.DrawImage(raw, 0, 0, dw, dh);
-                    }
-                }
-
-                Bitmap oldBmp;
-                lock (_printLock)
-                {
-                    oldBmp = _printWinBmp;
-                    _printWinBmp = compact;
-                    _printWinRect = targetBounds;
-                    _lastPrintHwnd = targetHwnd;
-                    _lastPrintMs = Environment.TickCount64;
-                    compact = null;
-                }
-                oldBmp?.Dispose();
-                Interlocked.Increment(ref _printVersion);
-                return true;
-            }
-            catch { return false; }
-            finally { compact?.Dispose(); }
-        }
-
-        private static bool IsIgnoredGlassClass(string cName)
-        {
-            return cName.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
-                   cName.Equals("WorkerW", StringComparison.OrdinalIgnoreCase) ||
-                   cName.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
-                   cName.Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase) ||
-                   cName.Equals("Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase) ||
-                   cName.Equals("SysShadow", StringComparison.OrdinalIgnoreCase) ||
-                   cName.Equals("tooltips_class32", StringComparison.OrdinalIgnoreCase) ||
-                   cName.Equals("ForegroundStaging", StringComparison.OrdinalIgnoreCase) ||
-                   cName.Equals("ApplicationManager_DesktopShellWindow", StringComparison.OrdinalIgnoreCase) ||
-                   cName.Equals("Shell_Input_Sink", StringComparison.OrdinalIgnoreCase) ||
-                   cName.Equals("MSCTFIME UI", StringComparison.OrdinalIgnoreCase) ||
-                   cName.Equals("IME", StringComparison.OrdinalIgnoreCase) ||
-                   cName.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) ||
-                   cName.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase);
-        }
-
-        private static bool TryGetExtendedWindowBounds(IntPtr hwnd, out Rectangle bounds)
-        {
-            if (DwmGetWindowAttribute(hwnd, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out Win32Layered.RECT dwmRc, Marshal.SizeOf<Win32Layered.RECT>()) == 0)
-            {
-                bounds = Rectangle.FromLTRB(dwmRc.left, dwmRc.top, dwmRc.right, dwmRc.bottom);
-                if (bounds.Width > 0 && bounds.Height > 0) return true;
-            }
-            if (Win32Layered.GetWindowRect(hwnd, out var wr))
-            {
-                bounds = Rectangle.FromLTRB(wr.left, wr.top, wr.right, wr.bottom);
-                return bounds.Width > 0 && bounds.Height > 0;
-            }
-            bounds = Rectangle.Empty;
-            return false;
-        }
-
-        private bool EnsureWinCapBuffer(IntPtr screenDc, int w, int h)
-        {
-            if (_winCapDc != IntPtr.Zero && _winCapBmp != IntPtr.Zero && _winCapBits != IntPtr.Zero && _winCapBufW == w && _winCapBufH == h)
-                return true;
-
-            ReleaseWinCapBuffer();
-            _winCapDc = Win32Layered.CreateCompatibleDC(screenDc);
-            if (_winCapDc == IntPtr.Zero) return false;
-
-            var bmi = new Win32Layered.BITMAPINFO();
-            bmi.bmiHeader.biSize = Marshal.SizeOf<Win32Layered.BITMAPINFOHEADER>();
-            bmi.bmiHeader.biWidth = w;
-            bmi.bmiHeader.biHeight = -h;
-            bmi.bmiHeader.biPlanes = 1;
-            bmi.bmiHeader.biBitCount = 32;
-
-            _winCapBmp = Win32Layered.CreateDIBSection(screenDc, ref bmi, 0, out _winCapBits, IntPtr.Zero, 0);
-            if (_winCapBmp == IntPtr.Zero || _winCapBits == IntPtr.Zero)
-            {
-                ReleaseWinCapBuffer();
-                return false;
-            }
-            _winCapOldBmp = Win32Layered.SelectObject(_winCapDc, _winCapBmp);
-            _winCapBufW = w;
-            _winCapBufH = h;
-            return true;
-        }
-
-        private static bool BufferHasNonEmptyPixels(IntPtr bits, int w, int h)
-        {
-            if (bits == IntPtr.Zero || w <= 0 || h <= 0) return false;
-            int total = w * h;
-            int step = Math.Max(1, total / 24);
-            for (int i = 0; i < total; i += step)
-            {
-                if ((Marshal.ReadInt32(bits, i * 4) & 0x00FFFFFF) != 0 || ((uint)Marshal.ReadInt32(bits, i * 4) >> 24) > 8)
-                    return true;
-            }
-            return false;
-        }
-
-        private void KickAsyncBehindCapture(Rectangle targetRect, Rectangle probeRect, uint ownPid, int capW, int capH, bool isCandy)
-        {
-            if (Interlocked.CompareExchange(ref _behindInFlight, 1, 0) != 0)
-                return;
-
-            Task.Run(() =>
-            {
-                Bitmap nextBmp = null;
-                try
-                {
-                    nextBmp = new Bitmap(capW, capH, PixelFormat.Format32bppPArgb);
-                    IntPtr topHwnd = IntPtr.Zero;
-                    int foundCount = 0;
-
-                    using (var g = Graphics.FromImage(nextBmp))
-                    {
-                        // Seed clean wallpaper behind windows
-                        Rectangle mon = Screen.FromPoint(new Point(targetRect.Left + targetRect.Width / 2, targetRect.Top + targetRect.Height / 2)).Bounds;
-                        Bitmap wp = GetCachedWallpaperBitmap(mon);
-                        if (wp != null)
-                        {
-                            float sx = (float)wp.Width / Math.Max(1, mon.Width);
-                            float sy = (float)wp.Height / Math.Max(1, mon.Height);
-                            int relX = Math.Clamp((int)((targetRect.Left - mon.Left) * sx), 0, Math.Max(0, wp.Width - 1));
-                            int relY = Math.Clamp((int)((targetRect.Top - mon.Top) * sy), 0, Math.Max(0, wp.Height - 1));
-                            int relW = Math.Clamp((int)MathF.Ceiling(targetRect.Width * sx), 1, Math.Max(1, wp.Width - relX));
-                            int relH = Math.Clamp((int)MathF.Ceiling(targetRect.Height * sy), 1, Math.Max(1, wp.Height - relY));
-                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                            g.DrawImage(wp, new Rectangle(0, 0, capW, capH), new Rectangle(relX, relY, relW, relH), GraphicsUnit.Pixel);
-                        }
-                        else
-                        {
-                            using var br = new LinearGradientBrush(
-                                new Rectangle(0, 0, Math.Max(1, capW), Math.Max(1, capH)),
-                                isCandy ? Color.FromArgb(255, 68, 28, 62) : Color.FromArgb(255, 8, 10, 14),
-                                isCandy ? Color.FromArgb(255, 36, 20, 56) : Color.FromArgb(255, 2, 3, 6),
-                                LinearGradientMode.ForwardDiagonal);
-                            g.FillRectangle(br, 0, 0, capW, capH);
-                        }
-
-                        var found = new System.Collections.Generic.List<(IntPtr Hwnd, Rectangle Rect)>(6);
-                        IntPtr cur = GetTopWindow(IntPtr.Zero);
-                        int guard = 0;
-                        while (cur != IntPtr.Zero && ++guard < 600 && found.Count < 6)
-                        {
-                            if (Win32Layered.IsWindowVisible(cur) && !IsIconic(cur) && !IsWindowCloaked(cur))
-                            {
-                                Win32Layered.GetWindowThreadProcessId(cur, out uint pid);
-                                if (pid != ownPid && pid != 0)
-                                {
-                                    long exSt = Win32Layered.GetWindowLongPtr(cur, -20).ToInt64();
-                                    if ((exSt & 0x00000080L) == 0 && (exSt & 0x00000020L) == 0)
-                                    {
-                                        var cls = new StringBuilder(64);
-                                        Win32Layered.GetClassNameW(cur, cls, cls.Capacity);
-                                        string cName = cls.ToString();
-                                        if (!IsIgnoredGlassClass(cName) && TryGetExtendedWindowBounds(cur, out var r))
-                                        {
-                                            if (r.Width >= 140 && r.Height >= 80 && r.IntersectsWith(targetRect))
-                                            {
-                                                var titleSb = new StringBuilder(24);
-                                                Win32Layered.GetWindowTextW(cur, titleSb, titleSb.Capacity);
-                                                if (!string.Equals(titleSb.ToString(), "OpenPlayer", StringComparison.Ordinal))
-                                                {
-                                                    found.Add((cur, r));
-                                                    if (r.Contains(targetRect)) break;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            cur = Win32Layered.GetWindow(cur, 2);
-                        }
-
-                        foundCount = found.Count;
-                        if (foundCount > 0)
-                        {
-                            topHwnd = found[0].Hwnd;
-                            float sx = (float)capW / Math.Max(1, targetRect.Width);
-                            float sy = (float)capH / Math.Max(1, targetRect.Height);
-
-                            IntPtr dstDc = g.GetHdc();
-                            try
-                            {
-                                Win32Layered.SetStretchBltMode(dstDc, 4); // HALFTONE
-                                for (int i = foundCount - 1; i >= 0; --i)
-                                {
-                                    var (hwnd, wr) = found[i];
-                                    int ww = Math.Clamp(wr.Width, 16, 3840);
-                                    int wh = Math.Clamp(wr.Height, 16, 2160);
-                                    using var winBmp = new Bitmap(ww, wh, PixelFormat.Format32bppPArgb);
-                                    bool printed;
-                                    using (var wg = Graphics.FromImage(winBmp))
-                                    {
-                                        IntPtr wHdc = wg.GetHdc();
-                                        try
-                                        {
-                                            printed = PrintWindow(hwnd, wHdc, 0x00000002);
-                                            if (!printed) printed = PrintWindow(hwnd, wHdc, 0);
-                                        }
-                                        finally { wg.ReleaseHdc(wHdc); }
-                                    }
-                                    if (!printed) continue;
-
-                                    bool hasPixels = false;
-                                    var bdCheck = winBmp.LockBits(new Rectangle(0, 0, ww, wh), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
-                                    try { hasPixels = BufferHasNonEmptyPixels(bdCheck.Scan0, ww, wh); }
-                                    finally { winBmp.UnlockBits(bdCheck); }
-                                    if (!hasPixels) continue;
-
-                                    Rectangle inter = Rectangle.Intersect(targetRect, wr);
-                                    if (inter.Width <= 0 || inter.Height <= 0) continue;
-
-                                    int srcX = Math.Clamp(inter.Left - wr.Left, 0, Math.Max(0, ww - 1));
-                                    int srcY = Math.Clamp(inter.Top - wr.Top, 0, Math.Max(0, wh - 1));
-                                    int srcW = Math.Clamp(inter.Width, 1, ww - srcX);
-                                    int srcH = Math.Clamp(inter.Height, 1, wh - srcY);
-                                    int dstX = (int)MathF.Round((inter.Left - targetRect.Left) * sx);
-                                    int dstY = (int)MathF.Round((inter.Top - targetRect.Top) * sy);
-                                    int dstW = Math.Max(1, (int)MathF.Ceiling(inter.Width * sx));
-                                    int dstH = Math.Max(1, (int)MathF.Ceiling(inter.Height * sy));
-
-                                    using var srcG = Graphics.FromImage(winBmp);
-                                    IntPtr srcWinDc = srcG.GetHdc();
-                                    try
-                                    {
-                                        Win32Layered.StretchBlt(dstDc, dstX, dstY, dstW, dstH, srcWinDc, srcX, srcY, srcW, srcH, 0x00CC0020);
-                                    }
-                                    finally { srcG.ReleaseHdc(srcWinDc); }
-                                }
-                            }
-                            finally { g.ReleaseHdc(dstDc); }
-                        }
-                    }
-
-                    Bitmap oldBmp;
-                    lock (_behindLock)
-                    {
-                        oldBmp = _behindBmp;
-                        _behindBmp = nextBmp;
-                        _behindTargetRect = targetRect;
-                        _behindTopHwnd = foundCount > 0 ? topHwnd : IntPtr.Zero;
-                        _behindCapMs = Environment.TickCount64;
-                        nextBmp = null;
-                    }
-                    oldBmp?.Dispose();
-                    Interlocked.Increment(ref _printVersion);
-                    try { WindowsSystemHooks.RequestUiWake(); } catch { }
-                    try { OpenPixel.UI.AuxiliaryWindows.RequestTaskbarGlassWake(); } catch { }
-                }
-                catch { }
-                finally
-                {
-                    nextBmp?.Dispose();
-                    Volatile.Write(ref _behindInFlight, 0);
-                }
-            });
-        }
-
-        private bool TryCaptureLiveBehindToCapBits(
-            Rectangle targetRect, int capW, int capH, bool isCandy,
-            Rectangle? hitCheckRect = null, bool deferPrintToWorker = true)
-        {
-            if (_capDc == IntPtr.Zero || targetRect.Width <= 0 || targetRect.Height <= 0) return false;
-
-            try
-            {
-                uint ownPid = (uint)Environment.ProcessId;
-                Rectangle probeRect = hitCheckRect ?? targetRect;
-                bool sceneChanged = SceneEpoch != _renderedSceneEpoch;
-
-                // Always seed clean Desktop wallpaper first so transparent regions & desktop background are exact 1:1.
-                if (!TryCropWallpaperToCapBits(targetRect, capW, capH))
-                    FillAmbientFallbackToCapBits(capW, capH, isCandy);
-
-                // Quick lightweight Z-order scan (no GDI PrintWindow on UI thread!)
-                var found = new System.Collections.Generic.List<(IntPtr Hwnd, Rectangle Rect)>(6);
-                IntPtr cur = GetTopWindow(IntPtr.Zero);
-                int guard = 0;
-                while (cur != IntPtr.Zero && ++guard < 600 && found.Count < 6)
-                {
-                    if (Win32Layered.IsWindowVisible(cur) && !IsIconic(cur) && !IsWindowCloaked(cur))
-                    {
-                        Win32Layered.GetWindowThreadProcessId(cur, out uint pid);
-                        if (pid != ownPid && pid != 0)
-                        {
-                            long exSt = Win32Layered.GetWindowLongPtr(cur, -20).ToInt64();
-                            if ((exSt & 0x00000080L) == 0 && (exSt & 0x00000020L) == 0)
-                            {
-                                var cls = new StringBuilder(64);
-                                Win32Layered.GetClassNameW(cur, cls, cls.Capacity);
-                                string cName = cls.ToString();
-                                if (!IsIgnoredGlassClass(cName) && TryGetExtendedWindowBounds(cur, out var r))
-                                {
-                                    if (r.Width >= 140 && r.Height >= 80 && r.IntersectsWith(targetRect))
-                                    {
-                                        var titleSb = new StringBuilder(24);
-                                        Win32Layered.GetWindowTextW(cur, titleSb, titleSb.Capacity);
-                                        if (!string.Equals(titleSb.ToString(), "OpenPlayer", StringComparison.Ordinal))
-                                        {
-                                            found.Add((cur, r));
-                                            if (r.Contains(targetRect)) break;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    cur = Win32Layered.GetWindow(cur, 2); // GW_HWNDNEXT
-                }
-
-                if (found.Count == 0)
-                {
-                    _lastCaptureTopHwnd = IntPtr.Zero;
-                    lock (_behindLock)
-                    {
-                        _behindBmp?.Dispose();
-                        _behindBmp = null;
-                        _behindTopHwnd = IntPtr.Zero;
-                    }
-                    lock (_printLock)
-                    {
-                        _printWinBmp?.Dispose();
-                        _printWinBmp = null;
-                        _lastPrintHwnd = IntPtr.Zero;
-                    }
-                    IntPtr liveWall = FindLiveWallpaperHwnd(targetRect, out Rectangle liveRect);
-                    if (liveWall != IntPtr.Zero && CaptureWindowSync(liveWall, liveRect))
-                        BlitPrintWinBmpToCap(targetRect, capW, capH, liveRect);
-                    return true;
-                }
-
-                IntPtr topHwnd = found[0].Hwnd;
-                bool topWindowChanged = topHwnd != _lastCaptureTopHwnd;
-                _lastCaptureTopHwnd = topHwnd;
-                long nowMs = Environment.TickCount64;
-
-                bool drewCachedBehind = false;
-                bool needAsyncRefresh = false;
-                lock (_behindLock)
-                {
-                    if (_behindBmp != null && _behindTopHwnd == topHwnd && _behindTargetRect == targetRect)
-                    {
-                        using var cg = Graphics.FromHdc(_capDc);
-                        cg.InterpolationMode = InterpolationMode.Bilinear;
-                        cg.DrawImage(_behindBmp, new Rectangle(0, 0, capW, capH), new Rectangle(0, 0, _behindBmp.Width, _behindBmp.Height), GraphicsUnit.Pixel);
-                        drewCachedBehind = true;
-                        if (sceneChanged || (nowMs - _behindCapMs) >= 150)
-                            needAsyncRefresh = true;
-                    }
-                    else
-                    {
-                        needAsyncRefresh = true;
-                    }
-                }
-
-                if (needAsyncRefresh)
-                {
-                    if (!deferPrintToWorker && !drewCachedBehind)
-                    {
-                        if (RustNativeBridge.TryCaptureBehindRect(
-                                targetRect, probeRect, ownPid, _capDc, capW, capH,
-                                out int rustFound, out int rustDrawn, out _))
-                        {
-                            if (rustFound > 0 && rustDrawn > 0) return true;
-                        }
-                    }
-                    KickAsyncBehindCapture(targetRect, probeRect, ownPid, capW, capH, isCandy);
-                }
-
-                return true;
-            }
-            catch
-            {
-                return true;
-            }
-        }
-
-        private void BlitPrintWinBmpToCap(Rectangle targetRect, int capW, int capH, Rectangle useRect)
-        {
-            lock (_printLock)
-            {
-                if (_printWinBmp == null) return;
-                Rectangle inter = Rectangle.Intersect(targetRect, useRect);
-                if (inter.Width <= 0 || inter.Height <= 0) return;
-
-                float bx = (float)_printWinBmp.Width / Math.Max(1, useRect.Width);
-                float by = (float)_printWinBmp.Height / Math.Max(1, useRect.Height);
-                int srcX = Math.Clamp((int)MathF.Round((inter.Left - useRect.Left) * bx), 0, Math.Max(0, _printWinBmp.Width - 1));
-                int srcY = Math.Clamp((int)MathF.Round((inter.Top - useRect.Top) * by), 0, Math.Max(0, _printWinBmp.Height - 1));
-                int srcW = Math.Clamp((int)MathF.Ceiling(inter.Width * bx), 1, Math.Max(1, _printWinBmp.Width - srcX));
-                int srcH = Math.Clamp((int)MathF.Ceiling(inter.Height * by), 1, Math.Max(1, _printWinBmp.Height - srcY));
-
-                float sx = (float)capW / Math.Max(1, targetRect.Width);
-                float sy = (float)capH / Math.Max(1, targetRect.Height);
-                int dstX = (int)MathF.Round((inter.Left - targetRect.Left) * sx);
-                int dstY = (int)MathF.Round((inter.Top - targetRect.Top) * sy);
-                int dstW = Math.Max(1, (int)MathF.Ceiling(inter.Width * sx));
-                int dstH = Math.Max(1, (int)MathF.Ceiling(inter.Height * sy));
-
-                using var cg = Graphics.FromHdc(_capDc);
-                cg.InterpolationMode = InterpolationMode.Bilinear;
-                cg.DrawImage(_printWinBmp, new Rectangle(dstX, dstY, dstW, dstH), new Rectangle(srcX, srcY, srcW, srcH), GraphicsUnit.Pixel);
-            }
-        }
 
         // Reusable zero-copy GDI DIB capture surface
         private IntPtr _capDc;
@@ -796,12 +165,7 @@ half4 main(float2 fragCoord) {
         private int _capBufW;
         private int _capBufH;
 
-        private IntPtr _winCapDc;
-        private IntPtr _winCapBmp;
-        private IntPtr _winCapOldBmp;
-        private IntPtr _winCapBits;
-        private int _winCapBufW;
-        private int _winCapBufH;
+
 
         // Gaussian pre-blur target, kept across frames: allocating and clearing a
         // surface per frame was pure overhead while the glass animates.
@@ -851,6 +215,7 @@ half4 main(float2 fragCoord) {
 
         public double LastVariance { get; private set; }
         public ulong LastOutputHash { get; private set; }
+        public byte LastBackdropAlphaSample { get; private set; }
         public float LastAverageLuminance { get; private set; } = 0.15f;
         // Profiling: how much CPU the lens itself costs (capture + blur + shader),
         // ignoring frames that reuse a cached lens. Surfaced by --idle-test.
@@ -867,14 +232,14 @@ half4 main(float2 fragCoord) {
             float blur01 = Math.Clamp(blurRadiusPx / 40.0f, 0.0f, 1.0f);
             return theme switch
             {
-                SurfaceTheme.LiquidGlass => new SKColor(12, 16, 24, (byte)MathF.Round(16 + 38 * blur01)),
-                SurfaceTheme.CandyGlass => new SKColor(48, 16, 52, (byte)MathF.Round(34 + 46 * blur01)),
-                SurfaceTheme.Acrylic => new SKColor(14, 17, 24, (byte)MathF.Round(68 + 64 * blur01)),
-                SurfaceTheme.Rose => new SKColor(58, 23, 43, 196),
-                SurfaceTheme.Lavender => new SKColor(39, 29, 64, 196),
-                SurfaceTheme.Peach => new SKColor(58, 34, 28, 196),
-                SurfaceTheme.Sakura => new SKColor(44, 21, 34, 196),
-                _ => new SKColor(12, 16, 24, (byte)MathF.Round(16 + 38 * blur01))
+                SurfaceTheme.LiquidGlass => new SKColor(12, 16, 24, (byte)MathF.Round(55 + 40 * blur01)),
+                SurfaceTheme.CandyGlass => new SKColor(48, 16, 52, (byte)MathF.Round(55 + 40 * blur01)),
+                SurfaceTheme.Acrylic => new SKColor(14, 17, 24, (byte)MathF.Round(115 + 40 * blur01)),
+                SurfaceTheme.Rose => new SKColor(58, 23, 43, (byte)MathF.Round(45 + 55 * blur01)),
+                SurfaceTheme.Lavender => new SKColor(39, 29, 64, (byte)MathF.Round(45 + 55 * blur01)),
+                SurfaceTheme.Peach => new SKColor(58, 34, 28, (byte)MathF.Round(45 + 55 * blur01)),
+                SurfaceTheme.Sakura => new SKColor(44, 21, 34, (byte)MathF.Round(45 + 55 * blur01)),
+                _ => new SKColor(12, 16, 24, (byte)MathF.Round(55 + 40 * blur01))
             };
         }
 
@@ -932,25 +297,54 @@ half4 main(float2 fragCoord) {
             return _blurSurface;
         }
 
-        private void ReleaseWinCapBuffer()
+        private bool EnsureWorkerCaptureBuffer(IntPtr screenDc, int w, int h)
         {
-            if (_winCapDc != IntPtr.Zero)
+            if (_workerCapDc != IntPtr.Zero && _workerCapBmp != IntPtr.Zero && _workerCapBits != IntPtr.Zero && _workerCapW == w && _workerCapH == h)
+                return true;
+
+            ReleaseWorkerCaptureBuffer();
+            _workerCapDc = Win32Layered.CreateCompatibleDC(screenDc);
+            if (_workerCapDc == IntPtr.Zero) return false;
+
+            var bmi = new Win32Layered.BITMAPINFO();
+            bmi.bmiHeader.biSize = Marshal.SizeOf<Win32Layered.BITMAPINFOHEADER>();
+            bmi.bmiHeader.biWidth = w;
+            bmi.bmiHeader.biHeight = -h;
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+
+            _workerCapBmp = Win32Layered.CreateDIBSection(screenDc, ref bmi, 0, out _workerCapBits, IntPtr.Zero, 0);
+            if (_workerCapBmp == IntPtr.Zero || _workerCapBits == IntPtr.Zero)
             {
-                if (_winCapOldBmp != IntPtr.Zero) Win32Layered.SelectObject(_winCapDc, _winCapOldBmp);
-                if (_winCapBmp != IntPtr.Zero) Win32Layered.DeleteObject(_winCapBmp);
-                Win32Layered.DeleteDC(_winCapDc);
+                ReleaseWorkerCaptureBuffer();
+                return false;
             }
-            _winCapDc = IntPtr.Zero;
-            _winCapBmp = IntPtr.Zero;
-            _winCapOldBmp = IntPtr.Zero;
-            _winCapBits = IntPtr.Zero;
-            _winCapBufW = 0;
-            _winCapBufH = 0;
+            _workerCapOldBmp = Win32Layered.SelectObject(_workerCapDc, _workerCapBmp);
+            Win32Layered.SetStretchBltMode(_workerCapDc, 4); // HALFTONE
+            _workerCapW = w;
+            _workerCapH = h;
+            return true;
+        }
+
+        private void ReleaseWorkerCaptureBuffer()
+        {
+            if (_workerCapDc != IntPtr.Zero)
+            {
+                if (_workerCapOldBmp != IntPtr.Zero) Win32Layered.SelectObject(_workerCapDc, _workerCapOldBmp);
+                if (_workerCapBmp != IntPtr.Zero) Win32Layered.DeleteObject(_workerCapBmp);
+                Win32Layered.DeleteDC(_workerCapDc);
+            }
+            _workerCapDc = IntPtr.Zero;
+            _workerCapBmp = IntPtr.Zero;
+            _workerCapOldBmp = IntPtr.Zero;
+            _workerCapBits = IntPtr.Zero;
+            _workerCapW = 0;
+            _workerCapH = 0;
         }
 
         private void ReleaseCaptureBuffer()
         {
-            ReleaseWinCapBuffer();
+            ReleaseWorkerCaptureBuffer();
             if (_capDc != IntPtr.Zero)
             {
                 if (_capOldBmp != IntPtr.Zero) Win32Layered.SelectObject(_capDc, _capOldBmp);
@@ -970,120 +364,113 @@ half4 main(float2 fragCoord) {
 
         public static void InvalidateWallpaperCache()
         {
-            lock (WallpaperSync)
-            {
-                _lastWallpaperCheckMs = 0;
-                _wallpaperCachedPath = "";
-                _wallpaperCachedMtime = DateTime.MinValue;
-            }
-            System.Threading.Interlocked.Increment(ref _wallpaperGeneration);
+            WallpaperSyncService.NotifyWallpaperChanged();
+            Interlocked.Increment(ref _wallpaperGeneration);
+            NotifySceneChanged();
         }
 
-        private static Bitmap GetCachedWallpaperBitmap(Rectangle monitorBounds)
+        private unsafe void ForceCapBitsOpaqueAlpha(int pixelCount)
         {
-            long now = Environment.TickCount64;
-            bool liveWpOn = OpenPixel.Core.GlobalAppState.Instance.Settings.LiveVideoWallpaperEnabled;
-            long checkIntervalMs = liveWpOn ? 1000 : 4000;
-            lock (WallpaperSync)
-            {
-                if (_wallpaperFullCache != null &&
-                    _wallpaperCachedBounds == monitorBounds &&
-                    now - _lastWallpaperCheckMs < checkIntervalMs)
-                {
-                    return _wallpaperFullCache;
-                }
-                _lastWallpaperCheckMs = now;
-
-                try
-                {
-                    string path = "";
-                    // When OpenPlayer live video wallpaper is active, prefer its live GPU-captured frame
-                    // so EVERY widget, the Notch, Settings, and Taskbar blur the real live video!
-                    if (liveWpOn)
-                    {
-                        string liveFrame = Path.Combine(ConfigManager.GetAppDataDirectory(), "live_wallpaper_frame.jpg");
-                        if (File.Exists(liveFrame))
-                            path = liveFrame;
-                    }
-                    if (string.IsNullOrWhiteSpace(path))
-                    {
-                        var sb = new StringBuilder(520);
-                        if (SystemParametersInfoW(0x0073, (uint)sb.Capacity, sb, 0))
-                            path = sb.ToString().TrimEnd('\0');
-                    }
-                    if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-                    {
-                        string transcoded = Path.Combine(
-                            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                            "Microsoft", "Windows", "Themes", "TranscodedWallpaper");
-                        if (File.Exists(transcoded)) path = transcoded;
-                    }
-                    if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return _wallpaperFullCache;
-
-                    DateTime mtime = File.GetLastWriteTimeUtc(path);
-                    if (_wallpaperFullCache != null &&
-                        string.Equals(_wallpaperCachedPath, path, StringComparison.OrdinalIgnoreCase) &&
-                        _wallpaperCachedMtime == mtime &&
-                        _wallpaperCachedBounds == monitorBounds)
-                    {
-                        return _wallpaperFullCache;
-                    }
-
-                    byte[] bytes = File.ReadAllBytes(path);
-                    using var ms = new MemoryStream(bytes);
-                    using var raw = Image.FromStream(ms);
-                    // Cap wallpaper cache at 960x540 to keep idle RAM low (~2 MB instead of 16-32 MB)
-                    float down = MathF.Min(1.0f, MathF.Min(960.0f / Math.Max(1, monitorBounds.Width), 540.0f / Math.Max(1, monitorBounds.Height)));
-                    int w = Math.Max(64, (int)MathF.Round(monitorBounds.Width * down));
-                    int h = Math.Max(64, (int)MathF.Round(monitorBounds.Height * down));
-                    var scaled = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-                    using (var g = Graphics.FromImage(scaled))
-                    {
-                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        g.SmoothingMode = SmoothingMode.HighQuality;
-                        float scale = MathF.Max((float)w / Math.Max(1, raw.Width), (float)h / Math.Max(1, raw.Height));
-                        float dw = raw.Width * scale;
-                        float dh = raw.Height * scale;
-                        g.DrawImage(raw, (w - dw) * 0.5f, (h - dh) * 0.5f, dw, dh);
-                    }
-                    _wallpaperFullCache?.Dispose();
-                    _wallpaperFullCache = scaled;
-                    _wallpaperCachedPath = path;
-                    _wallpaperCachedMtime = mtime;
-                    _wallpaperCachedBounds = monitorBounds;
-                    System.Threading.Interlocked.Increment(ref _wallpaperGeneration);
-                    return _wallpaperFullCache;
-                }
-                catch
-                {
-                    return _wallpaperFullCache;
-                }
-            }
+            if (_capBits == IntPtr.Zero || pixelCount <= 0) return;
+            byte* p = (byte*)_capBits;
+            for (int i = 0; i < pixelCount; ++i)
+                p[i * 4 + 3] = 0xFF;
         }
 
-        private bool TryCropWallpaperToCapBits(Rectangle screenRect, int capW, int capH)
+        private unsafe bool TryCropWallpaperToCapBits(Rectangle screenRect, int capW, int capH)
         {
             try
             {
-                Rectangle mon = Screen.FromPoint(new Point(screenRect.Left + screenRect.Width / 2, screenRect.Top + screenRect.Height / 2)).Bounds;
-                Bitmap wp = GetCachedWallpaperBitmap(mon);
-                if (wp == null || _capDc == IntPtr.Zero) return false;
+                WallpaperSyncService.EnsureInitialized();
+                Rectangle mon = Screen.FromPoint(new Point(screenRect.Left + screenRect.Width / 2, Math.Max(0, screenRect.Top + screenRect.Height / 2))).Bounds;
+                var snap = WallpaperSyncService.GetSnapshotNonBlocking(mon);
+                if (snap == null || snap.BgraOpaque == null || snap.Width <= 0 || snap.Height <= 0 || _capBits == IntPtr.Zero)
+                    return false;
 
-                float sx = (float)wp.Width / Math.Max(1, mon.Width);
-                float sy = (float)wp.Height / Math.Max(1, mon.Height);
-                int relX = Math.Clamp((int)((screenRect.Left - mon.Left) * sx), 0, Math.Max(0, wp.Width - 1));
-                int relY = Math.Clamp((int)((screenRect.Top - mon.Top) * sy), 0, Math.Max(0, wp.Height - 1));
-                int relW = Math.Clamp((int)MathF.Ceiling(screenRect.Width * sx), 1, Math.Max(1, wp.Width - relX));
-                int relH = Math.Clamp((int)MathF.Ceiling(screenRect.Height * sy), 1, Math.Max(1, wp.Height - relY));
+                int sw = snap.Width;
+                int sh = snap.Height;
+                float scaleX = (float)sw / Math.Max(1, mon.Width);
+                float scaleY = (float)sh / Math.Max(1, mon.Height);
+                float relX = Math.Clamp((screenRect.Left - mon.Left) * scaleX, 0.0f, Math.Max(0.0f, sw - 1.0f));
+                float relY = Math.Clamp((screenRect.Top - mon.Top) * scaleY, 0.0f, Math.Max(0.0f, sh - 1.0f));
+                float relW = Math.Clamp(screenRect.Width * scaleX, 1.0f, Math.Max(1.0f, sw - relX));
+                float relH = Math.Clamp(screenRect.Height * scaleY, 1.0f, Math.Max(1.0f, sh - relY));
 
-                using var g = Graphics.FromHdc(_capDc);
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(wp, new Rectangle(0, 0, capW, capH), new Rectangle(relX, relY, relW, relH), GraphicsUnit.Pixel);
+                int srcStride = sw * 4;
+                byte* dst = (byte*)_capBits;
+                fixed (byte* srcBase = snap.BgraOpaque)
+                {
+                    float stepX = relW / Math.Max(1, capW);
+                    float stepY = relH / Math.Max(1, capH);
+                    for (int y = 0; y < capH; ++y)
+                    {
+                        float fy = Math.Clamp(relY + (y + 0.5f) * stepY - 0.5f, 0.0f, sh - 1.001f);
+                        int y0 = (int)fy;
+                        int y1 = Math.Min(sh - 1, y0 + 1);
+                        int wy = (int)((fy - y0) * 256.0f);
+                        int wyInv = 256 - wy;
+                        byte* row0 = srcBase + y0 * srcStride;
+                        byte* row1 = srcBase + y1 * srcStride;
+                        byte* dRow = dst + y * capW * 4;
+
+                        for (int x = 0; x < capW; ++x)
+                        {
+                            float fx = Math.Clamp(relX + (x + 0.5f) * stepX - 0.5f, 0.0f, sw - 1.001f);
+                            int x0 = (int)fx;
+                            int x1 = Math.Min(sw - 1, x0 + 1);
+                            int wx = (int)((fx - x0) * 256.0f);
+                            int wxInv = 256 - wx;
+
+                            byte* p00 = row0 + x0 * 4;
+                            byte* p10 = row0 + x1 * 4;
+                            byte* p01 = row1 + x0 * 4;
+                            byte* p11 = row1 + x1 * 4;
+
+                            int w00 = (wxInv * wyInv) >> 8;
+                            int w10 = (wx * wyInv) >> 8;
+                            int w01 = (wxInv * wy) >> 8;
+                            int w11 = Math.Max(0, 256 - w00 - w10 - w01);
+
+                            dRow[x * 4 + 0] = (byte)((p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) >> 8);
+                            dRow[x * 4 + 1] = (byte)((p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) >> 8);
+                            dRow[x * 4 + 2] = (byte)((p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) >> 8);
+                            dRow[x * 4 + 3] = 0xFF;
+                        }
+                    }
+                }
                 return true;
             }
             catch
             {
                 return false;
+            }
+        }
+
+        private unsafe void BlendAmbientEdgeToCapBits(AmbientEdgeSnapshot amb, int capW, int capH, float blendRatio = 0.30f)
+        {
+            if (amb == null || amb.Bgra == null || amb.W <= 0 || amb.H <= 0 || _capBits == IntPtr.Zero)
+                return;
+            int mix = Math.Clamp((int)(blendRatio * 256.0f), 0, 256);
+            int inv = 256 - mix;
+            byte* dst = (byte*)_capBits;
+            fixed (byte* src = amb.Bgra)
+            {
+                for (int y = 0; y < capH; ++y)
+                {
+                    int ay = Math.Clamp(y * amb.H / Math.Max(1, capH), 0, amb.H - 1);
+                    byte* dRow = dst + y * capW * 4;
+                    byte* sRow = src + ay * amb.W * 4;
+                    for (int x = 0; x < capW; ++x)
+                    {
+                        int ax = Math.Clamp(x * amb.W / Math.Max(1, capW), 0, amb.W - 1);
+                        byte* sp = sRow + ax * 4;
+                        byte* dp = dRow + x * 4;
+                        dp[0] = (byte)((dp[0] * inv + sp[0] * mix) >> 8);
+                        dp[1] = (byte)((dp[1] * inv + sp[1] * mix) >> 8);
+                        dp[2] = (byte)((dp[2] * inv + sp[2] * mix) >> 8);
+                        dp[3] = 0xFF;
+                    }
+                }
             }
         }
 
@@ -1093,41 +480,163 @@ half4 main(float2 fragCoord) {
             using var g = Graphics.FromHdc(_capDc);
             using var br = new LinearGradientBrush(
                 new Rectangle(0, 0, Math.Max(1, capW), Math.Max(1, capH)),
-                isCandy ? Color.FromArgb(255, 68, 28, 62) : Color.FromArgb(255, 6, 7, 10),
-                isCandy ? Color.FromArgb(255, 36, 20, 56) : Color.FromArgb(255, 2, 2, 4),
+                isCandy ? Color.FromArgb(255, 68, 28, 62) : Color.FromArgb(255, 10, 12, 18),
+                isCandy ? Color.FromArgb(255, 36, 20, 56) : Color.FromArgb(255, 4, 5, 9),
                 LinearGradientMode.ForwardDiagonal);
             g.FillRectangle(br, 0, 0, capW, capH);
+            ForceCapBitsOpaqueAlpha(capW * capH);
         }
 
-        private bool CaptureBackdropZeroCopy(Rectangle screenRect, int capW, int capH, bool isCandy, out ulong inputHash)
+        private void KickAsyncScreenReadback(Rectangle targetRect, int capW, int capH)
+        {
+            if (Interlocked.CompareExchange(ref _screenInFlight, 1, 0) != 0)
+                return;
+
+            Task.Run(() =>
+            {
+                IntPtr screenDc = IntPtr.Zero;
+                try
+                {
+                    screenDc = Win32Layered.GetDC(IntPtr.Zero);
+                    if (screenDc == IntPtr.Zero) return;
+                    if (!EnsureWorkerCaptureBuffer(screenDc, capW, capH)) return;
+                    bool ok = Win32Layered.StretchBlt(
+                        _workerCapDc, 0, 0, capW, capH,
+                        screenDc, targetRect.Left, targetRect.Top, targetRect.Width, targetRect.Height,
+                        0x00CC0020);
+                    if (!ok) return;
+
+                    int byteCount = capW * capH * 4;
+                    var buf = new byte[byteCount];
+                    Marshal.Copy(_workerCapBits, buf, 0, byteCount);
+                    for (int i = 3; i < byteCount; i += 4)
+                        buf[i] = 0xFF;
+
+                    Volatile.Write(ref _screenSnap, new ScreenCaptureSnapshot
+                    {
+                        Bgra = buf,
+                        W = capW,
+                        H = capH,
+                        TargetRect = targetRect,
+                        CapturedMs = Environment.TickCount64
+                    });
+                    Interlocked.Increment(ref _asyncBackdropVersion);
+                    try { WindowsSystemHooks.RequestUiWake(); } catch { }
+                    try { OpenPixel.UI.AuxiliaryWindows.RequestTaskbarGlassWake(); } catch { }
+                }
+                catch { }
+                finally
+                {
+                    if (screenDc != IntPtr.Zero) Win32Layered.ReleaseDC(IntPtr.Zero, screenDc);
+                    Volatile.Write(ref _screenInFlight, 0);
+                }
+            });
+        }
+
+        private void KickAsyncEdgeAmbientSample(Rectangle targetRect, Rectangle mon, bool isTopAnchor)
+        {
+            if (Interlocked.CompareExchange(ref _ambientInFlight, 1, 0) != 0)
+                return;
+
+            Task.Run(() =>
+            {
+                IntPtr screenDc = IntPtr.Zero;
+                const int aw = 16;
+                const int ah = 4;
+                try
+                {
+                    int sampleX = Math.Clamp(targetRect.Left + targetRect.Width / 4, mon.Left, Math.Max(mon.Left, mon.Right - 64));
+                    int sampleW = Math.Clamp(Math.Max(64, targetRect.Width / 2), 64, Math.Max(64, mon.Right - sampleX));
+                    int sampleY = isTopAnchor
+                        ? Math.Clamp(targetRect.Bottom + 8, mon.Top, Math.Max(mon.Top, mon.Bottom - 8))
+                        : Math.Clamp(targetRect.Top - 12, mon.Top, Math.Max(mon.Top, mon.Bottom - 8));
+
+                    screenDc = Win32Layered.GetDC(IntPtr.Zero);
+                    if (screenDc == IntPtr.Zero) return;
+                    if (!EnsureWorkerCaptureBuffer(screenDc, aw, ah)) return;
+                    bool ok = Win32Layered.StretchBlt(
+                        _workerCapDc, 0, 0, aw, ah,
+                        screenDc, sampleX, sampleY, sampleW, 4,
+                        0x00CC0020);
+                    if (!ok) return;
+
+                    int byteCount = aw * ah * 4;
+                    var buf = new byte[byteCount];
+                    Marshal.Copy(_workerCapBits, buf, 0, byteCount);
+                    for (int i = 3; i < byteCount; i += 4)
+                        buf[i] = 0xFF;
+
+                    Volatile.Write(ref _ambientSnap, new AmbientEdgeSnapshot
+                    {
+                        Bgra = buf,
+                        W = aw,
+                        H = ah,
+                        MonitorBounds = mon,
+                        IsTopAnchor = isTopAnchor,
+                        CapturedMs = Environment.TickCount64
+                    });
+                    Interlocked.Increment(ref _asyncBackdropVersion);
+                    try { WindowsSystemHooks.RequestUiWake(); } catch { }
+                    try { OpenPixel.UI.AuxiliaryWindows.RequestTaskbarGlassWake(); } catch { }
+                }
+                catch { }
+                finally
+                {
+                    if (screenDc != IntPtr.Zero) Win32Layered.ReleaseDC(IntPtr.Zero, screenDc);
+                    Volatile.Write(ref _ambientInFlight, 0);
+                }
+            });
+        }
+
+        private bool CaptureBackdropLockFree(
+            Rectangle screenRect, int capW, int capH, bool isCandy, bool excludeFromCapture,
+            out ulong inputHash)
         {
             inputHash = 0;
-            IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
-            if (screenDc == IntPtr.Zero) return false;
-            try
+            if (_capBits == IntPtr.Zero) return false;
+            long now = Environment.TickCount64;
+            bool sceneChanged = SceneEpoch != _renderedSceneEpoch;
+            Rectangle mon = Screen.FromPoint(new Point(screenRect.Left + screenRect.Width / 2, Math.Max(0, screenRect.Top + screenRect.Height / 2))).Bounds;
+
+            if (excludeFromCapture)
             {
-                if (!EnsureCaptureBuffer(screenDc, capW, capH)) return false;
-
-                bool bltOk = Win32Layered.StretchBlt(
-                    _capDc, 0, 0, capW, capH,
-                    screenDc, screenRect.Left, screenRect.Top, screenRect.Width, screenRect.Height,
-                    0x00CC0020);
-
-                // Trust genuine dark/black desktop captures whenever StretchBlt succeeds!
-                // Previously, meanL < 6 rejected pure black wallpapers and replaced them with a grey fallback.
-                if (!bltOk)
+                // Path A (HideFromScreenshots / WDA_EXCLUDEFROMCAPTURE ON):
+                // Read most recent background DWM-excluded screen readback without ever blocking UI thread.
+                ScreenCaptureSnapshot cur = Volatile.Read(ref _screenSnap);
+                bool validSnap = cur != null && cur.Bgra != null && cur.TargetRect == screenRect && cur.W == capW && cur.H == capH;
+                if (validSnap)
+                {
+                    Marshal.Copy(cur.Bgra, 0, _capBits, capW * capH * 4);
+                    ForceCapBitsOpaqueAlpha(capW * capH);
+                }
+                else
                 {
                     if (!TryCropWallpaperToCapBits(screenRect, capW, capH))
                         FillAmbientFallbackToCapBits(capW, capH, isCandy);
                 }
 
-                inputHash = ComputeCapHashAndLuminance(capW, capH);
-                return true;
+                if (!validSnap || sceneChanged || (now - cur.CapturedMs) >= 140)
+                    KickAsyncScreenReadback(screenRect, capW, capH);
             }
-            finally
+            else
             {
-                Win32Layered.ReleaseDC(IntPtr.Zero, screenDc);
+                // Path B (HideFromScreenshots / WDA_NONE):
+                // Never capture our own rect: render live synced desktop wallpaper + soft 16x4 edge ambient sample strictly outside bounds.
+                if (!TryCropWallpaperToCapBits(screenRect, capW, capH))
+                    FillAmbientFallbackToCapBits(capW, capH, isCandy);
+
+                bool isTopAnchor = screenRect.Top <= mon.Top + mon.Height / 2;
+                AmbientEdgeSnapshot amb = Volatile.Read(ref _ambientSnap);
+                if (amb != null && amb.MonitorBounds == mon && amb.IsTopAnchor == isTopAnchor)
+                    BlendAmbientEdgeToCapBits(amb, capW, capH, 0.30f);
+
+                if (amb == null || amb.MonitorBounds != mon || amb.IsTopAnchor != isTopAnchor || sceneChanged || (now - amb.CapturedMs) >= 200)
+                    KickAsyncEdgeAmbientSample(screenRect, mon, isTopAnchor);
             }
+
+            ForceCapBitsOpaqueAlpha(capW * capH);
+            inputHash = ComputeCapHashAndLuminance(capW, capH);
+            return true;
         }
 
         private ulong ComputeCapHashAndLuminance(int capW, int capH)
@@ -1262,8 +771,8 @@ half4 main(float2 fragCoord) {
                 }
 
                 // When the panel hasn't moved or resized, hold the cached frosted backdrop
-                // for 1.2s so hovering/scrolling in Settings runs at zero blur CPU cost.
-                int curPrintVer = Volatile.Read(ref _printVersion);
+                // briefly while scrolling in Settings so blur adjustments reflect live.
+                int curBackdropVer = Volatile.Read(ref _asyncBackdropVersion);
                 long curSceneEpoch = SceneEpoch;
                 bool sceneChanged = curSceneEpoch != _renderedSceneEpoch;
                 bool moved = screenRect != _lastScreenRect;
@@ -1271,7 +780,7 @@ half4 main(float2 fragCoord) {
                 if (!moved &&
                     !sceneChanged &&
                     _outputBitmap != null &&
-                    curPrintVer == _lastRenderedPrintVersion &&
+                    curBackdropVer == _lastRenderedBackdropVersion &&
                     tintKey == _lastTintKey &&
                     MathF.Abs(safeBlur - _lastBlur) < 0.4f &&
                     _lastRadius < 0.0f &&
@@ -1280,28 +789,20 @@ half4 main(float2 fragCoord) {
                     DrawOutput(targetGraphics, dipX, dipY, dipW, dipH);
                     return true;
                 }
-                _lastRenderedPrintVersion = curPrintVer;
+                _lastRenderedBackdropVersion = curBackdropVer;
                 if (sceneChanged) _lastHash = 0;
 
-                bool selfCapturable = !OpenPixel.Services.WindowsSystemHooks.ShouldExcludeFromCapture(OpenPixel.Core.GlobalAppState.Instance);
-                ulong hash;
-                if (selfCapturable)
+                bool excludeFromCapture = OpenPixel.Services.WindowsSystemHooks.ShouldExcludeFromCapture(OpenPixel.Core.GlobalAppState.Instance);
+                IntPtr screenDcInit = Win32Layered.GetDC(IntPtr.Zero);
+                if (screenDcInit == IntPtr.Zero) return false;
+                try
                 {
-                    IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
-                    if (screenDc == IntPtr.Zero) return false;
-                    try
-                    {
-                        if (!EnsureCaptureBuffer(screenDc, capW, capH)) return false;
-                        TryCaptureLiveBehindToCapBits(screenRect, capW, capH, isPinkTint, deferPrintToWorker: false);
-                        hash = ComputeCapHashAndLuminance(capW, capH);
-                    }
-                    finally { Win32Layered.ReleaseDC(IntPtr.Zero, screenDc); }
+                    if (!EnsureCaptureBuffer(screenDcInit, capW, capH)) return false;
                 }
-                else
-                {
-                    if (!CaptureBackdropZeroCopy(screenRect, capW, capH, isPinkTint, out hash))
-                        return false;
-                }
+                finally { Win32Layered.ReleaseDC(IntPtr.Zero, screenDcInit); }
+
+                if (!CaptureBackdropLockFree(screenRect, capW, capH, isPinkTint, excludeFromCapture, out ulong hash))
+                    return false;
 
                 bool cacheHit = (hash == _lastHash &&
                                  capW == _lastW &&
@@ -1329,7 +830,7 @@ half4 main(float2 fragCoord) {
                         _outputBitmap = new Bitmap(capW, capH, PixelFormat.Format32bppPArgb);
                     }
 
-                    float sigma = safeBlur <= 0.35f ? 0.0f : Math.Clamp(safeBlur * 0.75f, 0.3f, 30.0f);
+                    float sigma = Math.Clamp(0.5f + (safeBlur / 40.0f) * 31.5f, 0.5f, 32.0f);
                     BitmapData bd = _outputBitmap.LockBits(new Rectangle(0, 0, capW, capH), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
                     try
                     {
@@ -1456,14 +957,14 @@ half4 main(float2 fragCoord) {
 
                 // Zero-cooldown fast path: slice directly from the persistent pre-blurred
                 // full-zone backdrop during hover-on / hover-off / spring motion!
-                int curZonePrintVer = Volatile.Read(ref _printVersion);
+                int curBackdropVer = Volatile.Read(ref _asyncBackdropVersion);
                 long curSceneEpoch = SceneEpoch;
                 bool sceneChanged = curSceneEpoch != _renderedSceneEpoch;
                 bool animatingSkipRecapture = reuseWithoutCaptureMs >= 400.0f && zoneCovers;
                 if (zoneCovers &&
                     (animatingSkipRecapture ||
                      (!sceneChanged &&
-                      curZonePrintVer == _lastRenderedPrintVersion &&
+                      curBackdropVer == _lastRenderedBackdropVersion &&
                       now - _lastRecomputeMs < windowMs)) &&
                     surfaceTheme == _lastTheme &&
                     MathF.Abs(safeBlur - _lastBlur) < 0.4f &&
@@ -1472,7 +973,7 @@ half4 main(float2 fragCoord) {
                     DrawZoneSlice(targetGraphics, screenRect, dipX, dipY, dipW, dipH);
                     return true;
                 }
-                _lastRenderedPrintVersion = curZonePrintVer;
+                _lastRenderedBackdropVersion = curBackdropVer;
                 if (sceneChanged) _lastHash = 0;
 
                 int rawCenterX = screenRect.Left + screenRect.Width / 2;
@@ -1496,29 +997,16 @@ half4 main(float2 fragCoord) {
                 int capH = Math.Clamp((int)MathF.Round(targetZone.Height * 0.65f), 24, 720);
                 int totalPixels = capW * capH;
 
-                bool selfCapturable = !OpenPixel.Services.WindowsSystemHooks.ShouldExcludeFromCapture(OpenPixel.Core.GlobalAppState.Instance);
-                ulong hash;
-                if (selfCapturable)
+                bool excludeFromCapture = OpenPixel.Services.WindowsSystemHooks.ShouldExcludeFromCapture(OpenPixel.Core.GlobalAppState.Instance);
+                IntPtr screenDcInit = Win32Layered.GetDC(IntPtr.Zero);
+                if (screenDcInit == IntPtr.Zero) return false;
+                try
                 {
-                    IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
-                    if (screenDc == IntPtr.Zero) return false;
-                    try
-                    {
-                        if (!EnsureCaptureBuffer(screenDc, capW, capH)) return false;
-                        if (!TryCaptureLiveBehindToCapBits(targetZone, capW, capH, surfaceTheme == SurfaceTheme.CandyGlass, screenRect, deferPrintToWorker: true))
-                        {
-                            if (_zoneBitmap != null)
-                            {
-                                DrawZoneSlice(targetGraphics, screenRect, dipX, dipY, dipW, dipH);
-                                return true;
-                            }
-                            return false;
-                        }
-                        hash = ComputeCapHashAndLuminance(capW, capH);
-                    }
-                    finally { Win32Layered.ReleaseDC(IntPtr.Zero, screenDc); }
+                    if (!EnsureCaptureBuffer(screenDcInit, capW, capH)) return false;
                 }
-                else if (!CaptureBackdropZeroCopy(targetZone, capW, capH, surfaceTheme == SurfaceTheme.CandyGlass, out hash))
+                finally { Win32Layered.ReleaseDC(IntPtr.Zero, screenDcInit); }
+
+                if (!CaptureBackdropLockFree(targetZone, capW, capH, surfaceTheme == SurfaceTheme.CandyGlass, excludeFromCapture, out ulong hash))
                 {
                     if (_zoneBitmap != null)
                     {
@@ -1564,11 +1052,7 @@ half4 main(float2 fragCoord) {
                         return false;
                     }
 
-                    float sigma = safeBlur <= 0.35f
-                        ? 0.0f
-                        : (surfaceTheme == SurfaceTheme.Acrylic
-                            ? Math.Clamp(safeBlur * 0.75f, 0.4f, 30.0f)
-                            : Math.Clamp(safeBlur * 0.72f, 0.3f, 30.0f));
+                    float sigma = Math.Clamp(0.5f + (safeBlur / 40.0f) * 31.5f, 0.5f, 32.0f);
 
                     var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
                     SKImage blurImg = null;
@@ -1665,6 +1149,11 @@ half4 main(float2 fragCoord) {
                                 double mean = lumaSum / sampleCount;
                                 LastVariance = Math.Max(0.0, lumaSqSum / sampleCount - mean * mean);
                             }
+                            if (totalPixels > 0)
+                            {
+                                uint midPx = unchecked((uint)Marshal.ReadInt32(bd.Scan0, (totalPixels / 2) * 4));
+                                LastBackdropAlphaSample = (byte)((midPx >> 24) & 0xFF);
+                            }
                             LastOutputHash = outHash;
                         }
                         finally
@@ -1749,28 +1238,17 @@ half4 main(float2 fragCoord) {
                     return false;
                 }
 
-                long wpGen = System.Threading.Volatile.Read(ref _wallpaperGeneration);
-                bool openPlayerLive = OpenPixel.Core.GlobalAppState.Instance.Settings.LiveVideoWallpaperEnabled;
-                Rectangle liveWallRect = Rectangle.Empty;
-                IntPtr liveWallHwnd = openPlayerLive ? IntPtr.Zero : FindLiveWallpaperHwnd(screenRect, out liveWallRect);
+                Rectangle mon = Screen.FromPoint(new Point(screenRect.Left + screenRect.Width / 2, Math.Max(0, screenRect.Top + screenRect.Height / 2))).Bounds;
+                WallpaperSyncService.EnsureInitialized();
+                var wpSnap = WallpaperSyncService.GetSnapshotNonBlocking(mon);
+                long wpGen = wpSnap?.Generation ?? 0;
                 long nowWidgetMs = Environment.TickCount64;
-                if (!openPlayerLive && liveWallHwnd == IntPtr.Zero &&
-                    _outputBitmap != null &&
+                if (_outputBitmap != null &&
                     _lastWallpaperGen == wpGen &&
                     _lastScreenRect == screenRect &&
                     _lastW == capW && _lastH == capH &&
                     MathF.Abs(safeBlur - _lastBlur) < 0.4f &&
                     _lastTheme == SurfaceTheme.LiquidGlass)
-                {
-                    DrawOutput(targetGraphics, dipX, dipY, dipW, dipH);
-                    return true;
-                }
-                if ((openPlayerLive || liveWallHwnd != IntPtr.Zero) &&
-                    _outputBitmap != null &&
-                    _lastScreenRect == screenRect &&
-                    _lastW == capW && _lastH == capH &&
-                    MathF.Abs(safeBlur - _lastBlur) < 0.4f &&
-                    (nowWidgetMs - _lastRecomputeMs) < (openPlayerLive ? 1050 : 350))
                 {
                     DrawOutput(targetGraphics, dipX, dipY, dipW, dipH);
                     return true;
@@ -1782,46 +1260,13 @@ half4 main(float2 fragCoord) {
                 try
                 {
                     if (!EnsureCaptureBuffer(screenDc, capW, capH)) return false;
-                    // Prefer live video wallpaper (OpenPixel wallpaper process, Wallpaper Engine, Lively)
-                    // when active, falling back cleanly to the static desktop wallpaper.
                     captured = TryCropWallpaperToCapBits(screenRect, capW, capH);
-                    if (liveWallHwnd != IntPtr.Zero)
-                    {
-                        bool needLivePrint;
-                        lock (_printLock)
-                        {
-                            needLivePrint = _printWinBmp == null || _lastPrintHwnd != liveWallHwnd || (nowWidgetMs - _lastPrintMs) >= 350;
-                        }
-                        if (needLivePrint) KickAsyncPrintWindow(liveWallHwnd, liveWallRect);
-                        lock (_printLock)
-                        {
-                            if (_printWinBmp != null && _lastPrintHwnd == liveWallHwnd)
-                            {
-                                Rectangle useR = _printWinRect.IsEmpty ? liveWallRect : _printWinRect;
-                                Rectangle inter = Rectangle.Intersect(screenRect, useR);
-                                if (inter.Width > 0 && inter.Height > 0)
-                                {
-                                    float bx = (float)_printWinBmp.Width / Math.Max(1, useR.Width);
-                                    float by = (float)_printWinBmp.Height / Math.Max(1, useR.Height);
-                                    int srcX = Math.Clamp((int)MathF.Round((inter.Left - useR.Left) * bx), 0, Math.Max(0, _printWinBmp.Width - 1));
-                                    int srcY = Math.Clamp((int)MathF.Round((inter.Top - useR.Top) * by), 0, Math.Max(0, _printWinBmp.Height - 1));
-                                    int srcW = Math.Clamp((int)MathF.Ceiling(inter.Width * bx), 1, Math.Max(1, _printWinBmp.Width - srcX));
-                                    int srcH = Math.Clamp((int)MathF.Ceiling(inter.Height * by), 1, Math.Max(1, _printWinBmp.Height - srcY));
-                                    using var cg = Graphics.FromHdc(_capDc);
-                                    cg.InterpolationMode = InterpolationMode.Bilinear;
-                                    cg.DrawImage(_printWinBmp, new Rectangle(0, 0, capW, capH), new Rectangle(srcX, srcY, srcW, srcH), GraphicsUnit.Pixel);
-                                    captured = true;
-                                }
-                            }
-                        }
-                    }
                     if (!captured)
                     {
-                        captured = Win32Layered.StretchBlt(
-                            _capDc, 0, 0, capW, capH,
-                            screenDc, screenRect.Left, screenRect.Top, screenRect.Width, screenRect.Height,
-                            0x00CC0020);
+                        FillAmbientFallbackToCapBits(capW, capH, false);
+                        captured = true;
                     }
+                    ForceCapBitsOpaqueAlpha(capW * capH);
                 }
                 finally
                 {
@@ -1835,7 +1280,7 @@ half4 main(float2 fragCoord) {
                 _lastH = capH;
                 _lastBlur = safeBlur;
                 _lastTheme = SurfaceTheme.LiquidGlass;
-                _lastWallpaperGen = System.Threading.Volatile.Read(ref _wallpaperGeneration);
+                _lastWallpaperGen = wpGen;
                 _lastRecomputeMs = nowWidgetMs;
 
                 var rawInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Opaque);
@@ -1843,8 +1288,7 @@ half4 main(float2 fragCoord) {
                 using SKImage rawImg = SKImage.FromPixels(rawInfo, _capBits, capW * 4);
                 if (rawImg == null) return false;
 
-                // Crystal-clear optical glass blur (wallpaper curves refract visibly around all 4 edges, never muddy grey)
-                float sigma = Math.Clamp(safeBlur * 0.14f, 0.8f, 4.5f);
+                float sigma = Math.Clamp(0.5f + (safeBlur / 40.0f) * 31.5f, 0.5f, 32.0f);
                 var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
                 SKImage blurImg = null;
                 SKShader blurShader = null;
@@ -1918,27 +1362,8 @@ half4 main(float2 fragCoord) {
             _zoneBitmap?.Dispose();
             _zoneBitmap = null;
             _renderedSceneEpoch = -1;
-            _lastCaptureTopHwnd = IntPtr.Zero;
-            lock (_behindLock)
-            {
-                _behindBmp?.Dispose();
-                _behindBmp = null;
-                _behindTopHwnd = IntPtr.Zero;
-                _behindCapMs = 0;
-            }
-            lock (_printLock)
-            {
-                _printWinBmp?.Dispose();
-                _printWinBmp = null;
-                _lastPrintHwnd = IntPtr.Zero;
-            }
-            lock (WallpaperSync)
-            {
-                _wallpaperFullCache?.Dispose();
-                _wallpaperFullCache = null;
-                _wallpaperCachedPath = "";
-                _lastWallpaperCheckMs = 0;
-            }
+            Volatile.Write(ref _screenSnap, null);
+            Volatile.Write(ref _ambientSnap, null);
             _lastHash = 0;
             _lastW = 0;
             _lastH = 0;
@@ -1962,26 +1387,8 @@ half4 main(float2 fragCoord) {
             _outputBitmap = null;
             _zoneBitmap?.Dispose();
             _zoneBitmap = null;
-            lock (_behindLock)
-            {
-                _behindBmp?.Dispose();
-                _behindBmp = null;
-                _behindTopHwnd = IntPtr.Zero;
-                _behindCapMs = 0;
-            }
-            lock (_printLock)
-            {
-                _printWinBmp?.Dispose();
-                _printWinBmp = null;
-                _lastPrintHwnd = IntPtr.Zero;
-            }
-            lock (WallpaperSync)
-            {
-                _wallpaperFullCache?.Dispose();
-                _wallpaperFullCache = null;
-                _wallpaperCachedPath = "";
-                _lastWallpaperCheckMs = 0;
-            }
+            Volatile.Write(ref _screenSnap, null);
+            Volatile.Write(ref _ambientSnap, null);
         }
     }
 }

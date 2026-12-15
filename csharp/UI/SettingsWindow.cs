@@ -67,14 +67,7 @@ namespace OpenPixel.UI
             ("ar",     "\u0627\u0644\u0639\u0631\u0628\u064A\u0629")
         };
 
-        private static string AppVersionString
-        {
-            get
-            {
-                Version v = typeof(SettingsWindow).Assembly.GetName().Version;
-                return v != null ? v.ToString(4) : AutoUpdater.CurrentVersion + ".0";
-            }
-        }
+        private static string AppVersionString => $"{AppVersion.Value} \u00B7 #{AppVersion.GitHash}";
 
         private float _uiScale = UiScaleBase;
         private float LogicalWidth => Width / _uiScale;
@@ -976,7 +969,8 @@ namespace OpenPixel.UI
                 bool animatingWindow = _swallowing || _windowReveal < 0.99f || _dragModulePid.HasValue;
                 bool wantsHwGlass = !animatingWindow && WantsSettingsHardwareDwmGlass(s);
                 bool wantsSoftBlur = !animatingWindow && !wantsHwGlass &&
-                                     (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic);
+                                     (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic ||
+                                      s.Theme == SurfaceTheme.Rose || s.Theme == SurfaceTheme.Lavender || s.Theme == SurfaceTheme.Peach || s.Theme == SurfaceTheme.Sakura);
 
                 if (wantsHwGlass && IsHandleCreated && Visible)
                 {
@@ -1044,11 +1038,16 @@ namespace OpenPixel.UI
                             var blurClipState = _renderer.G.Save();
                             _renderer.G.SetClip(gp, CombineMode.Replace);
                             float blur01 = Math.Clamp(effectiveBlur / 40.0f, 0.0f, 1.0f);
+                            bool isSoftTint = s.Theme == SurfaceTheme.Rose || s.Theme == SurfaceTheme.Lavender ||
+                                              s.Theme == SurfaceTheme.Peach || s.Theme == SurfaceTheme.Sakura;
+                            Color tf = ThemeSpec.Get(s.Theme).Fill;
                             Color blurTint = s.Theme == SurfaceTheme.CandyGlass
-                                ? Color.FromArgb((int)(110 + 62 * blur01), 36, 12, 40)
+                                ? Color.FromArgb((int)(96 + 56 * blur01), 36, 12, 40)
                                 : (s.Theme == SurfaceTheme.Acrylic
-                                    ? Color.FromArgb((int)(130 + 70 * blur01), 11, 14, 21)
-                                    : Color.FromArgb((int)(92 + 78 * blur01), 8, 10, 15));
+                                    ? Color.FromArgb((int)(122 + 64 * blur01), 11, 14, 21)
+                                    : (isSoftTint
+                                        ? Color.FromArgb((int)(64 + 62 * blur01), tf.R, tf.G, tf.B)
+                                        : Color.FromArgb((int)(78 + 70 * blur01), 8, 10, 15)));
                             drewSettingsBlur = _renderer.RenderBlurBackdrop(
                                 Bounds, 0, 0, LW, LH,
                                 effectiveBlur, blurTint);
@@ -1095,8 +1094,8 @@ namespace OpenPixel.UI
 
                 // Top chrome bar: brand mark badge + bold meniq + mono version + close X
                 DrawTopBarBadge(new RectangleF(18, 12, 22, 22));
-                _renderer.DrawTextStr("meniq", new RectangleF(48, 10, 96, 26), 13.0f, true, Color.FromArgb(255, 245, 245, 247));
-                _renderer.DrawTextStr(AppVersionString, new RectangleF(134, 12, 92, 24), 9.0f, false, Color.FromArgb(255, 120, 120, 126), mono: true);
+                _renderer.DrawTextStr("meniq", new RectangleF(48, 10, 82, 26), 13.0f, true, Color.FromArgb(255, 245, 245, 247));
+                _renderer.DrawTextStr(AppVersionString, new RectangleF(108, 12, 160, 24), 9.0f, false, Color.FromArgb(255, 132, 132, 140), mono: true);
 
                 var closeBtn = new RectangleF(LW - 38, 10, 26, 26);
                 float closeHover = GetHover("btn-close", _renderer.IsHovered(closeBtn, _mouseX, _mouseY));
@@ -1446,7 +1445,10 @@ namespace OpenPixel.UI
                         {
                             _state.QueueTheme(chosen);
                             _state.CommitPendingParametersOnRenderTick();
+                            OpenPixel.Rendering.SkiaLiquidGlass.NotifySceneChanged();
                             AuxiliaryWindows.UpdateBottomTaskbar(_state);
+                            AuxiliaryWindows.RequestTaskbarGlassWake();
+                            IslandMainForm.ActiveInstance?.RequestGlassRefresh();
                             NotifyChanged();
                         });
                         cy += themeBoxH + 10.0f;
@@ -1457,7 +1459,10 @@ namespace OpenPixel.UI
                         {
                             _state.QueueBlurRadius(n * 40.0f);
                             _state.CommitPendingParametersOnRenderTick();
+                            OpenPixel.Rendering.SkiaLiquidGlass.NotifySceneChanged();
                             AuxiliaryWindows.UpdateBottomTaskbar(_state);
+                            AuxiliaryWindows.RequestTaskbarGlassWake();
+                            IslandMainForm.ActiveInstance?.RequestGlassRefresh();
                             NotifyChanged();
                         });
 

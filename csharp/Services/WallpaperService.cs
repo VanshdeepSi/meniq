@@ -151,6 +151,7 @@ namespace OpenPixel.Services
                     }
                     ConfigManager.SaveAtomic(state);
                     try { AuxiliaryWindows.UpdateLiveVideoWallpaper(state); } catch { }
+                    WallpaperSyncService.NotifyWallpaperChanged(path);
                     SkiaLiquidGlass.InvalidateWallpaperCache();
                     WindowsSystemHooks.RequestUiWake();
                     return;
@@ -191,6 +192,7 @@ namespace OpenPixel.Services
                 {
                     try { AuxiliaryWindows.UpdateLiveVideoWallpaper(state); } catch { }
                 }
+                WallpaperSyncService.NotifyWallpaperChanged(usable);
                 SkiaLiquidGlass.InvalidateWallpaperCache();
                 try { AuxiliaryWindows.SyncWallpaperChangeIfNeeded(state, force: true); } catch { }
                 WindowsSystemHooks.RequestUiWake();
@@ -399,6 +401,7 @@ namespace OpenPixel.Services
                         state.WallpaperError = "";
                     }
                 }
+                WallpaperSyncService.NotifyWallpaperChanged(resolved);
                 SkiaLiquidGlass.InvalidateWallpaperCache();
                 try { AuxiliaryWindows.SyncWallpaperChangeIfNeeded(state, force: true); } catch { }
                 WindowsSystemHooks.RequestUiWake();

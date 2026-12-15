@@ -52,6 +52,7 @@ namespace OpenPixel.Rendering
         public double BackdropVariance { get; private set; }
         public ulong BackdropOutputHash { get; private set; }
         public float BackdropLuminance { get; private set; } = 0.15f;
+        public byte BackdropAlphaSample { get; private set; }
         public bool GlassLegibilityShadow { get; set; } = false;
 
         private readonly List<HitRegion> _hitRegions = new();
@@ -481,7 +482,11 @@ namespace OpenPixel.Rendering
             bool ok = _skiaGlass.Render(_g, screenRect, dipX, dipY, dipW, dipH, blurRadiusPx, surfaceTheme, cornerRadiusPx, topNotchFlarePx, cornerSheen, reuseWithoutCaptureMs, minRefreshIntervalMs);
             BackdropVariance = _skiaGlass.LastVariance;
             BackdropOutputHash = _skiaGlass.LastOutputHash;
-            if (ok) BackdropLuminance = _skiaGlass.LastAverageLuminance;
+            if (ok)
+            {
+                BackdropLuminance = _skiaGlass.LastAverageLuminance;
+                BackdropAlphaSample = _skiaGlass.LastBackdropAlphaSample;
+            }
             return ok;
         }
 
@@ -520,9 +525,14 @@ namespace OpenPixel.Rendering
             float t = Math.Clamp((lum - 0.22f) / 0.68f, 0.0f, 1.0f);
             float smooth = t * t * (3.0f - 2.0f * t);
             int alpha = (int)MathF.Round(minAlpha + (maxAlpha - minAlpha) * smooth);
+            bool isSoftTint = surfaceTheme == SurfaceTheme.Rose ||
+                              surfaceTheme == SurfaceTheme.Lavender ||
+                              surfaceTheme == SurfaceTheme.Peach ||
+                              surfaceTheme == SurfaceTheme.Sakura;
+            Color sf = ThemeSpec.Get(surfaceTheme).Fill;
             Color veil = surfaceTheme == SurfaceTheme.CandyGlass
                 ? Color.FromArgb(alpha, 26, 10, 24)
-                : Color.FromArgb(alpha, 8, 10, 15);
+                : (isSoftTint ? Color.FromArgb(alpha, sf.R, sf.G, sf.B) : Color.FromArgb(alpha, 8, 10, 15));
             FillRoundedRect(rect, radius, veil);
             GlassLegibilityShadow = true;
         }

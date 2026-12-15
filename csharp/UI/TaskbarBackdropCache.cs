@@ -87,6 +87,10 @@ namespace OpenPixel.UI
             bool wantsGlass = theme == SurfaceTheme.LiquidGlass ||
                               theme == SurfaceTheme.CandyGlass ||
                               theme == SurfaceTheme.Acrylic ||
+                              theme == SurfaceTheme.Rose ||
+                              theme == SurfaceTheme.Lavender ||
+                              theme == SurfaceTheme.Peach ||
+                              theme == SurfaceTheme.Sakura ||
                               ThemeSpec.Get(theme).IsGlass;
 
             // Always ensure fast pre-baked smoked Liquid Glass texture is ready (0 readback)
@@ -227,8 +231,14 @@ namespace OpenPixel.UI
             SKColor botCol;
             if (theme == SurfaceTheme.CandyGlass)
             {
-                topCol = new SKColor(52, 22, 54, 224);
-                botCol = new SKColor(28, 13, 34, 238);
+                topCol = new SKColor(52, 22, 54, 218);
+                botCol = new SKColor(28, 13, 34, 232);
+            }
+            else if (theme == SurfaceTheme.Rose || theme == SurfaceTheme.Lavender || theme == SurfaceTheme.Peach || theme == SurfaceTheme.Sakura)
+            {
+                Color f = spec.Fill;
+                topCol = new SKColor(f.R, f.G, f.B, 218);
+                botCol = new SKColor((byte)Math.Max(0, f.R - 10), (byte)Math.Max(0, f.G - 10), (byte)Math.Max(0, f.B - 8), 234);
             }
             else if (spec.IsLight)
             {
@@ -237,8 +247,8 @@ namespace OpenPixel.UI
             }
             else if (spec.IsGlass || theme == SurfaceTheme.Acrylic)
             {
-                topCol = new SKColor(16, 19, 27, 232);
-                botCol = new SKColor(8, 10, 15, 242);
+                topCol = new SKColor(16, 19, 27, 224);
+                botCol = new SKColor(8, 10, 15, 236);
             }
             else
             {
@@ -256,14 +266,20 @@ namespace OpenPixel.UI
                 c.DrawRect(0, 0, w, h, p);
             }
 
-            // Subtle upper specular obsidian rim sheen (~5%) — zero milky top bar
+            // Directional 1px specular rim + upper obsidian sheen (rgba(255,255,255,0.24) top -> 0.06 bottom)
             using (var sheen = SKShader.CreateLinearGradient(
                 new SKPoint(0, 0), new SKPoint(0, h * 0.42f),
-                new[] { new SKColor(255, 255, 255, (byte)(spec.IsLight ? 36 : 11)), new SKColor(255, 255, 255, 0) },
+                new[] { new SKColor(255, 255, 255, (byte)(spec.IsLight ? 36 : 14)), new SKColor(255, 255, 255, 0) },
                 SKShaderTileMode.Clamp))
             using (var sp = new SKPaint { Shader = sheen, BlendMode = SKBlendMode.Plus })
             {
                 c.DrawRect(0, 0, w, h * 0.42f, sp);
+            }
+            using (var rim = new SKPaint { IsAntialias = false, Style = SKPaintStyle.Stroke, StrokeWidth = 1.0f, Color = new SKColor(255, 255, 255, 61) })
+            {
+                c.DrawLine(0, 0.5f, w, 0.5f, rim);
+                rim.Color = new SKColor(255, 255, 255, 15);
+                c.DrawLine(0, h - 0.5f, w, h - 0.5f, rim);
             }
 
             surf.Flush();
