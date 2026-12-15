@@ -1688,12 +1688,12 @@ namespace OpenPixel
             }
             if (_state.IslandOpen)
             {
-                if (keyData == (Keys.Control | Keys.Tab))
+                if (keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Right))
                 {
                     CycleIslandTab(1);
                     return true;
                 }
-                if (keyData == (Keys.Control | Keys.Shift | Keys.Tab))
+                if (keyData == (Keys.Control | Keys.Shift | Keys.Tab) || keyData == (Keys.Control | Keys.Left))
                 {
                     CycleIslandTab(-1);
                     return true;
@@ -1903,7 +1903,7 @@ namespace OpenPixel
             }
 
             _tabWheelAccum += delta;
-            if (Math.Abs(_tabWheelAccum) < 100)
+            if (Math.Abs(_tabWheelAccum) < 60)
                 return forceTabCycle;
 
             int step = isHorizontal ? (_tabWheelAccum > 0 ? 1 : -1) : (_tabWheelAccum < 0 ? 1 : -1);

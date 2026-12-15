@@ -8,6 +8,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using OpenPixel.Core;
+using OpenPixel.Rendering;
 
 namespace OpenPixel.UI
 {
@@ -52,6 +53,7 @@ namespace OpenPixel.UI
 
         private readonly GlobalAppState _state;
         private readonly Action _onClosed;
+        private readonly LiquidGlassRenderer _renderer = new();
         private readonly List<OverflowItem> _items = new();
         private readonly List<Rectangle> _cellRects = new();
         private int _hoverIdx = -1;
@@ -59,6 +61,8 @@ namespace OpenPixel.UI
         private int _lastTipIdx = -1;
         private long _shownAtMs;
         private int _targetTop;
+        private int _targetLeft;
+        private byte _curAlpha = 255;
         private readonly System.Windows.Forms.Timer _openAnimTimer = new() { Interval = 10 };
         public long LastHiddenMs { get; private set; }
 
@@ -77,20 +81,29 @@ namespace OpenPixel.UI
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
-            DoubleBuffered = true;
             StartPosition = FormStartPosition.Manual;
-            BackColor = Color.FromArgb(24, 24, 28);
             KeyPreview = true;
             _openAnimTimer.Tick += (_, _) =>
             {
                 if (IsDisposed || !Visible) { _openAnimTimer.Stop(); return; }
                 float t = Math.Clamp((Environment.TickCount64 - _shownAtMs) / 160.0f, 0.0f, 1.0f);
                 float ease = 1.0f - MathF.Pow(1.0f - t, 3.0f);
-                Opacity = ease;
-                int wantTop = _targetTop + (int)MathF.Round((1.0f - ease) * 12.0f);
-                if (Top != wantTop) Top = wantTop;
-                if (t >= 1.0f) _openAnimTimer.Stop();
+                _curAlpha = (byte)Math.Clamp((int)MathF.Round(ease * 255.0f), 1, 255);
+                int wantTop = _targetTop + (int)MathF.Round((1.0f - ease) * 10.0f);
+                if (Top != wantTop) Location = new Point(_targetLeft, wantTop);
+                RenderLayered();
+                if (t >= 1.0f) { _curAlpha = 255; Location = new Point(_targetLeft, _targetTop); RenderLayered(); _openAnimTimer.Stop(); }
             };
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x00080000 | 0x00000080; // WS_EX_LAYERED | WS_EX_TOOLWINDOW
+                return cp;
+            }
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -98,7 +111,6 @@ namespace OpenPixel.UI
             base.OnHandleCreated(e);
             try
             {
-                // Windows 11 rounded corners + crisp dark shadow
                 int pref = 2; // DWMWCP_ROUND
                 DwmSetWindowAttribute(Handle, 33, ref pref, sizeof(int));
             }
@@ -119,16 +131,17 @@ namespace OpenPixel.UI
 
             int left = Math.Clamp(anchorScreenX - w / 2, monitorBounds.Left + 8, monitorBounds.Right - w - 8);
             int top = Math.Max(monitorBounds.Top + 8, taskbarTopScreenY - h - 10);
+            _targetLeft = left;
             _targetTop = top;
 
-            Bounds = new Rectangle(left, top + 12, w, h);
-            Opacity = 0.0;
+            Bounds = new Rectangle(left, top + 10, w, h);
             _hoverIdx = -1;
             _lastTipIdx = -1;
             _shownAtMs = Environment.TickCount64;
-            Invalidate();
-
+            _curAlpha = 1;
             if (!Visible) Show();
+            SkiaLiquidGlass.NotifySceneChanged();
+            RenderLayered();
             BringToFront();
             _openAnimTimer.Start();
             // Defer SetForegroundWindow onto next message turn so the taskbar's mouse-up
@@ -349,41 +362,54 @@ namespace OpenPixel.UI
             _cellRects.Clear();
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        private void RenderLayered()
         {
-            Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            if (IsDisposed || !IsHandleCreated) return;
+            if (!_renderer.BeginLayeredFrame(Width, Height, 1.0f)) return;
 
             var theme = ThemeSpec.Get(_state.Settings.Theme);
-            Color bg = theme.IsLight ? Color.FromArgb(245, 245, 248) : Color.FromArgb(24, 25, 30);
-            Color border = theme.IsLight ? Color.FromArgb(40, 0, 0, 0) : Color.FromArgb(46, 255, 255, 255);
-            Color textCol = theme.IsLight ? Color.FromArgb(28, 28, 34) : Color.FromArgb(236, 238, 244);
-            Color mutedCol = theme.IsLight ? Color.FromArgb(110, 114, 124) : Color.FromArgb(148, 154, 168);
+            bool light = theme.IsLight;
+            Color bg = light ? Color.FromArgb(242, 244, 246, 250) : Color.FromArgb(236, 18, 19, 25);
+            Color border = light ? Color.FromArgb(42, 0, 0, 0) : Color.FromArgb(62, 255, 255, 255);
+            Color textCol = light ? Color.FromArgb(255, 22, 24, 30) : Color.FromArgb(255, 238, 240, 246);
+            Color mutedCol = light ? Color.FromArgb(215, 92, 98, 110) : Color.FromArgb(215, 162, 168, 184);
 
-            g.Clear(bg);
-            using (var pen = new Pen(border, 1.0f))
-                g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-
-            // Header
-            using (var hf = new Font("Segoe UI", 8.5f, FontStyle.Bold))
-            using (var hb = new SolidBrush(mutedCol))
+            var box = new RectangleF(1, 1, Width - 2, Height - 2);
+            const float radius = 14.0f;
+            bool drewGlass = false;
+            if (!_state.Settings.DrawWithProcessor && theme.IsGlass)
             {
-                string title = _hoverIdx >= 0 && _hoverIdx < _items.Count
-                    ? _items[_hoverIdx].Name
-                    : "Hidden Icons";
-                var hRect = new RectangleF(Pad, 9, Width - Pad * 2, 18);
-                using var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-                g.DrawString(title, hf, hb, hRect, sf);
+                using var gp = RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), (int)radius);
+                Region prevClip = _renderer.G.Clip;
+                _renderer.G.SetClip(gp, CombineMode.Replace);
+                drewGlass = _renderer.RenderLiquidGlassBackdrop(
+                    new Rectangle(Left + 1, Top + 1, Math.Max(8, Width - 2), Math.Max(8, Height - 2)),
+                    box.X, box.Y, box.Width, box.Height,
+                    Math.Clamp(_state.Settings.GlassBlurRadius, 10.0f, 36.0f),
+                    _state.Settings.Theme,
+                    cornerRadiusPx: radius,
+                    cornerSheen: 0.7f,
+                    reuseWithoutCaptureMs: 250.0f);
+                if (drewGlass && !light)
+                    _renderer.ApplyAdaptiveGlassLegibilityScrim(box, radius, _state.Settings.Theme, minAlpha: 44, maxAlpha: 176);
+                else if (drewGlass && light)
+                    _renderer.FillRoundedRect(box, radius, Color.FromArgb(148, 244, 246, 250));
+                _renderer.G.Clip = prevClip;
             }
+            if (!drewGlass) _renderer.FillRoundedRect(box, radius, bg);
+            _renderer.DrawRoundedRect(box, radius, border, 1.0f);
+
+            string title = _hoverIdx >= 0 && _hoverIdx < _items.Count
+                ? _items[_hoverIdx].Name
+                : "Hidden Icons";
+            _renderer.DrawTextStr(title, new RectangleF(Pad, 9, Width - Pad * 2, 18), 8.8f, true, mutedCol);
 
             _cellRects.Clear();
             if (_items.Count == 0)
             {
-                using var ef = new Font("Segoe UI", 8.5f);
-                using var eb = new SolidBrush(mutedCol);
-                using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                g.DrawString("No hidden tray apps", ef, eb, new RectangleF(Pad, Pad + HeaderH, Width - Pad * 2, 30), sf);
+                _renderer.DrawTextStr("No hidden tray apps", new RectangleF(Pad, Pad + HeaderH, Width - Pad * 2, 30),
+                    9.0f, false, mutedCol, hAlign: StringAlignment.Center);
+                _renderer.EndLayeredFrame(Handle, Location, _curAlpha);
                 return;
             }
 
@@ -398,29 +424,31 @@ namespace OpenPixel.UI
                 _cellRects.Add(rect);
 
                 bool hov = i == _hoverIdx;
-                using (var gp = RoundedRect(rect, 9))
-                {
-                    Color fill = hov
-                        ? (theme.IsLight ? Color.FromArgb(24, 0, 0, 0) : Color.FromArgb(36, 255, 255, 255))
-                        : (theme.IsLight ? Color.FromArgb(10, 0, 0, 0) : Color.FromArgb(14, 255, 255, 255));
-                    using var br = new SolidBrush(fill);
-                    g.FillPath(br, gp);
-                }
+                Color fill = hov
+                    ? (light ? Color.FromArgb(30, 0, 0, 0) : Color.FromArgb(44, 255, 255, 255))
+                    : (light ? Color.FromArgb(12, 0, 0, 0) : Color.FromArgb(16, 255, 255, 255));
+                _renderer.FillRoundedRect(rect, 10.0f, fill);
+                if (hov)
+                    _renderer.DrawRoundedRect(rect, 10.0f, light ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(72, 255, 255, 255), 0.9f);
 
                 OverflowItem item = _items[i];
                 if (item.Icon != null)
                 {
-                    try { g.DrawImage(item.Icon, cx + 9, cy + 9, 22, 22); } catch { }
+                    try
+                    {
+                        _renderer.G.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        _renderer.G.DrawImage(item.Icon, cx + 9, cy + 9, 22, 22);
+                    }
+                    catch { }
                 }
                 else
                 {
                     string initial = string.IsNullOrEmpty(item.Name) ? "?" : item.Name.Substring(0, 1).ToUpperInvariant();
-                    using var f = new Font("Segoe UI", 10.5f, FontStyle.Bold);
-                    using var b = new SolidBrush(textCol);
-                    using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                    g.DrawString(initial, f, b, rect, sf);
+                    _renderer.DrawTextStr(initial, rect, 10.5f, true, textCol, hAlign: StringAlignment.Center);
                 }
             }
+
+            _renderer.EndLayeredFrame(Handle, Location, _curAlpha);
         }
 
         private static GraphicsPath RoundedRect(Rectangle r, int radius)
@@ -442,7 +470,7 @@ namespace OpenPixel.UI
             if (idx != _hoverIdx)
             {
                 _hoverIdx = idx;
-                Invalidate();
+                RenderLayered();
                 if (idx >= 0 && idx < _items.Count && idx != _lastTipIdx)
                 {
                     _lastTipIdx = idx;
@@ -457,7 +485,7 @@ namespace OpenPixel.UI
             if (_hoverIdx != -1)
             {
                 _hoverIdx = -1;
-                Invalidate();
+                RenderLayered();
             }
         }
 
@@ -561,6 +589,7 @@ namespace OpenPixel.UI
                 _openAnimTimer.Dispose();
                 ClearItems();
                 _tooltip.Dispose();
+                _renderer.Dispose();
             }
             base.Dispose(disposing);
         }

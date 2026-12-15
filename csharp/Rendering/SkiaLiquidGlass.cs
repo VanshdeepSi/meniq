@@ -496,14 +496,18 @@ half4 main(float2 fragCoord) {
                     {
                         if (rustDrawn > 0) return true;
                         if (!sceneChanged) return false;
+                        // Fall through cleanly to C# multi-window PrintWindow compositor when Rust missed a frame on scene change.
                     }
-                    IntPtr liveHwnd = FindLiveWallpaperHwnd(targetRect, out Rectangle liveRect);
-                    if (liveHwnd == IntPtr.Zero) return true;
-                    if (CaptureWindowSync(liveHwnd, liveRect))
+                    else
                     {
-                        BlitPrintWinBmpToCap(targetRect, capW, capH, liveRect);
+                        IntPtr liveHwnd = FindLiveWallpaperHwnd(targetRect, out Rectangle liveRect);
+                        if (liveHwnd == IntPtr.Zero) return true;
+                        if (CaptureWindowSync(liveHwnd, liveRect))
+                        {
+                            BlitPrintWinBmpToCap(targetRect, capW, capH, liveRect);
+                        }
+                        return true;
                     }
-                    return true;
                 }
 
                 // Pure-C# Z-order multi-window back-to-front compositor (captures up to 6 overlapping windows).

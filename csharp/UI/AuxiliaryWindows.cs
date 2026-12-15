@@ -4356,14 +4356,35 @@ namespace OpenPixel.UI
             float lw = Width / _scale;
             float lh = Height / _scale;
             ThemeSpec theme = ThemeSpec.Get(_state.Settings.Theme);
-            Color outerBg = theme.IsLight ? Color.FromArgb(244, 242, 244, 248) : Color.FromArgb(242, 16, 17, 21);
-            Color outerRim = theme.IsLight ? Color.FromArgb(46, 0, 0, 0) : Color.FromArgb(56, 255, 255, 255);
-            Color ink = theme.IsLight ? Color.FromArgb(255, 22, 24, 30) : Color.FromArgb(255, 242, 244, 248);
-            Color muted = theme.IsLight ? Color.FromArgb(210, 72, 76, 86) : Color.FromArgb(205, 178, 184, 198);
+            bool light = theme.IsLight;
+            Color outerBg = light ? Color.FromArgb(244, 242, 244, 248) : Color.FromArgb(236, 14, 15, 20);
+            Color outerRim = light ? Color.FromArgb(46, 0, 0, 0) : Color.FromArgb(64, 255, 255, 255);
+            Color ink = light ? Color.FromArgb(255, 22, 24, 30) : Color.FromArgb(255, 242, 244, 248);
+            Color muted = light ? Color.FromArgb(210, 72, 76, 86) : Color.FromArgb(205, 178, 184, 198);
 
             var box = new RectangleF(1, 1, lw - 2, lh - 2);
             float r = _mode == PopupMode.Windows ? 13.0f : (_mode == PopupMode.Battery ? 12.0f : 10.0f);
-            _renderer.FillRoundedRect(box, r, outerBg);
+            bool drewGlass = false;
+            if (!_state.Settings.DrawWithProcessor && theme.IsGlass)
+            {
+                using var gp = _renderer.CreateIslandOrNotchPath(box.X, box.Y, box.Width, box.Height, r, 0, EdgePlacement.TopCenter);
+                Region prevClip = _renderer.G.Clip;
+                _renderer.G.SetClip(gp, CombineMode.Replace);
+                drewGlass = _renderer.RenderLiquidGlassBackdrop(
+                    new Rectangle(Left + (int)MathF.Round(_scale), Top + (int)MathF.Round(_scale), Math.Max(8, Width - (int)MathF.Round(2 * _scale)), Math.Max(8, Height - (int)MathF.Round(2 * _scale))),
+                    box.X, box.Y, box.Width, box.Height,
+                    Math.Clamp(_state.Settings.GlassBlurRadius, 10.0f, 36.0f),
+                    _state.Settings.Theme,
+                    cornerRadiusPx: r * _scale,
+                    cornerSheen: 0.75f,
+                    reuseWithoutCaptureMs: 250.0f);
+                if (drewGlass && !light)
+                    _renderer.ApplyAdaptiveGlassLegibilityScrim(box, r, _state.Settings.Theme, minAlpha: 42, maxAlpha: 174);
+                else if (drewGlass && light)
+                    _renderer.FillRoundedRect(box, r, Color.FromArgb(148, 244, 246, 250));
+                _renderer.G.Clip = prevClip;
+            }
+            if (!drewGlass) _renderer.FillRoundedRect(box, r, outerBg);
             _renderer.DrawRoundedRect(box, r, outerRim, 1.0f);
 
             if (_mode == PopupMode.Windows)
@@ -4728,6 +4749,7 @@ namespace OpenPixel.UI
             int x = Math.Clamp(location.X, wa.Left + 8, Math.Max(wa.Left + 8, wa.Right - Width - 8));
             int y = Math.Clamp(location.Y, wa.Top + 8, Math.Max(wa.Top + 8, wa.Bottom - Height - 8));
             Location = new Point(x, y);
+            SkiaLiquidGlass.NotifySceneChanged();
             Show();
             Activate();
             RenderNow();
@@ -4795,9 +4817,21 @@ namespace OpenPixel.UI
             var panel = new RectangleF(4, offsetY + 4, Width - 8, Height - 12);
             bool glass = false;
             if (!_state.Settings.DrawWithProcessor && theme.IsGlass)
-                glass = _renderer.RenderLiquidGlassBackdrop(Bounds, 4, 4, Width - 8, Height - 12,
-                    _state.Settings.GlassBlurRadius, _state.Settings.Theme == SurfaceTheme.CandyGlass);
-            if (!glass) _renderer.FillRoundedRect(panel, 20, theme.IsGlass ? Color.FromArgb(246, 14, 15, 20) : theme.Fill);
+            {
+                using var gp = _renderer.CreateIslandOrNotchPath(panel.X, panel.Y, panel.Width, panel.Height, 20, 0, EdgePlacement.TopCenter);
+                Region glassPrevClip = _renderer.G.Clip;
+                _renderer.G.SetClip(gp, CombineMode.Replace);
+                var glassRect = new Rectangle(Left + 4, Top + (int)MathF.Round(offsetY) + 4, Math.Max(16, Width - 8), Math.Max(16, Height - 12));
+                glass = _renderer.RenderLiquidGlassBackdrop(glassRect, panel.X, panel.Y, panel.Width, panel.Height,
+                    Math.Clamp(_state.Settings.GlassBlurRadius, 10.0f, 36.0f), _state.Settings.Theme,
+                    cornerRadiusPx: 20.0f, cornerSheen: 0.0f, reuseWithoutCaptureMs: 220.0f);
+                if (glass && !theme.IsLight)
+                    _renderer.ApplyAdaptiveGlassLegibilityScrim(panel, 20, _state.Settings.Theme, minAlpha: 44, maxAlpha: 168);
+                else if (glass && theme.IsLight)
+                    _renderer.FillRoundedRect(panel, 20, Color.FromArgb(145, 244, 246, 250));
+                _renderer.G.Clip = glassPrevClip;
+            }
+            if (!glass) _renderer.FillRoundedRect(panel, 20, theme.IsGlass ? Color.FromArgb(242, 14, 15, 20) : theme.Fill);
             _renderer.DrawRoundedRect(panel, 20, fx.Edge, 1.0f);
 
             // Header + Live Search bar

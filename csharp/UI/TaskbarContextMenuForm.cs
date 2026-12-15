@@ -51,6 +51,15 @@ namespace OpenPixel.UI
         private SKSurface _skSurf;
         private int _surfW, _surfH;
 
+        private readonly SkiaLiquidGlass _glass = new();
+        private Bitmap _glassBmp;
+        private Graphics _glassG;
+        private SKImage _glassImg;
+        private Rectangle _glassBounds = Rectangle.Empty;
+        private long _glassEpoch = -1;
+        private SurfaceTheme _glassTheme = (SurfaceTheme)(-1);
+        private float _glassBlur = -1.0f;
+
         private readonly SKPaint _fillPaint = new() { IsAntialias = true };
         private readonly SKPaint _strokePaint = new() { IsAntialias = true, IsStroke = true };
         private readonly SKPathBuilder _pathBuilder = new();
@@ -280,14 +289,35 @@ namespace OpenPixel.UI
             var cardRect = new SKRect(1.0f, 1.0f, lw - 1.0f, lh - 1.0f);
             float radius = 12.0f;
 
-            // Frosted dark/light Liquid Glass fill + dual rim
-            _fillPaint.Color = light
-                ? new SKColor(244, 246, 250, 242)
-                : (_state.Settings.Theme == SurfaceTheme.CandyGlass ? new SKColor(34, 17, 37, 240) : new SKColor(20, 21, 28, 242));
-            canvas.DrawRoundRect(cardRect, radius, radius, _fillPaint);
+            // Live behind-window Liquid Glass backdrop (cached per menu open / SceneEpoch for 0ms hover cost)
+            bool drewGlass = false;
+            if (!_state.Settings.DrawWithProcessor && theme.IsGlass)
+            {
+                SKImage glassImg = EnsureGlassBackdrop(w, h, lw, lh, radius, _state.Settings.Theme, _state.Settings.GlassBlurRadius);
+                if (glassImg != null)
+                {
+                    canvas.Save();
+                    using var rr = new SKRoundRect(cardRect, radius, radius);
+                    canvas.ClipRoundRect(rr, SKClipOperation.Intersect, true);
+                    canvas.DrawImage(glassImg, new SKRect(0, 0, lw, lh), new SKSamplingOptions(SKFilterMode.Linear));
+                    _fillPaint.Color = light
+                        ? new SKColor(244, 246, 250, 156)
+                        : (_state.Settings.Theme == SurfaceTheme.CandyGlass ? new SKColor(34, 16, 36, 146) : new SKColor(14, 15, 21, 148));
+                    canvas.DrawRoundRect(cardRect, radius, radius, _fillPaint);
+                    canvas.Restore();
+                    drewGlass = true;
+                }
+            }
+            if (!drewGlass)
+            {
+                _fillPaint.Color = light
+                    ? new SKColor(244, 246, 250, 242)
+                    : (_state.Settings.Theme == SurfaceTheme.CandyGlass ? new SKColor(34, 17, 37, 240) : new SKColor(20, 21, 28, 242));
+                canvas.DrawRoundRect(cardRect, radius, radius, _fillPaint);
+            }
 
             _strokePaint.StrokeWidth = 1.0f;
-            _strokePaint.Color = light ? new SKColor(0, 0, 0, 32) : new SKColor(255, 255, 255, 42);
+            _strokePaint.Color = light ? new SKColor(0, 0, 0, 34) : new SKColor(255, 255, 255, drewGlass ? (byte)54 : (byte)42);
             canvas.DrawRoundRect(cardRect, radius, radius, _strokePaint);
 
             SKColor ink = light ? new SKColor(20, 22, 28, 255) : new SKColor(244, 245, 250, 255);
@@ -481,6 +511,62 @@ namespace OpenPixel.UI
             finally { Win32Layered.ReleaseDC(IntPtr.Zero, screenDc); }
         }
 
+        private SKImage EnsureGlassBackdrop(int physW, int physH, float lw, float lh, float radiusDip, SurfaceTheme theme, float blurPx)
+        {
+            long curEpoch = SkiaLiquidGlass.SceneEpoch;
+            if (_glassImg != null &&
+                _glassBmp != null &&
+                _glassBmp.Width == physW &&
+                _glassBmp.Height == physH &&
+                _glassBounds == Bounds &&
+                _glassEpoch == curEpoch &&
+                _glassTheme == theme &&
+                MathF.Abs(_glassBlur - blurPx) < 0.5f)
+            {
+                return _glassImg;
+            }
+
+            try
+            {
+                if (_glassBmp == null || _glassBmp.Width != physW || _glassBmp.Height != physH)
+                {
+                    _glassG?.Dispose();
+                    _glassBmp?.Dispose();
+                    _glassBmp = new Bitmap(physW, physH, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                    _glassG = Graphics.FromImage(_glassBmp);
+                }
+                _glassG.ResetTransform();
+                _glassG.ScaleTransform(_scale, _scale);
+                _glassG.Clear(Color.Transparent);
+
+                bool ok = _glass.Render(
+                    _glassG, Bounds, 0, 0, lw, lh,
+                    Math.Clamp(blurPx, 8.0f, 36.0f), theme,
+                    cornerRadiusPx: radiusDip * _scale,
+                    cornerSheen: 0.7f,
+                    reuseWithoutCaptureMs: 250.0f);
+                if (!ok) return null;
+
+                var bd = _glassBmp.LockBits(new Rectangle(0, 0, physW, physH), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                try
+                {
+                    using var pix = new SKPixmap(new SKImageInfo(physW, physH, SKColorType.Bgra8888, SKAlphaType.Premul), bd.Scan0, bd.Stride);
+                    _glassImg?.Dispose();
+                    _glassImg = SKImage.FromPixelCopy(pix);
+                }
+                finally
+                {
+                    _glassBmp.UnlockBits(bd);
+                }
+                _glassBounds = Bounds;
+                _glassEpoch = curEpoch;
+                _glassTheme = theme;
+                _glassBlur = blurPx;
+                return _glassImg;
+            }
+            catch { return null; }
+        }
+
         private void ReleaseDib()
         {
             _skSurf?.Dispose(); _skSurf = null;
@@ -495,6 +581,10 @@ namespace OpenPixel.UI
             if (disposing)
             {
                 ReleaseDib();
+                _glassImg?.Dispose(); _glassImg = null;
+                _glassG?.Dispose(); _glassG = null;
+                _glassBmp?.Dispose(); _glassBmp = null;
+                _glass.Dispose();
                 _fillPaint.Dispose();
                 _strokePaint.Dispose();
                 _pathBuilder.Dispose();

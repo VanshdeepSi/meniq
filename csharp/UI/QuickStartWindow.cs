@@ -814,9 +814,9 @@ namespace OpenPixel.UI
                 {
                     Color scrim = _state.Settings.Theme switch
                     {
-                        SurfaceTheme.CandyGlass => Color.FromArgb(165, 38, 14, 32),
-                        SurfaceTheme.Acrylic    => Color.FromArgb(185, 22, 24, 30),
-                        _                       => Color.FromArgb(172, 16, 17, 22)
+                        SurfaceTheme.CandyGlass => Color.FromArgb(128, 38, 14, 32),
+                        SurfaceTheme.Acrylic    => Color.FromArgb(148, 22, 24, 30),
+                        _                       => Color.FromArgb(132, 14, 16, 22)
                     };
                     _renderer.FillRoundedRect(shell, 16.0f, scrim);
                 }

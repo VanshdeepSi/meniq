@@ -405,16 +405,30 @@ namespace OpenPixel.UI
 
                 var shell = new RectangleF(0.5f, 0.5f, lw - 1.0f, lh - 1.0f);
                 Color bg = light ? Color.FromArgb(248, 246, 246, 250) : Color.FromArgb(244, 22, 23, 27);
-                Color hdrBg = light ? Color.FromArgb(245, 236, 237, 242) : Color.FromArgb(236, 30, 31, 36);
-                Color border = light ? Color.FromArgb(52, 12, 12, 14) : Color.FromArgb(64, 255, 255, 255);
+                Color hdrBg = light ? Color.FromArgb(185, 236, 237, 242) : Color.FromArgb(148, 24, 25, 31);
+                Color border = light ? Color.FromArgb(52, 12, 12, 14) : Color.FromArgb(68, 255, 255, 255);
                 Color textPrimary = light ? Color.FromArgb(255, 18, 18, 22) : Color.FromArgb(255, 244, 244, 248);
                 Color textMuted = light ? Color.FromArgb(255, 96, 98, 106) : Color.FromArgb(255, 152, 154, 164);
 
-                _renderer.FillRoundedRect(shell, 14.0f, bg);
+                bool drewGlass = false;
+                if (!_state.Settings.DrawWithProcessor && ThemeSpec.Get(_state.Settings.Theme).IsGlass)
+                {
+                    using var gp = RoundedPath(shell, 14.0f);
+                    Region prevC = _renderer.G.Clip;
+                    _renderer.G.SetClip(gp, CombineMode.Replace);
+                    drewGlass = _renderer.RenderLiquidGlassBackdrop(Bounds, 0.5f, 0.5f, lw - 1.0f, lh - 1.0f,
+                        Math.Clamp(_state.Settings.GlassBlurRadius, 12.0f, 34.0f),
+                        _state.Settings.Theme, cornerRadiusPx: 14.0f * _uiScale, cornerSheen: 0.5f,
+                        reuseWithoutCaptureMs: 250.0f);
+                    if (drewGlass)
+                        _renderer.ApplyAdaptiveGlassLegibilityScrim(shell, 14.0f, _state.Settings.Theme, minAlpha: 40, maxAlpha: 168);
+                    _renderer.G.Clip = prevC;
+                }
+                if (!drewGlass) _renderer.FillRoundedRect(shell, 14.0f, bg);
 
                 // macOS Quick Look header bar: traffic-light red close button (top-left), centered title + metadata, Open pill (top-right)
                 using (var hdrClip = RoundedTopPath(new RectangleF(0.5f, 0.5f, lw - 1.0f, HeaderH), 14.0f))
-                using (var hdrBr = new SolidBrush(hdrBg))
+                using (var hdrBr = new SolidBrush(drewGlass ? hdrBg : (light ? Color.FromArgb(245, 236, 237, 242) : Color.FromArgb(236, 30, 31, 36))))
                     _renderer.G.FillPath(hdrBr, hdrClip);
 
                 var closeDot = new RectangleF(14.0f, (HeaderH - 13.0f) * 0.5f, 13.0f, 13.0f);
@@ -617,6 +631,18 @@ namespace OpenPixel.UI
             if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
             if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024.0):F1} MB";
             return $"{bytes / (1024.0 * 1024.0 * 1024.0):F2} GB";
+        }
+
+        private static GraphicsPath RoundedPath(RectangleF r, float rad)
+        {
+            float d = Math.Min(rad * 2.0f, Math.Min(r.Width, r.Height));
+            var p = new GraphicsPath();
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
         }
 
         private static GraphicsPath RoundedTopPath(RectangleF r, float rad)

@@ -92,7 +92,7 @@ namespace OpenPixel.UI
         private string _iosGallerySize = "medium";
 
         private readonly System.Windows.Forms.Timer _saveTimer = new() { Interval = 350 };
-        private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 16 };
+        private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 10 };
         private readonly System.Windows.Forms.Timer _studioSyncTimer = new() { Interval = 24 };
         private bool _studioSyncPending = false;
         private long _lastAnimMs;
@@ -108,6 +108,8 @@ namespace OpenPixel.UI
         private float _bgCacheBlur = -1.0f;
         private float _bgCacheScale = -1.0f;
         private long _bgCacheMs = 0;
+        private long _bgCacheSceneEpoch = -1;
+        private long _lastPreviewAnimMs = 0;
 
         // Animated state
         private float _navY = 0.0f;
@@ -393,6 +395,7 @@ namespace OpenPixel.UI
                         Location = new Point(_normalBounds.Left, _normalBounds.Top + 14);
                 }
                 _bgCacheBounds = Rectangle.Empty;
+                _bgCacheSceneEpoch = -1;
                 _lastAnimMs = Environment.TickCount64;
                 Show();
                 Activate();
@@ -527,6 +530,37 @@ namespace OpenPixel.UI
                 RequestRender();
                 e.Handled = true;
                 return;
+            }
+            if ((e.Control && e.KeyCode == Keys.F))
+            {
+                _searchFocused = true;
+                _lastSearchPaintMs = 0;
+                _lastAnimMs = Environment.TickCount64;
+                if (!_animTimer.Enabled) _animTimer.Start();
+                RequestRender();
+                e.Handled = true;
+                return;
+            }
+            if ((e.KeyCode == Keys.Up || e.KeyCode == Keys.Down) && string.IsNullOrEmpty(_state.SettingsSearchQuery))
+            {
+                int curIdx = Array.FindIndex(Categories, c => c.Cat == _state.ActiveSettingsCat);
+                if (curIdx >= 0)
+                {
+                    int nextIdx = Math.Clamp(curIdx + (e.KeyCode == Keys.Down ? 1 : -1), 0, Categories.Length - 1);
+                    if (nextIdx != curIdx)
+                    {
+                        _langDropdownOpen = false;
+                        _state.ActiveSettingsCat = Categories[nextIdx].Cat;
+                        _scrollTarget = 0.0f;
+                        _scrollShown = 0.0f;
+                        _contentFade = _state.Settings.ReduceMotion ? 1.0f : 0.0f;
+                        _lastAnimMs = Environment.TickCount64;
+                        if (!_animTimer.Enabled) _animTimer.Start();
+                        RequestRender();
+                        e.Handled = true;
+                        return;
+                    }
+                }
             }
             if (e.KeyCode == Keys.Escape)
             {
@@ -767,7 +801,7 @@ namespace OpenPixel.UI
                 if (MathF.Abs(nextOpen - openTarget) > 0.004f) moved = true; else nextOpen = openTarget;
                 _previewOpenAnim = nextOpen;
 
-                if (!_state.Settings.ReduceMotion)
+                if (!_state.Settings.ReduceMotion && (_previewPlaying || _state.Media.IsPlaying) && !_previewResting)
                 {
                     _previewTimeSec += dt;
                     if (_previewPlaying && !_state.Media.HasSession)
@@ -775,16 +809,16 @@ namespace OpenPixel.UI
                         _previewProgress += dt * 0.018f;
                         if (_previewProgress > 1.0f) _previewProgress = 0.0f;
                     }
-                    if (now - _lastHoverPaintMs >= 20)
+                    if (now - _lastPreviewAnimMs >= 66)
                     {
-                        _lastHoverPaintMs = now;
+                        _lastPreviewAnimMs = now;
                         moved = true;
                     }
                 }
             }
 
             if (moved) RenderNow();
-            else if (_state.ActiveSettingsCat != SettingsCategory.Appearance && !_searchFocused)
+            else if (!(_state.ActiveSettingsCat == SettingsCategory.Appearance && !_state.Settings.ReduceMotion && (_previewPlaying || _state.Media.IsPlaying) && !_previewResting) && !_searchFocused)
                 _animTimer.Stop();
         }
 
@@ -901,10 +935,11 @@ namespace OpenPixel.UI
                 float effectiveBlur = MathF.Max(16.0f, s.GlassBlurRadius);
                 long bgNow = Environment.TickCount64;
                 bool interactingOrDragging = activelyScrolling || (Control.MouseButtons & MouseButtons.Left) != 0;
+                long curSceneEpoch = SkiaLiquidGlass.SceneEpoch;
                 bool bgCacheValid = _bgCacheBitmap != null &&
                                     _bgCacheBitmap.Width == Width &&
                                     _bgCacheBitmap.Height == Height &&
-                                    (_draggingTitlebar || animatingWindow || _bgCacheBounds == Bounds) &&
+                                    (_draggingTitlebar || animatingWindow || (_bgCacheBounds == Bounds && _bgCacheSceneEpoch == curSceneEpoch)) &&
                                     _bgCacheTheme == s.Theme &&
                                     MathF.Abs(_bgCacheBlur - effectiveBlur) < 0.25f &&
                                     MathF.Abs(_bgCacheScale - _uiScale) < 0.001f &&
@@ -970,6 +1005,7 @@ namespace OpenPixel.UI
                             _bgCacheBlur = effectiveBlur;
                             _bgCacheScale = _uiScale;
                             _bgCacheMs = bgNow;
+                            _bgCacheSceneEpoch = curSceneEpoch;
                         }
                     }
                 }
@@ -4255,6 +4291,7 @@ namespace OpenPixel.UI
                     _draggingTitlebar = false;
                     if (Capture) Capture = false;
                     _bgCacheBounds = Rectangle.Empty;
+                _bgCacheSceneEpoch = -1;
                     RequestRender();
                     return;
                 }
@@ -4377,6 +4414,7 @@ namespace OpenPixel.UI
             {
                 if (Width >= 600 && Height >= 400) _normalBounds = Bounds;
                 _bgCacheBounds = Rectangle.Empty;
+                _bgCacheSceneEpoch = -1;
                 RequestRender();
             }
         }
