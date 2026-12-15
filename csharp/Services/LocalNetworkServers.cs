@@ -1967,7 +1967,10 @@ namespace OpenPixel.Services
             }
             else if (k == "display_off" || k == "screen_off")
             {
-                SendMessageW((IntPtr)0xFFFF, 0x0112, (IntPtr)0xF170, (IntPtr)2);
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try { PostMessageW((IntPtr)0xFFFF, 0x0112, (IntPtr)0xF170, (IntPtr)2); } catch { }
+                });
             }
             else if (k == "sleep")
             {
