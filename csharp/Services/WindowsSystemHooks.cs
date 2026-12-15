@@ -194,6 +194,7 @@ namespace OpenPixel.Services
                 try { InitializeSmtcAsync(state); } catch { }
                 try { PollRealMediaSession(state); } catch { }
                 try { PollCodingAgents(state); } catch { }
+                try { ExtendShelfContextMenu = FileMagicService.AttachFileMagicToShelfMenu; } catch { }
                 try { DownloadsWatcherService.Start(state); } catch { }
                 RequestUiWake();
             });
@@ -201,6 +202,7 @@ namespace OpenPixel.Services
 
         public static void Shutdown(GlobalAppState state)
         {
+            try { FileMagicService.SetKeepAwakeMinutes(state, 0, showToast: false); } catch { }
             try { DownloadsWatcherService.Stop(); } catch { }
             try { StopScreenRecording(state); } catch { }
             try { NativeOsd.Shutdown(); } catch { }
@@ -4515,7 +4517,8 @@ namespace OpenPixel.Services
                     UpdateActiveLyricIndexLocked(state);
                 }
 
-                // Focus timer countdown
+                // Focus timer countdown + Keep Awake timer countdown
+                FileMagicService.TickKeepAwake1Hz(state);
                 if (state.FocusTimerRunning && state.FocusTimerRemainingSec > 0)
                 {
                     state.FocusTimerRemainingSec--;
@@ -4806,6 +4809,43 @@ namespace OpenPixel.Services
                         };
                         InsertClipboardEntry(state, entry);
                         RunClipboardOcrAsync(state, entry, imgPath);
+
+                        if (state.Settings.AutoCatchScreenshots)
+                        {
+                            try
+                            {
+                                string snipDir = ConfigManager.GetTempSnipsDirectory();
+                                string snipPath = Path.Combine(snipDir, $"snip_{nowMs}.png");
+                                File.Copy(imgPath, snipPath, overwrite: true);
+                                long snipBytes = new FileInfo(snipPath).Length;
+                                lock (state.SyncRoot)
+                                {
+                                    state.ShelfFiles.Insert(0, new ShelfFileItem
+                                    {
+                                        FullPath = snipPath,
+                                        DisplayName = Path.GetFileName(snipPath),
+                                        Extension = ".png",
+                                        FileSize = snipBytes,
+                                        IsImage = true,
+                                        Selected = false,
+                                        Origin = ShelfItemOrigin.ScreenshotSnip,
+                                        AddedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                                    });
+                                    long tNow = ConfigManager.GetTickMs();
+                                    state.ToastPopupType = TopPopupType.Notice;
+                                    state.ToastTitle = "\u2702 Screenshot caught";
+                                    state.ToastSubtitle = "Ready to drag or File Magic";
+                                    state.ToastAppName = "Snipping Catch";
+                                    state.ToastAccent = Color.FromArgb(255, 168, 92, 246);
+                                    state.ToastIsReminder = false;
+                                    state.ToastStartMs = tNow;
+                                    state.ToastExpireMs = tNow + 2000;
+                                    state.ToastActive = true;
+                                }
+                                MeniqLinkProtocol.BroadcastSnapshot(state, "shelf");
+                            }
+                            catch { }
+                        }
                         return;
                     }
                 }

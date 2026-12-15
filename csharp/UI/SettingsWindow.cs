@@ -1709,6 +1709,16 @@ namespace OpenPixel.UI
                                 NotifyChanged();
                             });
 
+                        FlatToggleRow(
+                            "Auto-catch screenshots in notch",
+                            "Captures Win+Shift+S / PrintScreen images into %LOCALAPPDATA%\\meniq\\TempSnips as draggable Shelf cards (auto-cleaned on Clear).",
+                            paneX, ref py, paneW, s.AutoCatchScreenshots, "snip-autocatch", contentTheme, 64.0f, true,
+                            () =>
+                            {
+                                s.AutoCatchScreenshots = !s.AutoCatchScreenshots;
+                                NotifyChanged();
+                            });
+
                         {
                             int[] limits = { 3, 5, 6, 8, 10, 12, 0 };
                             string[] limitLabels = { "3", "5", "6", "8", "10", "12", "All" };

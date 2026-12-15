@@ -114,6 +114,7 @@ namespace OpenPixel
         private const int HK_SLOT_BASE    = 1011; // Ctrl+Alt+1..6
         private const int HK_OCR_SNIP     = 1018; // Ctrl+Shift+O
         private const int HK_COLOR_LOUPE  = 1019; // Ctrl+Shift+C
+        private const int HK_MUTE_MIC_SHIFT = 1015; // Ctrl+Shift+M
 
         public IslandMainForm(bool forceOnboarding = false)
         {
@@ -645,6 +646,7 @@ namespace OpenPixel
                 Reg(HK_QUICK_START, s.HotkeyQuickStart, 0x4001, (uint)Keys.Space);
             Reg(HK_OCR_SNIP, s.HotkeyOcrSnip, 0x4006, (uint)Keys.O);
             Win32Layered.RegisterHotKey(Handle, HK_COLOR_LOUPE, 0x4006 /* MOD_CTRL|MOD_SHIFT|MOD_NOREPEAT */, (uint)Keys.C);
+            Win32Layered.RegisterHotKey(Handle, HK_MUTE_MIC_SHIFT, 0x4006 /* MOD_CTRL|MOD_SHIFT|MOD_NOREPEAT */, (uint)Keys.M);
         }
 
         private IntPtr _usbNotifyHandle = IntPtr.Zero;
@@ -1368,7 +1370,7 @@ namespace OpenPixel
                     else OpenIslandNow();
                 }
                 else if (id == HK_PLAY_PAUSE) WindowsSystemHooks.MediaTogglePlayPause(_state);
-                else if (id == HK_MUTE_MIC) { WindowsSystemHooks.ToggleGlobalMicMute(_state); RenderIslandNow(); }
+                else if (id == HK_MUTE_MIC || id == HK_MUTE_MIC_SHIFT) { WindowsSystemHooks.ToggleGlobalMicMute(_state); RenderIslandNow(); }
                 else if (id == HK_HIDE_ISLAND)
                 {
                     _state.IslandHidden = !_state.IslandHidden;
@@ -2065,7 +2067,8 @@ namespace OpenPixel
                     var tile = new RectangleF(cx - 34.0f, cardRect.Y + 4.0f, 68.0f, 68.0f);
                     var rmRect = new RectangleF(tile.Right - 16.0f, tile.Y - 6.0f, 22.0f, 22.0f);
                     var saveRect = new RectangleF(tile.X - 6.0f, tile.Bottom - 18.0f, 46.0f, 22.0f);
-                    if (e.Button == MouseButtons.Left && (rmRect.Contains(e.X, e.Y) || saveRect.Contains(e.X, e.Y))) return false;
+                    var magicRect = new RectangleF(tile.Right - 18.0f, tile.Bottom - 18.0f, 22.0f, 22.0f);
+                    if (e.Button == MouseButtons.Left && (rmRect.Contains(e.X, e.Y) || saveRect.Contains(e.X, e.Y) || magicRect.Contains(e.X, e.Y))) return false;
 
                     if (e.Button == MouseButtons.Middle)
                     {
@@ -2142,6 +2145,7 @@ namespace OpenPixel
             Win32Layered.UnregisterHotKey(Handle, HK_OPEN_ISLAND);
             Win32Layered.UnregisterHotKey(Handle, HK_PLAY_PAUSE);
             Win32Layered.UnregisterHotKey(Handle, HK_MUTE_MIC);
+            Win32Layered.UnregisterHotKey(Handle, HK_MUTE_MIC_SHIFT);
             Win32Layered.UnregisterHotKey(Handle, HK_HIDE_ISLAND);
             Win32Layered.UnregisterHotKey(Handle, HK_SCREENSHOT);
             Win32Layered.UnregisterHotKey(Handle, HK_COLOR_PICKER);
@@ -3630,6 +3634,52 @@ namespace OpenPixel
                 try { Directory.Delete(dlTmpDir, true); } catch { }
                 Check("Downloads Shelf: Ignores .crdownload, enforces FIFO=5, preserves disk files, sets CF_HDROP + Copy effect",
                     ignoreOk && fifoOk && allFilesPreservedBeforeClear && allFilesPreservedAfterClear && dragDropEffectOk);
+            }
+
+            // Test Phase 2: File Magic (WebP->PNG, <1MB compress, Images->PDF), TempSnip cleanup, URL Cleaner & Keep Awake
+            {
+                string fmDir = Path.Combine(Path.GetTempPath(), "meniq-selftest-magic");
+                Directory.CreateDirectory(fmDir);
+                string srcWebp = Path.Combine(fmDir, "sample.webp");
+                string bigPng = Path.Combine(fmDir, "huge.png");
+                using (var bmp = new SkiaSharp.SKBitmap(1600, 1200))
+                using (var canvas = new SkiaSharp.SKCanvas(bmp))
+                {
+                    canvas.Clear(SkiaSharp.SKColors.DarkSlateBlue);
+                    using var p = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.Cyan };
+                    canvas.DrawCircle(800, 600, 420, p);
+                    using var img = SkiaSharp.SKImage.FromBitmap(bmp);
+                    using var webpData = img.Encode(SkiaSharp.SKEncodedImageFormat.Webp, 90);
+                    File.WriteAllBytes(srcWebp, webpData.ToArray());
+                    using var pngData = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                    File.WriteAllBytes(bigPng, pngData.ToArray());
+                }
+
+                string pngOut = FileMagicService.ConvertImageAsync(state, srcWebp, ".png").GetAwaiter().GetResult();
+                string compOut = FileMagicService.CompressImageUnder1MbAsync(state, bigPng).GetAwaiter().GetResult();
+                string pdfOut = FileMagicService.ImagesToSinglePdfAsync(state, new[] { pngOut, compOut }).GetAwaiter().GetResult();
+                bool webpConvOk = !string.IsNullOrEmpty(pngOut) && File.Exists(pngOut) && Path.GetExtension(pngOut).Equals(".png", StringComparison.OrdinalIgnoreCase);
+                bool compOk = !string.IsNullOrEmpty(compOut) && File.Exists(compOut) && new FileInfo(compOut).Length < 1_000_000;
+                bool pdfOk = !string.IsNullOrEmpty(pdfOut) && File.Exists(pdfOut) && new FileInfo(pdfOut).Length > 500;
+
+                string snipPath = Path.Combine(ConfigManager.GetTempSnipsDirectory(), "selftest_snip.png");
+                File.Copy(pngOut, snipPath, overwrite: true);
+                state.ShelfFiles.Add(new ShelfFileItem { FullPath = snipPath, DisplayName = "selftest_snip.png", Extension = ".png", IsImage = true, Origin = ShelfItemOrigin.ScreenshotSnip });
+                WindowsSystemHooks.ClearShelfFiles(state);
+                bool snipDeletedOk = !File.Exists(snipPath) && !File.Exists(pngOut) && !File.Exists(compOut) && !File.Exists(pdfOut);
+
+                bool urlOk = FileMagicService.TryCleanTrackingUrl("https://example.com/dp/B09V3KXJPB/ref=sr_1_1?utm_source=ig&fbclid=123&v=keep", out string cleanedUrl) &&
+                             !cleanedUrl.Contains("utm_source") && !cleanedUrl.Contains("fbclid") && !cleanedUrl.Contains("/ref=") && cleanedUrl.Contains("v=keep");
+
+                FileMagicService.SetKeepAwakeMinutes(state, 30, showToast: false);
+                bool awakeOnOk = FileMagicService.IsKeepAwakeActive;
+                FileMagicService.SetKeepAwakeMinutes(state, 0, showToast: false);
+                bool awakeOffOk = !FileMagicService.IsKeepAwakeActive;
+
+                state.ToastActive = false;
+                try { Directory.Delete(fmDir, true); } catch { }
+                Check("File Magic, Snip Catch & Utilities: WebP->PNG, <1MB Compress, PDF Merge, Snip Clear, URL Clean & Keep Awake",
+                    webpConvOk && compOk && pdfOk && snipDeletedOk && urlOk && awakeOnOk && awakeOffOk);
             }
 
             // Test Persistent Clipboard Pins, Reminders Scheduler & Launcher Slot Persistence (backing up existing user files)

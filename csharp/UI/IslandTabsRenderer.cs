@@ -1477,12 +1477,25 @@ namespace OpenPixel.UI
                     r.DrawTextStr(infoText, new RectangleF(left + 14, top, Math.Max(40, width - 54), height), fontSz, true, theme.TextPrimary, mono: s.RestingMode == RestingInfoMode.MediaOnly || s.RestingMode == RestingInfoMode.Time);
                 }
             }
-            if (state.Sensors.CamActive || state.Sensors.ScreenActive)
+            // 5. iOS-style Privacy Guard Dots (Orange = Mic, Green = Camera) + Keep Awake sun dot
             {
-                Color dotCol = Color.FromArgb(255, 255, 159, 10);
-                r.FillCircle(left + width - 48, cy, 3.8f, dotCol);
-                string app = state.Sensors.CamAppName;
-                r.DrawTextStr(app, new RectangleF(left + 40, top, width - 94, height), 10.5f, false, dotCol, mono: true, hAlign: StringAlignment.Far);
+                float dotX = left + width - 48.0f;
+                if (state.Sensors.CamActive || state.Sensors.ScreenActive)
+                {
+                    Color camCol = state.Sensors.CamActive ? Color.FromArgb(255, 48, 209, 88) : Color.FromArgb(255, 56, 200, 244);
+                    r.FillCircle(dotX, cy, 3.8f, camCol);
+                    dotX -= 11.0f;
+                }
+                if (state.Sensors.MicActive)
+                {
+                    Color micDot = state.GlobalMicMuted ? Color.FromArgb(255, 255, 69, 58) : Color.FromArgb(255, 255, 159, 10);
+                    r.FillCircle(dotX, cy, 3.8f, micDot);
+                    dotX -= 11.0f;
+                }
+                if (FileMagicService.IsKeepAwakeActive)
+                {
+                    r.FillCircle(dotX, cy, 3.6f, Color.FromArgb(255, 255, 214, 10));
+                }
             }
 
             // 6. Right side: ALWAYS the four-column visualizer.
@@ -1617,7 +1630,7 @@ namespace OpenPixel.UI
             bool showMicDot = state.Sensors.MicActive && (rightCursor - leftEdge) > 160.0f;
             if (showMicDot)
             {
-                Color micDotCol = state.GlobalMicMuted ? Color.FromArgb(255, 255, 69, 58) : Color.FromArgb(255, 48, 209, 88);
+                Color micDotCol = state.GlobalMicMuted ? Color.FromArgb(255, 255, 69, 58) : Color.FromArgb(255, 255, 159, 10);
                 var micDotRect = new RectangleF(leftEdge, barY + 4.0f, 22.0f, 24.0f);
                 r.FillCircle(micDotRect.X + 11.0f, micDotRect.Y + 12.0f, 4.6f, micDotCol);
                 r.DrawCircle(micDotRect.X + 11.0f, micDotRect.Y + 12.0f, 4.6f, Color.FromArgb(90, 255, 255, 255), 0.8f);
@@ -2902,6 +2915,13 @@ namespace OpenPixel.UI
                                     var saveItem = f;
                                     r.AddHitRegion($"shelf-save-{i}", saveRect, () => WindowsSystemHooks.SaveShelfFileCopy(state, saveItem));
                                 }
+
+                                var magicRect = new RectangleF(tile.Right - 16.0f, tile.Bottom - 16.0f, 18.0f, 18.0f);
+                                r.FillCircle(magicRect.X + 9.0f, magicRect.Y + 9.0f, 8.5f, Color.FromArgb(230, 32, 36, 46));
+                                r.DrawTextStr("\u2726", magicRect, 9.6f, true, theme.Accent, hAlign: StringAlignment.Center);
+                                var magicItem = f;
+                                r.AddHitRegion($"shelf-magic-{i}", magicRect, () =>
+                                    FileMagicService.ShowFileMagicPopup(IslandMainForm.ActiveInstance, state, magicItem, Cursor.Position));
                             }
 
                             r.DrawTextStr(MiddleEllipsis(f.DisplayName, 12), new RectangleF(hitRect.X, tile.Bottom + 4.0f, hitRect.Width, 20.0f), 11.4f, false,
@@ -3207,16 +3227,27 @@ namespace OpenPixel.UI
                         if (showChips)
                         {
                             string rawTxt = item.Text ?? "";
-                            string[] chipLbls = { "Plain", "JSON", "Phone", item.IsPinned ? "Unpin" : "Pin" };
+                            string cleanedLinkUrl = "";
+                            bool hasTrackingLink = item.Category == ClipboardCategory.Links &&
+                                                   FileMagicService.TryCleanTrackingUrl(rawTxt, out cleanedLinkUrl);
+                            string[] chipLbls = item.Category == ClipboardCategory.Links
+                                ? new[] { "Plain", hasTrackingLink ? "Clean" : "Copy", "iPhone", item.IsPinned ? "Unpin" : "Pin" }
+                                : new[] { "Plain", "JSON", "Phone", item.IsPinned ? "Unpin" : "Pin" };
                             float chW = (card.Width - 18.0f - 9.0f) / 4.0f;
                             for (int ci = 0; ci < 4; ++ci)
                             {
                                 var cr = new RectangleF(card.X + 9.0f + ci * (chW + 3.0f), card.Bottom - 23.0f, chW, 18.0f);
                                 float sHov = EaseHover(state, $"clip-act-{i}-{ci}", r.IsHovered(cr, state.PointerDipX, state.PointerDipY));
-                                r.FillRoundedRect(cr, 6.0f, Color.FromArgb((int)(34 + 26 * sHov), 255, 255, 255));
-                                r.DrawTextStr(chipLbls[ci], cr, 8.2f, true, ci == 2 ? theme.Accent : theme.TextPrimary, hAlign: StringAlignment.Center);
+                                Color chipBg = (ci == 1 && hasTrackingLink)
+                                    ? Color.FromArgb((int)(52 + 28 * sHov), 48, 209, 88)
+                                    : Color.FromArgb((int)(34 + 26 * sHov), 255, 255, 255);
+                                r.FillRoundedRect(cr, 6.0f, chipBg);
+                                Color chipInk = (ci == 1 && hasTrackingLink) ? Color.FromArgb(255, 118, 255, 156) : (ci == 2 ? theme.Accent : theme.TextPrimary);
+                                r.DrawTextStr(chipLbls[ci], cr, 8.2f, true, chipInk, hAlign: StringAlignment.Center);
                                 int capAction = ci;
                                 ClipboardEntry capEntry = item;
+                                string capCleaned = cleanedLinkUrl;
+                                bool capHasTrack = hasTrackingLink;
                                 r.AddHitRegion($"clip-act-{i}-{ci}", cr, () =>
                                 {
                                     if (capAction == 0) // Plain text
@@ -3224,22 +3255,38 @@ namespace OpenPixel.UI
                                         string plain = System.Text.RegularExpressions.Regex.Replace(rawTxt, @"\s+", " ").Trim();
                                         try { WindowsSystemHooks.SuppressNextClipboardUpdate(600); Clipboard.SetText(plain); } catch { }
                                     }
-                                    else if (capAction == 1) // Format JSON
+                                    else if (capAction == 1) // Clean Tracking URL OR Format JSON
                                     {
-                                        try
+                                        if (capEntry.Category == ClipboardCategory.Links)
                                         {
-                                            using var jdoc = System.Text.Json.JsonDocument.Parse(rawTxt);
-                                            string pretty = System.Text.Json.JsonSerializer.Serialize(jdoc.RootElement, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-                                            WindowsSystemHooks.SuppressNextClipboardUpdate(600);
-                                            Clipboard.SetText(pretty);
-                                            capEntry.Text = pretty;
-                                            capEntry.Preview = pretty.Length > 72 ? pretty.Substring(0, 72) : pretty;
+                                            string urlOut = capHasTrack ? capCleaned : rawTxt.Trim();
+                                            try
+                                            {
+                                                WindowsSystemHooks.SuppressNextClipboardUpdate(600);
+                                                Clipboard.SetText(urlOut);
+                                                capEntry.Text = urlOut;
+                                                capEntry.Preview = urlOut.Length > 72 ? urlOut.Substring(0, 72) : urlOut;
+                                            }
+                                            catch { }
                                         }
-                                        catch { }
+                                        else
+                                        {
+                                            try
+                                            {
+                                                using var jdoc = System.Text.Json.JsonDocument.Parse(rawTxt);
+                                                string pretty = System.Text.Json.JsonSerializer.Serialize(jdoc.RootElement, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                                                WindowsSystemHooks.SuppressNextClipboardUpdate(600);
+                                                Clipboard.SetText(pretty);
+                                                capEntry.Text = pretty;
+                                                capEntry.Preview = pretty.Length > 72 ? pretty.Substring(0, 72) : pretty;
+                                            }
+                                            catch { }
+                                        }
                                     }
-                                    else if (capAction == 2) // Push to Phone
+                                    else if (capAction == 2) // Open / Push to iPhone
                                     {
-                                        WindowsSystemHooks.RecordPhoneClipboardText(state, rawTxt, ConfigManager.GetTickMs());
+                                        string sendTxt = capHasTrack ? capCleaned : rawTxt;
+                                        WindowsSystemHooks.RecordPhoneClipboardText(state, sendTxt, ConfigManager.GetTickMs());
                                         MeniqLinkProtocol.BroadcastSnapshot(state, "clipboard");
                                     }
                                     else // Pin / Unpin
@@ -3920,11 +3967,13 @@ namespace OpenPixel.UI
                         }
                     }
 
-                    // Bottom: 3-segment power mode pill + Easy Snap + Per-App Volume Mixer buttons
+                    // Bottom: 3-segment power mode pill + Keep Awake + Easy Snap + Per-App Volume Mixer buttons
                     float pwrY = bodyTop + pillH + 12.0f;
-                    float mixerBtnW = MeasureButtonWidth(r, state, "Mixer", 10.6f, true, 28.0f, 68.0f, 96.0f);
-                    float snapBtnW = MeasureButtonWidth(r, state, "Snap", 10.6f, true, 28.0f, 66.0f, 92.0f);
-                    float pwrW = bodyW - mixerBtnW - snapBtnW - 14.0f;
+                    string awakeTxt = FileMagicService.KeepAwakeShortLabel;
+                    float awakeBtnW = MeasureButtonWidth(r, state, awakeTxt, 10.2f, true, 24.0f, 68.0f, 92.0f);
+                    float mixerBtnW = MeasureButtonWidth(r, state, "Mixer", 10.2f, true, 24.0f, 62.0f, 88.0f);
+                    float snapBtnW = MeasureButtonWidth(r, state, "Snap", 10.2f, true, 24.0f, 58.0f, 84.0f);
+                    float pwrW = Math.Max(140.0f, bodyW - awakeBtnW - mixerBtnW - snapBtnW - 21.0f);
                     var pwrTrack = new RectangleF(bodyLeft, pwrY, pwrW, 34.0f);
                     r.FillRoundedRect(pwrTrack, 17, Color.FromArgb(22, 255, 255, 255));
                     string[] pwrModes = { "Battery", "Balanced", "Perf" };
@@ -3934,18 +3983,28 @@ namespace OpenPixel.UI
                         var segRect = new RectangleF(bodyLeft + 3.0f + p * segW, pwrY + 3.0f, segW, 28.0f);
                         bool pAct = (state.PowerModeIndex % 3) == p;
                         if (pAct) r.FillRoundedRect(segRect, 14, theme.Accent);
-                        r.DrawTextStr(pwrModes[p], segRect, 10.8f, true,
+                        r.DrawTextStr(pwrModes[p], segRect, 10.2f, true,
                             pAct ? ThemeSpec.AdaptiveInkForBackground(theme.Accent) : theme.TextMuted, hAlign: StringAlignment.Center);
                         int capP = p;
                         r.AddHitRegion($"c-pwr-{p}", segRect, () => WindowsSystemHooks.SetPowerMode(state, capP));
                     }
 
-                    var snapBtn = new RectangleF(bodyLeft + pwrW + 7.0f, pwrY, snapBtnW, 34.0f);
+                    var awakeBtn = new RectangleF(bodyLeft + pwrW + 7.0f, pwrY, awakeBtnW, 34.0f);
+                    float aHov = EaseHover(state, "c-awake-tog", r.IsHovered(awakeBtn, state.PointerDipX, state.PointerDipY));
+                    bool awakeOn = FileMagicService.IsKeepAwakeActive;
+                    r.FillRoundedRect(awakeBtn, 17.0f, awakeOn
+                        ? Color.FromArgb((int)(62 + 26 * aHov), 255, 214, 10)
+                        : Color.FromArgb((int)(24 + 22 * aHov), 255, 255, 255));
+                    r.DrawTextStr(awakeTxt, awakeBtn, 10.2f, true,
+                        awakeOn ? Color.FromArgb(255, 255, 232, 130) : theme.TextPrimary, hAlign: StringAlignment.Center);
+                    r.AddHitRegion("c-awake-tog", awakeBtn, () => FileMagicService.CycleKeepAwake(state));
+
+                    var snapBtn = new RectangleF(awakeBtn.Right + 7.0f, pwrY, snapBtnW, 34.0f);
                     float sHov = EaseHover(state, "c-snap-open", r.IsHovered(snapBtn, state.PointerDipX, state.PointerDipY));
                     r.FillRoundedRect(snapBtn, 17.0f, s.EasySnapEnabled
                         ? Color.FromArgb((int)(56 + 26 * sHov), theme.Accent.R, theme.Accent.G, theme.Accent.B)
                         : Color.FromArgb((int)(24 + 22 * sHov), 255, 255, 255));
-                    r.DrawTextStr("Snap", snapBtn, 10.6f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
+                    r.DrawTextStr("Snap", snapBtn, 10.2f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
                     r.AddHitRegion("c-snap-open", snapBtn, () =>
                     {
                         state.ShowControlsEasySnap = true;
