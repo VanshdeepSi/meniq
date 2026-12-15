@@ -813,6 +813,22 @@ namespace OpenPixel
             }
         }
 
+        public void OpenSettingsNow(SettingsCategory? category = null)
+        {
+            if (category.HasValue) _state.ActiveSettingsCat = category.Value;
+            var sw = EnsureSettingsWindow();
+            if (!sw.Visible) sw.ToggleVisibility();
+            else sw.RenderNow();
+            if (sw.IsHandleCreated)
+            {
+                Win32Layered.SetWindowPos(sw.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
+                Win32Layered.SetWindowPos(sw.Handle, new IntPtr(-2), 0, 0, 0, 0, 0x0001 | 0x0002);
+                Win32Layered.SetForegroundWindow(sw.Handle);
+            }
+            sw.BringToFront();
+            sw.Activate();
+        }
+
         public void OpenIslandNow()
         {
             if (WindowsSystemHooks.SuppressExternalSmtcForIdleTest) return;
@@ -1289,18 +1305,30 @@ namespace OpenPixel
                          _state.Settings.GameOverlayMode == GameOverlayMode.SlimStrip && gh < 20.0f);
                     if (!collapsedShape && gw >= 36.0f && gh >= 22.0f)
                     {
-                        // Inset slightly so 8px Win11 DWM corners never poke outside the 22px+ Notch bottom curves
-                        int bx = Bounds.Left + (int)MathF.Round(gl) + 4;
-                        int by = Bounds.Top + (int)MathF.Round(gt) + 1;
-                        int bw = Math.Max(16, (int)MathF.Round(gw) - 8);
-                        int bh = Math.Max(12, (int)MathF.Round(gh) - 6);
+                        float shapeNotch = Math.Clamp(_state.NotchSpring.Value / 100.0f, 0.0f, 1.0f);
+                        bool isNotch = _state.Settings.Edge == EdgePlacement.TopCenter && shapeNotch > 0.5f;
+                        float flarePad = isNotch ? DipMetrics.FlareR : 0.0f;
+                        int bx = Bounds.Left + (int)MathF.Floor(gl - flarePad) + 1;
+                        int by = Bounds.Top + (int)MathF.Floor(gt) + (isNotch ? 0 : 1);
+                        int bw = Math.Max(16, (int)MathF.Ceiling(gw + flarePad * 2.0f) - 2);
+                        int bh = Math.Max(12, (int)MathF.Ceiling(gh) - (isNotch ? 1 : 2));
                         var tightRect = new Rectangle(bx, by, bw, bh);
+                        float localLeft = Math.Max(0.0f, flarePad - 1.0f);
+                        float localTop = isNotch ? 0.0f : 0.0f;
+                        using var localPath = _renderer.CreateIslandOrNotchPath(
+                            localLeft, localTop,
+                            Math.Max(10.0f, gw - 2.0f),
+                            Math.Max(10.0f, gh - 2.0f),
+                            Math.Max(5.0f, gr - 1.0f),
+                            shapeNotch,
+                            _state.Settings.Edge);
                         long sig = ((long)bw & 0xFFFL)
                                  | (((long)bh & 0xFFFL) << 12)
                                  | (((long)Math.Round(gr * 2.0f) & 0xFFL) << 24)
-                                 | ((long)_state.Settings.Edge << 36);
-                        _dwmBacking.SyncBehindRounded(
-                            Handle, tightRect, Math.Max(8.0f, gr - 4.0f),
+                                 | ((long)_state.Settings.Edge << 36)
+                                 | ((isNotch ? 1L : 0L) << 40);
+                        _dwmBacking.SyncBehindPath(
+                            Handle, tightRect, localPath,
                             GetIslandDwmTint(collapsedShape),
                             _state.Settings.HideFromScreenshots, sig);
                     }
@@ -2613,8 +2641,9 @@ namespace OpenPixel
             };
             int failed = 0;
 
-            bool Shot(string name, bool open, PanelId panel, bool playing, bool showLyrics = false)
+            bool Shot(string name, bool open, PanelId panel, bool playing, bool showLyrics = false, IslandShape shapeOverride = IslandShape.Notch)
             {
+                s.Shape = shapeOverride;
                 state.IslandOpen = open;
                 state.ActivePanel = panel;
                 state.PreviousPanel = panel;
@@ -2629,7 +2658,7 @@ namespace OpenPixel
                 state.FadeSpring.Snap(open ? 100.0f : 0.0f);
                 state.CardWidthSpring.Snap(open ? (showLyrics ? 560.0f : DipMetrics.CardW) : DipMetrics.PillW);
                 state.CardHeightSpring.Snap(open ? (ThemeSpec.GetExpandedHeight(panel) + (showLyrics ? 140.0f : 0.0f)) : DipMetrics.PillH);
-                state.NotchSpring.Snap(100.0f);
+                state.NotchSpring.Snap(shapeOverride == IslandShape.Notch ? 100.0f : 0.0f);
 
                 int frameW = showLyrics ? 588 : 520;
                 int frameH = showLyrics ? 344 : 290;
@@ -2649,8 +2678,11 @@ namespace OpenPixel
             if (!Shot("00-music-idle", true, PanelId.Music, false)) ++failed;
             media.HasSession = true;
 
-            if (!Shot("01-pill", false, PanelId.Music, true)) ++failed;
-            if (!Shot("02-music-playing", true, PanelId.Music, true)) ++failed;
+            if (!Shot("01-pill", false, PanelId.Music, true, shapeOverride: IslandShape.Notch)) ++failed;
+            if (!Shot("01b-island-pill", false, PanelId.Music, true, shapeOverride: IslandShape.Island)) ++failed;
+            if (!Shot("02-music-playing", true, PanelId.Music, true, shapeOverride: IslandShape.Notch)) ++failed;
+            if (!Shot("02c-island-open", true, PanelId.Music, true, shapeOverride: IslandShape.Island)) ++failed;
+            s.Shape = IslandShape.Notch;
             media.Lyrics.Clear();
             media.Lyrics.Add(new LyricLine { TimestampSec = 58.0, EndSec = 61.5, Text = "Glass reflections on midnight rain" });
             media.Lyrics.Add(new LyricLine
@@ -2762,6 +2794,9 @@ namespace OpenPixel
                     sw.Show();
                     sw.RenderNow();
                     sw.SaveSnapshotPng(Path.Combine(dir, "21-settings-lyrics.png"));
+                    state.ActiveSettingsCat = SettingsCategory.Appearance;
+                    sw.RenderNow();
+                    sw.SaveSnapshotPng(Path.Combine(dir, "22-settings-appearance.png"));
                     sw.Hide();
                 }
                 state.ActiveSettingsCat = prevCat;
@@ -3313,7 +3348,12 @@ namespace OpenPixel
                                         if (line.StartsWith("URI:", StringComparison.Ordinal))
                                         {
                                             string uri = line.Substring(4);
-                                            DesktopTemplateService.InstallTemplateFromUriAsync(state, uri);
+                                            if (uri.StartsWith("meniq://open-settings", StringComparison.OrdinalIgnoreCase))
+                                                IslandMainForm.InvokeOnUiThread(() => IslandMainForm.ActiveInstance?.OpenSettingsNow());
+                                            else if (uri.StartsWith("meniq://open-appearance", StringComparison.OrdinalIgnoreCase))
+                                                IslandMainForm.InvokeOnUiThread(() => IslandMainForm.ActiveInstance?.OpenSettingsNow(SettingsCategory.Appearance));
+                                            else
+                                                DesktopTemplateService.InstallTemplateFromUriAsync(state, uri);
                                         }
                                         else if (line.StartsWith("CONVERT:", StringComparison.Ordinal))
                                         {

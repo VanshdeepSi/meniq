@@ -196,12 +196,13 @@ namespace OpenPixel.UI
             float recT = Math.Clamp(state.RecSpring.Value / 100.0f, 0.0f, 1.0f);
             float slimT = Math.Clamp(state.SlimIdleSpring.Value / 100.0f, 0.0f, 1.0f);
 
-            // Lock the normal closed notch permanently to the user's configured PillSizePercent
-            // so charging, mic, notifications, lyrics, and other animations never shrink or enlarge it.
-            // Only the slim idle strip over apps (slimT) and the expanded open card (openT) change size.
+            // Display-aware responsive proportions (100% scales proportionally to the active monitor DIP size).
+            DipMetrics.GetTargetDisplayWorkDip(s.MonitorIndex, out float workW, out float workH, out _);
+            DipMetrics.ComputeOptimalBaseline(workW, workH, out float optPillW, out float optPillH, out float optOpenW, out _);
+
             float pillScale = Math.Clamp(s.PillSizePercent / 100.0f, 0.70f, 1.40f);
-            float normalPillW = DipMetrics.PillW * pillScale;
-            float normalPillH = DipMetrics.PillH * pillScale;
+            float normalPillW = Math.Clamp(optPillW * pillScale, 150.0f, Math.Min(workW * 0.65f, canvasW - 24.0f));
+            float normalPillH = Math.Clamp(optPillH * pillScale, 28.0f, 56.0f);
 
             // ONLY the slim idling strip over apps (slimT == 1) uses customizable idle length & width (0% = completely hidden).
             float idleLenFactor = Math.Clamp(s.IdleNotchLengthPercent / 100.0f, 0.0f, 1.5f);
@@ -278,25 +279,43 @@ namespace OpenPixel.UI
             float openSizeScale = Math.Max(
                 s.OpenSizePercent / 100.0f,
                 1.0f + Math.Max(0.0f, s.PillSizePercent / 100.0f - 1.0f) * 0.55f);
-            float cardW = Math.Max(DipMetrics.PillW, state.CardWidthSpring.Value) * openSizeScale * textFit;
-            float cardH = Math.Max(DipMetrics.PillH, state.CardHeightSpring.Value) * openSizeScale * textFit;
+            float dispCardScale = Math.Clamp(optOpenW / 492.0f, 0.90f, 1.28f);
+            float cardW = Math.Max(optPillW, state.CardWidthSpring.Value * dispCardScale) * openSizeScale * textFit;
+            float cardH = Math.Max(optPillH, state.CardHeightSpring.Value) * openSizeScale * textFit;
 
-            outW = pillW + (cardW - pillW) * openT;
-            outH = pillH + (cardH - pillH) * openT;
+            float maxAllowedW = Math.Max(220.0f, Math.Min(workW * 0.78f, canvasW - 28.0f));
+            float maxAllowedH = Math.Max(160.0f, workH * (state.ShowLyricsInIsland ? 0.56f : 0.42f));
 
-            float islandGap = DipMetrics.TopOffsetIsland + s.TopEdgeDistanceDip;
+            outW = Math.Min(pillW + (cardW - pillW) * openT, maxAllowedW);
+            outH = Math.Min(pillH + (cardH - pillH) * openT, maxAllowedH);
+
+            bool isSlimStripActive = slimT > 0.70f && !state.IslandOpen && !state.ToastActive && outH <= 14.5f;
+            float islandGap = Math.Max(9.0f, DipMetrics.TopOffsetIsland + s.TopEdgeDistanceDip);
             float rawTop = (notchT <= 0.5f) ? (islandGap * (1.0f - notchT * 2.0f)) : 0.0f;
-            // Connect flush to the roof (0px) when in the slim idle / maximized / fullscreen strip state
-            outTop = rawTop * (1.0f - slimT);
+            // Island always floats detached 9px+ below top edge in resting & expanded states;
+            // only the ultra-slim <=14px strip over maximized windows hugs top=0.
+            outTop = isSlimStripActive ? rawTop * (1.0f - slimT) : rawTop;
 
             if (s.Edge == EdgePlacement.LeftEdge) outLeft = outTop;
             else if (s.Edge == EdgePlacement.RightEdge) outLeft = canvasW - outW - outTop;
             else outLeft = (canvasW - outW) * 0.5f;
 
             float kRadius = Math.Clamp(state.FadeSpring.Value / 100.0f, 0.0f, 1.0f);
-            float baseRadius = 18.0f + (36.0f - 18.0f) * kRadius;
-            float maxR = slimT > 0.25f ? outH * 0.92f : outH * 0.5f;
-            outRadius = Math.Min(maxR, Math.Max(5.0f, baseRadius * Math.Clamp(s.CornerRadiusScale, 0.15f, 1.0f)));
+            if (notchT <= 0.5f)
+            {
+                // True Floating Dynamic Island: full capsule pill when resting -> smooth continuous squircle when open.
+                float capsuleR = Math.Max(14.0f, outH * 0.5f);
+                float squircleR = Math.Min(28.0f, outH * 0.36f);
+                float baseRadius = capsuleR + (squircleR - capsuleR) * kRadius;
+                outRadius = Math.Min(outH * 0.5f, Math.Max(5.0f, baseRadius * Math.Clamp(s.CornerRadiusScale, 0.25f, 1.0f)));
+            }
+            else
+            {
+                // Hardware MacBook Notch: rounded bottom corners (16px resting -> 26px expanded) + outward concave ears at top=0.
+                float baseRadius = 16.0f + (26.0f - 16.0f) * kRadius;
+                float maxR = isSlimStripActive ? outH * 0.85f : outH * 0.5f;
+                outRadius = Math.Min(maxR, Math.Max(5.0f, baseRadius * Math.Clamp(s.CornerRadiusScale, 0.20f, 1.0f)));
+            }
         }
 
         public static void RenderIslandFrame(

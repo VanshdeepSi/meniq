@@ -39,6 +39,8 @@ namespace OpenPixel.UI
         private readonly Action _onOpenIslandPreview;
         private readonly Action _onOpenOnboarding;
         private readonly LiquidGlassRenderer _renderer = new();
+        private readonly DwmGlassBackingForm _dwmBacking = new();
+        private EventHandler _displayChangedHandler;
 
         private bool _langDropdownOpen = false;
         private RectangleF _langAnchorRect = RectangleF.Empty;
@@ -306,19 +308,62 @@ namespace OpenPixel.UI
             };
 
             Rectangle work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1366, 768);
+            RefreshUiScaleFromMonitor();
+
+            int w = Math.Min(Math.Max((int)(860 * (_uiScale / UiScaleBase)), 680), (int)(work.Width * 0.90f));
+            int h = Math.Min(Math.Max((int)(620 * (_uiScale / UiScaleBase)), 500), (int)(work.Height * 0.88f));
+            Bounds = new Rectangle(work.Left + (work.Width - w) / 2, work.Top + (work.Height - h) / 2, w, h);
+
+            _displayChangedHandler = (_, _) =>
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        RefreshUiScaleFromMonitor();
+                        _bgCacheBounds = Rectangle.Empty;
+                        _bgCacheSceneEpoch = -1;
+                        if (Visible) RequestRender();
+                    }));
+                }
+                catch { }
+            };
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += _displayChangedHandler;
+        }
+
+        private void RefreshUiScaleFromMonitor()
+        {
             float dpi = 1.0f;
             try
             {
-                using var probe = Graphics.FromHwnd(IntPtr.Zero);
+                using var probe = Graphics.FromHwnd(IsHandleCreated ? Handle : IntPtr.Zero);
                 dpi = Math.Clamp(probe.DpiX / 96.0f, 1.0f, 2.5f);
             }
             catch { }
             _uiScale = Math.Min(UiScaleBase * dpi, 4.0f);
-
-            int w = Math.Min(Math.Max((int)(860 * dpi), 680), (int)(work.Width * 0.90f));
-            int h = Math.Min(Math.Max((int)(620 * dpi), 500), (int)(work.Height * 0.88f));
-            Bounds = new Rectangle(work.Left + (work.Width - w) / 2, work.Top + (work.Height - h) / 2, w, h);
         }
+
+        protected override void OnDpiChanged(DpiChangedEventArgs e)
+        {
+            base.OnDpiChanged(e);
+            RefreshUiScaleFromMonitor();
+            _bgCacheBounds = Rectangle.Empty;
+            _bgCacheSceneEpoch = -1;
+            if (Visible) RequestRender();
+        }
+
+        private bool WantsSettingsHardwareDwmGlass(AppSettings s)
+            => (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic)
+               && !s.DrawWithProcessor
+               && !PowerAndDisplayProfile.IsBatteryLowPowerActive(_state);
+
+        private static uint GetSettingsDwmTint(AppSettings s) => s.Theme switch
+        {
+            SurfaceTheme.CandyGlass => DwmGlassBackingForm.PackAbgr(166, 30, 12, 34),
+            SurfaceTheme.Acrylic    => DwmGlassBackingForm.PackAbgr(182, 14, 17, 24),
+            _                       => DwmGlassBackingForm.PackAbgr(164, 10, 12, 18)
+        };
 
         protected override CreateParams CreateParams
         {
@@ -446,6 +491,7 @@ namespace OpenPixel.UI
             }
             else
             {
+                _dwmBacking.HideBacking();
                 _animTimer.Stop();
                 FlushPendingSave();
                 _bgCacheBitmap?.Dispose();
@@ -929,82 +975,118 @@ namespace OpenPixel.UI
                     ? Color.FromArgb(145, 255, 158, 207)
                     : (theme.IsLight ? Color.FromArgb(255, 210, 210, 214) : Color.FromArgb(255, 34, 34, 38));
                 bool animatingWindow = _swallowing || _windowReveal < 0.99f || _dragModulePid.HasValue;
-                bool useBlurBg = !animatingWindow && (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic);
-                bool activelyScrolling = MathF.Abs(_scrollShown - _scrollTarget) > 0.4f || _draggingTitlebar || _draggingWheel || _draggingValBar || animatingWindow;
-                float effectiveBlur = MathF.Max(16.0f, s.GlassBlurRadius);
-                long bgNow = Environment.TickCount64;
-                bool interactingOrDragging = activelyScrolling || (Control.MouseButtons & MouseButtons.Left) != 0;
-                long curSceneEpoch = SkiaLiquidGlass.SceneEpoch;
-                bool bgCacheValid = _bgCacheBitmap != null &&
-                                    _bgCacheBitmap.Width == Width &&
-                                    _bgCacheBitmap.Height == Height &&
-                                    (_draggingTitlebar || animatingWindow || (_bgCacheBounds == Bounds && _bgCacheSceneEpoch == curSceneEpoch)) &&
-                                    _bgCacheTheme == s.Theme &&
-                                    MathF.Abs(_bgCacheBlur - effectiveBlur) < 0.25f &&
-                                    MathF.Abs(_bgCacheScale - _uiScale) < 0.001f &&
-                                    (!useBlurBg || interactingOrDragging || (bgNow - _bgCacheMs < 6000));
+                bool wantsHwGlass = !animatingWindow && WantsSettingsHardwareDwmGlass(s);
+                bool wantsSoftBlur = !animatingWindow && !wantsHwGlass &&
+                                     (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic);
 
-                if (bgCacheValid)
+                if (wantsHwGlass && IsHandleCreated && Visible)
                 {
-                    var prevState = _renderer.G.Save();
-                    _renderer.G.ResetTransform();
-                    _renderer.G.CompositingMode = CompositingMode.SourceCopy;
-                    _renderer.G.DrawImage(_bgCacheBitmap,
-                        new Rectangle(0, 0, Width, Height),
-                        new Rectangle(0, 0, _bgCacheBitmap.Width, _bgCacheBitmap.Height),
-                        GraphicsUnit.Pixel);
-                    _renderer.G.Restore(prevState);
+                    long sig = ((long)Width & 0xFFFL)
+                             | (((long)Height & 0xFFFL) << 12)
+                             | ((long)MathF.Round(_uiScale * 100.0f) << 24)
+                             | ((long)s.Theme << 36);
+                    _dwmBacking.SyncBehindRounded(Handle, Bounds, 12.0f * _uiScale, GetSettingsDwmTint(s), s.HideFromScreenshots, sig);
+                    _bgCacheBitmap?.Dispose();
+                    _bgCacheBitmap = null;
+
+                    Color veilTint = s.Theme == SurfaceTheme.CandyGlass
+                        ? Color.FromArgb(62, 30, 12, 34)
+                        : (s.Theme == SurfaceTheme.Acrylic ? Color.FromArgb(72, 13, 15, 22) : Color.FromArgb(52, 10, 12, 18));
+                    _renderer.FillRoundedRect(frame, 12, veilTint);
+                    using (var topSheen = new LinearGradientBrush(
+                        new RectangleF(frame.X, frame.Y, frame.Width, Math.Min(64.0f, frame.Height * 0.2f)),
+                        Color.FromArgb(24, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90.0f))
+                    {
+                        using var gp = CreateRoundedPath(frame, 12);
+                        var prev = _renderer.G.Save();
+                        _renderer.G.SetClip(gp, CombineMode.Intersect);
+                        _renderer.G.FillRectangle(topSheen, frame.X, frame.Y, frame.Width, 64.0f);
+                        _renderer.G.Restore(prev);
+                    }
+                    _renderer.DrawRoundedRect(
+                        new RectangleF(frame.X + 1, frame.Y + 1, frame.Width - 2, frame.Height - 2), 11,
+                        Color.FromArgb(28, 255, 255, 255), 1.0f);
+                    _renderer.DrawRoundedRect(frame, 12, outerEdge, 1.0f);
                 }
                 else
                 {
-                    bool drewSettingsBlur = false;
-                    if (useBlurBg)
-                    {
-                        using var gp = CreateRoundedPath(frame, 12);
-                        var blurClipState = _renderer.G.Save();
-                        _renderer.G.SetClip(gp, CombineMode.Replace);
-                        Color blurTint = s.Theme == SurfaceTheme.CandyGlass
-                            ? Color.FromArgb(165, 36, 12, 32)
-                            : (s.Theme == SurfaceTheme.Acrylic ? Color.FromArgb(185, 16, 16, 20) : Color.FromArgb(178, 12, 12, 15));
-                        drewSettingsBlur = _renderer.RenderBlurBackdrop(
-                            Bounds, 0, 0, LW, LH,
-                            effectiveBlur, blurTint);
-                        _renderer.G.Restore(blurClipState);
-                    }
-                    if (!drewSettingsBlur)
-                    {
-                        _renderer.FillRoundedRect(frame, 12, winFill);
-                        if (s.Theme == SurfaceTheme.CandyGlass)
-                        {
-                            using var candyGlow = new LinearGradientBrush(frame,
-                                Color.FromArgb(46, 225, 85, 165), Color.FromArgb(16, 120, 45, 155), LinearGradientMode.ForwardDiagonal);
-                            using var gp = CreateRoundedPath(frame, 12);
-                            _renderer.G.FillPath(candyGlow, gp);
-                        }
-                    }
-                    if (drewSettingsBlur)
-                    {
-                        _renderer.DrawRoundedRect(
-                            new RectangleF(frame.X + 1, frame.Y + 1, frame.Width - 2, frame.Height - 2), 11,
-                            Color.FromArgb(24, 255, 255, 255), 1.0f);
-                    }
-                    _renderer.DrawRoundedRect(frame, 12, outerEdge, 1.0f);
+                    _dwmBacking.HideBacking();
+                    bool activelyScrolling = MathF.Abs(_scrollShown - _scrollTarget) > 0.4f || _draggingTitlebar || _draggingWheel || _draggingValBar || animatingWindow;
+                    float effectiveBlur = MathF.Max(16.0f, s.GlassBlurRadius);
+                    long bgNow = Environment.TickCount64;
+                    bool interactingOrDragging = activelyScrolling || (Control.MouseButtons & MouseButtons.Left) != 0;
+                    long curSceneEpoch = SkiaLiquidGlass.SceneEpoch;
+                    bool bgCacheValid = _bgCacheBitmap != null &&
+                                        _bgCacheBitmap.Width == Width &&
+                                        _bgCacheBitmap.Height == Height &&
+                                        (_draggingTitlebar || animatingWindow || (_bgCacheBounds == Bounds && _bgCacheSceneEpoch == curSceneEpoch)) &&
+                                        _bgCacheTheme == s.Theme &&
+                                        MathF.Abs(_bgCacheBlur - effectiveBlur) < 0.25f &&
+                                        MathF.Abs(_bgCacheScale - _uiScale) < 0.001f &&
+                                        (!wantsSoftBlur || interactingOrDragging || (bgNow - _bgCacheMs < 6000));
 
-                    if (!_swallowing && Width > 4 && Height > 4)
+                    if (bgCacheValid)
                     {
-                        if (_bgCacheBitmap == null || _bgCacheBitmap.Width != Width || _bgCacheBitmap.Height != Height)
+                        var prevState = _renderer.G.Save();
+                        _renderer.G.ResetTransform();
+                        _renderer.G.CompositingMode = CompositingMode.SourceCopy;
+                        _renderer.G.DrawImage(_bgCacheBitmap,
+                            new Rectangle(0, 0, Width, Height),
+                            new Rectangle(0, 0, _bgCacheBitmap.Width, _bgCacheBitmap.Height),
+                            GraphicsUnit.Pixel);
+                        _renderer.G.Restore(prevState);
+                    }
+                    else
+                    {
+                        bool drewSettingsBlur = false;
+                        if (wantsSoftBlur)
                         {
-                            _bgCacheBitmap?.Dispose();
-                            _bgCacheBitmap = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                            using var gp = CreateRoundedPath(frame, 12);
+                            var blurClipState = _renderer.G.Save();
+                            _renderer.G.SetClip(gp, CombineMode.Replace);
+                            Color blurTint = s.Theme == SurfaceTheme.CandyGlass
+                                ? Color.FromArgb(165, 36, 12, 32)
+                                : (s.Theme == SurfaceTheme.Acrylic ? Color.FromArgb(185, 16, 16, 20) : Color.FromArgb(178, 12, 12, 15));
+                            drewSettingsBlur = _renderer.RenderBlurBackdrop(
+                                Bounds, 0, 0, LW, LH,
+                                effectiveBlur, blurTint);
+                            _renderer.G.Restore(blurClipState);
                         }
-                        if (_renderer.CopySurfaceTo(_bgCacheBitmap))
+                        if (!drewSettingsBlur)
                         {
-                            _bgCacheBounds = Bounds;
-                            _bgCacheTheme = s.Theme;
-                            _bgCacheBlur = effectiveBlur;
-                            _bgCacheScale = _uiScale;
-                            _bgCacheMs = bgNow;
-                            _bgCacheSceneEpoch = curSceneEpoch;
+                            _renderer.FillRoundedRect(frame, 12, winFill);
+                            if (s.Theme == SurfaceTheme.CandyGlass)
+                            {
+                                using var candyGlow = new LinearGradientBrush(frame,
+                                    Color.FromArgb(46, 225, 85, 165), Color.FromArgb(16, 120, 45, 155), LinearGradientMode.ForwardDiagonal);
+                                using var gp = CreateRoundedPath(frame, 12);
+                                _renderer.G.FillPath(candyGlow, gp);
+                            }
+                        }
+                        if (drewSettingsBlur)
+                        {
+                            _renderer.DrawRoundedRect(
+                                new RectangleF(frame.X + 1, frame.Y + 1, frame.Width - 2, frame.Height - 2), 11,
+                                Color.FromArgb(24, 255, 255, 255), 1.0f);
+                        }
+                        _renderer.DrawRoundedRect(frame, 12, outerEdge, 1.0f);
+
+                        if (!_swallowing && Width > 4 && Height > 4)
+                        {
+                            if (_bgCacheBitmap == null || _bgCacheBitmap.Width != Width || _bgCacheBitmap.Height != Height)
+                            {
+                                _bgCacheBitmap?.Dispose();
+                                _bgCacheBitmap = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                            }
+                            if (_renderer.CopySurfaceTo(_bgCacheBitmap))
+                            {
+                                _bgCacheBounds = Bounds;
+                                _bgCacheTheme = s.Theme;
+                                _bgCacheBlur = effectiveBlur;
+                                _bgCacheScale = _uiScale;
+                                _bgCacheMs = bgNow;
+                                _bgCacheSceneEpoch = curSceneEpoch;
+                            }
                         }
                     }
                 }
@@ -1245,27 +1327,33 @@ namespace OpenPixel.UI
                 {
                     case SettingsCategory.Appearance:
                     {
+                        DipMetrics.GetTargetDisplayWorkDip(s.MonitorIndex, out float dispW, out float dispH, out _);
+                        DipMetrics.ComputeOptimalBaseline(dispW, dispH, out float optPillW, out _, out float optOpenW, out _);
+
                         Section("APPEARANCE", paneX, ref py, contentTheme);
                         // The card has to measure every row it actually draws.
                         float surfaceH = CardHeight(
-                            SegH, SliderH, SliderH, SliderH, SliderH, SliderH, SegH, HairH,   // shape, sizes, idle length, idle width, font, motion
+                            SegH, SliderH, SliderH, SliderH, SliderH, SliderH, 38.0f, SegH, HairH,   // shape, sizes, idle length, idle width, font, reset, motion
                             22.0f, 46.0f, 82.0f,                           // Surface title, copy, theme pills
                             SliderH, SegH,                                 // glass blur, accent palette
                             24.0f, 38.0f, 78.0f,                           // Font title, copy, font pills
                             SegH, HairH, SliderH);                         // card background, corners
                         Card(py, surfaceH, paneX, paneW, cardBg, hairline);
                         float cy = py + 14.0f;
-                        Segmented("Shape", "Floating island or notch joined to the screen edge", paneX + 16, ref cy, paneW - 32,
+                        Segmented("Shape", "Floating pill or bezel cutout", paneX + 16, ref cy, paneW - 32,
                             new[] { "Island", "Notch" }, (int)s.Shape, "shape", contentTheme, idx =>
                             {
                                 s.Shape = (IslandShape)idx;
                                 _state.NotchSpring.SetTarget(s.Shape == IslandShape.Notch ? 100.0f : 0.0f, s.ReduceMotion);
+                                _state.SnapNextGeometryFrame = true;
                                 NotifyChanged();
                             });
-                        Slider("Size", $"{(int)s.PillSizePercent}%", paneX + 16, ref cy, paneW - 32,
+                        int curPillPx = (int)MathF.Round(optPillW * Math.Clamp(s.PillSizePercent / 100.0f, 0.70f, 1.40f));
+                        int curOpenPx = (int)MathF.Round(optOpenW * Math.Clamp(s.OpenSizePercent / 100.0f, 0.70f, 1.50f));
+                        Slider("Size", $"{(int)s.PillSizePercent}% \u00B7 {curPillPx}px", paneX + 16, ref cy, paneW - 32,
                             (s.PillSizePercent - 70.0f) / 70.0f, "pillsize", contentTheme,
                             n => { s.PillSizePercent = Math.Clamp(70.0f + n * 70.0f, 70.0f, 140.0f); _state.SnapNextGeometryFrame = true; NotifyChanged(); });
-                        Slider("Open size", $"{(int)s.OpenSizePercent}%", paneX + 16, ref cy, paneW - 32,
+                        Slider("Open size", $"{(int)s.OpenSizePercent}% \u00B7 {curOpenPx}px", paneX + 16, ref cy, paneW - 32,
                             (s.OpenSizePercent - 70.0f) / 80.0f, "opensize", contentTheme,
                             n => { s.OpenSizePercent = Math.Clamp(70.0f + n * 80.0f, 70.0f, 150.0f); _state.SnapNextGeometryFrame = true; NotifyChanged(); });
                         string idleLenLabel = s.IdleNotchLengthPercent <= 0.5f ? "Hidden" : $"{(int)Math.Round(s.IdleNotchLengthPercent)}%";
@@ -1279,6 +1367,31 @@ namespace OpenPixel.UI
                         Slider("Font size", $"{(int)Math.Round(s.TextScale * 100.0f)}%", paneX + 16, ref cy, paneW - 32,
                             (s.TextScale - 0.80f) / 0.60f, "textsize", contentTheme,
                             n => { s.TextScale = Math.Clamp(0.80f + n * 0.60f, 0.80f, 1.40f); NotifyChanged(); });
+
+                        // Screen-aware optimal baseline reset action
+                        var optInfoR = new RectangleF(paneX + 16, cy + 5.0f, Math.Max(100.0f, paneW - 220.0f), 26.0f);
+                        _renderer.DrawTextStr($"Tuned for {MathF.Round(dispW)} \u00D7 {MathF.Round(dispH)} DIP screen", optInfoR, 9.2f, false, contentTheme.TextMuted);
+                        var optBtn = new RectangleF(paneX + paneW - 196.0f, cy + 4.0f, 180.0f, 26.0f);
+                        float optHov = GetHover("reset-disp-opt", _renderer.IsHovered(optBtn, _mouseX, _mouseY));
+                        _renderer.FillRoundedRect(optBtn, 9.0f, Color.FromArgb((int)(22 + 24 * optHov), 255, 255, 255));
+                        _renderer.DrawRoundedRect(optBtn, 9.0f, Mix(hairline, theme.Accent, optHov * 0.6f), 1.0f);
+                        _renderer.DrawTextStr("Reset to Optimal for Display", optBtn, 8.8f, true, contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                        if (ControlVisible(optBtn))
+                        {
+                            _renderer.AddHitRegion("reset-display-opt", optBtn, () =>
+                            {
+                                s.PillSizePercent = 100.0f;
+                                s.OpenSizePercent = 100.0f;
+                                s.IdleNotchLengthPercent = 100.0f;
+                                s.IdleNotchWidthPercent = 100.0f;
+                                s.TextScale = 1.0f;
+                                s.CornerRadiusScale = 1.0f;
+                                s.TopEdgeDistanceDip = 0.0f;
+                                _state.SnapNextGeometryFrame = true;
+                                NotifyChanged();
+                            });
+                        }
+                        cy += 38.0f;
                         int motionIndex = s.MotionSpeed switch
                         {
                             MotionSpeed.Quick => 0,
@@ -2842,24 +2955,14 @@ namespace OpenPixel.UI
 
         private void RenderAppearancePreview(float x, float w, float y, ThemeSpec theme, AppSettings settings)
         {
-            // Deep navy-to-violet wallpaper backdrop matching the Settings reference preview
+            // Clean obsidian smoked-glass preview stage (no baked static wallpaper behind transparent glass).
             var banner = new RectangleF(x, y, w, 144.0f);
-            using (var bGrad = new LinearGradientBrush(banner, Color.FromArgb(255, 24, 48, 98), Color.FromArgb(255, 86, 30, 94), 16.0f))
+            using (var bGrad = new LinearGradientBrush(banner, Color.FromArgb(46, 255, 255, 255), Color.FromArgb(14, 255, 255, 255), 90.0f))
             {
-                bGrad.InterpolationColors = new ColorBlend
-                {
-                    Colors = new[]
-                    {
-                        Color.FromArgb(255, 24, 52, 108),
-                        Color.FromArgb(255, 44, 44, 96),
-                        Color.FromArgb(255, 92, 32, 98)
-                    },
-                    Positions = new[] { 0.0f, 0.52f, 1.0f }
-                };
                 using var bPath = _renderer.CreateIslandOrNotchPath(banner.X, banner.Y, banner.Width, banner.Height, 14.0f, 0.0f, EdgePlacement.TopCenter);
                 _renderer.G.FillPath(bGrad, bPath);
             }
-            _renderer.DrawRoundedRect(banner, 14.0f, Color.FromArgb(28, 255, 255, 255), 1.0f);
+            _renderer.DrawRoundedRect(banner, 14.0f, Color.FromArgb(30, 255, 255, 255), 1.0f);
 
             // Smooth spring-interpolated geometry between Resting pill and Open island
             float openT = Math.Clamp(_previewOpenAnim, 0.0f, 1.0f);
@@ -2871,8 +2974,10 @@ namespace OpenPixel.UI
             float hudW = pillW + (openW - pillW) * openT;
             float hudH = pillH + (openH - pillH) * openT;
             float hudX = x + (w - hudW) * 0.5f;
-            float hudY = y + (settings.Shape == IslandShape.Notch ? 0.0f : 7.0f);
-            float rad = Math.Min(hudH * 0.5f, (14.0f + 10.0f * openT) * Math.Clamp(settings.CornerRadiusScale, 0.25f, 1.0f));
+            float hudY = y + (settings.Shape == IslandShape.Notch ? 0.0f : 9.0f);
+            float rad = settings.Shape == IslandShape.Notch
+                ? Math.Min(hudH * 0.5f, (13.0f + 9.0f * openT) * Math.Clamp(settings.CornerRadiusScale, 0.25f, 1.0f))
+                : Math.Min(hudH * 0.5f, (hudH * 0.5f * (1.0f - openT) + 22.0f * openT) * Math.Clamp(settings.CornerRadiusScale, 0.25f, 1.0f));
 
             var hudRect = new RectangleF(hudX, hudY, hudW, hudH);
             float hudHover = GetHover("preview-hud", _renderer.IsHovered(hudRect, _mouseX, _mouseY));
@@ -3023,7 +3128,7 @@ namespace OpenPixel.UI
                 });
             }
 
-            _renderer.DrawTextStr("Live interactive preview — click pill, play, skip, scrub, or change theme.", new RectangleF(x + 12, y + 118, w - 134, 20), 9.6f, false, Color.FromArgb(215, 239, 237, 232));
+            _renderer.DrawTextStr("Interactive preview", new RectangleF(x + 12, y + 118, w - 134, 20), 9.6f, false, Color.FromArgb(215, 239, 237, 232));
             var pillBg = new RectangleF(x + w - 114, y + 115, 104, 23);
             _renderer.FillRoundedRect(pillBg, 11.5f, Color.FromArgb(190, 11, 11, 12));
             var restBtn = new RectangleF(pillBg.X + 2, pillBg.Y + 2, 50, 19);
@@ -3177,7 +3282,7 @@ namespace OpenPixel.UI
                 _renderer.DrawTextStr(sub, new RectangleF(x, subTop, leftW, Math.Max(24.0f, rowH - (subTop - y) - 4.0f)), 9.4f, false, Color.FromArgb(255, 152, 152, 158), noWrap: false);
             }
 
-            float valW = Math.Max(58.0f, 54.0f * UiScale);
+            float valW = (valueText?.Length ?? 0) > 6 ? Math.Max(92.0f, 84.0f * UiScale) : Math.Max(58.0f, 54.0f * UiScale);
             float trackX = x + leftW + 18.0f;
             float trackW = Math.Max(80.0f, w - leftW - valW - 28.0f);
             float trackY = y + rowH * 0.45f;
@@ -3968,7 +4073,7 @@ namespace OpenPixel.UI
             if (!IsRowVisible(y, sH)) { y += sH; return; }
             var row = new RectangleF(x, y, w, sH);
             float hover = GetHover($"sld-{key}", _renderer.IsHovered(row, _mouseX, _mouseY));
-            float valW = Math.Max(58.0f, 54.0f * UiScale);
+            float valW = (value?.Length ?? 0) > 6 ? Math.Max(114.0f, 102.0f * UiScale) : Math.Max(58.0f, 54.0f * UiScale);
             float lblW = Math.Min(182.0f, Math.Max(155.0f, 155.0f * UiScale));
             _renderer.DrawTextStr(label, new RectangleF(x, y + 2, lblW, sH - 4), 11.5f, true, theme.TextPrimary);
             _renderer.DrawTextStr(value, new RectangleF(x + w - valW, y + 2, valW, sH - 4), 10.5f, false, theme.TextMuted, mono: true, hAlign: StringAlignment.Far);
@@ -4387,10 +4492,16 @@ namespace OpenPixel.UI
         {
             if (disposing)
             {
+                if (_displayChangedHandler != null)
+                {
+                    try { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= _displayChangedHandler; } catch { }
+                    _displayChangedHandler = null;
+                }
                 FlushPendingSave();
                 _saveTimer.Dispose();
                 _animTimer.Dispose();
                 _studioSyncTimer.Dispose();
+                _dwmBacking.Dispose();
                 _wheelBitmap?.Dispose();
                 _bgCacheBitmap?.Dispose();
                 try { _widgetPreviewForm?.Dispose(); } catch { }

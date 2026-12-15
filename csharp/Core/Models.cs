@@ -13,9 +13,44 @@ namespace OpenPixel.Core
         public const float CardW = 456.0f;
         public const float CardWTerminal = 640.0f;
         public const float CardWGitHub = 680.0f;
-        public const float FlareR = 12.0f;
-        public const float TopOffsetIsland = 6.0f;
+        public const float FlareR = 14.0f;
+        public const float TopOffsetIsland = 9.0f;
         public const float TopOffsetNotch = 0.0f;
+
+        public static void GetTargetDisplayWorkDip(int monitorIndex, out float workW, out float workH, out float dpiScale)
+        {
+            dpiScale = 1.0f;
+            Rectangle area = new(0, 0, 1366, 768);
+            try
+            {
+                var screens = System.Windows.Forms.Screen.AllScreens;
+                if (screens.Length > 0)
+                {
+                    int idx = Math.Clamp(monitorIndex, 0, screens.Length - 1);
+                    area = screens[idx].Bounds;
+                }
+                else if (System.Windows.Forms.Screen.PrimaryScreen != null)
+                {
+                    area = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                }
+                using var probe = Graphics.FromHwnd(IntPtr.Zero);
+                dpiScale = Math.Clamp(probe.DpiX / 96.0f, 1.0f, 3.0f);
+            }
+            catch { }
+            workW = Math.Clamp(area.Width / dpiScale, 960.0f, 5120.0f);
+            workH = Math.Clamp(area.Height / dpiScale, 540.0f, 2880.0f);
+        }
+
+        public static void ComputeOptimalBaseline(
+            float workW, float workH,
+            out float pillW, out float pillH,
+            out float openW, out float openH)
+        {
+            pillW = Math.Clamp(workW * 0.145f, 198.0f, 320.0f);
+            pillH = Math.Clamp(workH * 0.044f, 34.0f, 44.0f);
+            openW = Math.Clamp(workW * 0.34f, 448.0f, 640.0f);
+            openH = Math.Clamp(workH * 0.24f, 182.0f, 280.0f);
+        }
 
         public const float HMusic = 190.0f;
         public const float HChat = 184.0f;

@@ -386,7 +386,8 @@ namespace OpenPixel.Rendering
                 }
                 else
                 {
-                    // Clamp concave flare strictly to <= (height - r) so top ears never collide with bottom corners
+                    // Authentic MacBook Pro hardware notch: outward concave ears welded cleanly to top=0 bezel,
+                    // flat top edge, and rounded bottom corners cleanly bounded inside height.
                     float maxFlare = Math.Max(0.0f, height - r - 0.5f);
                     float flare = Math.Min(DipMetrics.FlareR * ((n - 0.5f) * 2.0f), maxFlare);
                     if (flare > 1.0f)
@@ -396,6 +397,7 @@ namespace OpenPixel.Rendering
                         path.AddArc(left, bottom - d, d, d, 180, -90);
                         path.AddArc(right - d, bottom - d, d, d, 90, -90);
                         path.AddArc(right, top, fd, fd, 180, 90);
+                        path.CloseFigure();
                     }
                     else
                     {
@@ -403,6 +405,7 @@ namespace OpenPixel.Rendering
                         path.AddArc(left, bottom - d, d, d, 180, -90);
                         path.AddArc(right - d, bottom - d, d, d, 90, -90);
                         path.AddLine(right, bottom - r, right, top);
+                        path.CloseFigure();
                     }
                     path.CloseFigure();
                 }
