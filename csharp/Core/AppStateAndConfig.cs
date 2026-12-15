@@ -255,6 +255,15 @@ namespace OpenPixel.Core
         public bool TaskbarPinsMigratedFromWindows { get; set; } = false;
         public List<PinnedTaskbarItemConfig> TaskbarPinnedItems { get; set; } = new();
         public int ProceduralWallpaperTheme { get; set; } = 0; // 0=Off, 1=AuroraSilk, 2=ObsidianMesh, 3=CarbonMinimal, 4=SunsetGrain, 5=DeepOcean, 6=AlbumChameleon
+        public string LiveShaderId { get; set; } = "";
+        public float LiveShaderSpeed { get; set; } = 1.0f;
+        public string LiveShaderAccentA { get; set; } = "#60A5FA";
+        public string LiveShaderAccentB { get; set; } = "#818CF8";
+        public float LiveShaderIntensity { get; set; } = 1.0f;
+        public bool LiveWallpaperPauseWhenCovered { get; set; } = true;
+        public int LiveWallpaperBatteryMode { get; set; } = 0; // 0=30 FPS Smooth, 1=Static Poster on Battery, 2=Pause on Battery Saver Only
+        public bool LiveWallpaperAudioReactive { get; set; } = true;
+        public bool LiveWallpaperMouseReactive { get; set; } = true;
         public string ActiveBuiltInWallpaper { get; set; } = "";
         public string ActiveDesktopTemplateId { get; set; } = "";
         public bool LiveVideoWallpaperEnabled { get; set; } = false;

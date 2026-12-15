@@ -196,6 +196,7 @@ namespace OpenPixel
                 bool hiddenForFs = gameHide && !_state.IslandOpen && !_state.ToastActive;
                 if (changed)
                 {
+                    AuxiliaryWindows.WakeProceduralWallpaperIfNeeded();
                     if (!hiddenForFs && !_state.IslandHidden)
                     {
                         if (!Visible) Show();
@@ -4174,6 +4175,34 @@ namespace OpenPixel
             }
             catch { iosWidgetsOk = false; }
             Check("iOS Widgets Suite & Smart Stack: 8 squircle archetypes, Open-Meteo/BT/WorldClock telemetry & persistence", iosWidgetsOk);
+
+            bool liveShadersOk = false;
+            string shaderErrs = "";
+            try
+            {
+                liveShadersOk = LiveWallpaperShaders.TryValidateAllShaders(out shaderErrs);
+                if (liveShadersOk)
+                {
+                    using var testEng = new LiveWallpaperShaders();
+                    using var surf = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(320, 180, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul));
+                    foreach (var preset in LiveWallpaperShaders.Presets)
+                    {
+                        if (!testEng.Render(surf.Canvas, 320, 180, preset.Id, 1.2f, 0.42f, 0.35f, 0.45f, preset.AccentA, preset.AccentB, 1.0f))
+                        {
+                            liveShadersOk = false;
+                            shaderErrs += $"Render failed: {preset.Id}; ";
+                        }
+                    }
+                    string vid1 = WallpaperService.SaveAsRotatingTempLiveVideo(new byte[2048], "test-loop", ".mp4");
+                    string vid2 = WallpaperService.SaveAsRotatingTempLiveVideo(new byte[2048], "test-loop-2", ".mp4");
+                    WallpaperService.CleanupOldTempLiveVideos(vid2);
+                    bool diskClean = !string.IsNullOrEmpty(vid1) && !File.Exists(vid1) && File.Exists(vid2);
+                    WallpaperService.CleanupOldTempLiveVideos("");
+                    liveShadersOk = liveShadersOk && diskClean;
+                }
+            }
+            catch (Exception ex) { shaderErrs = ex.Message; liveShadersOk = false; }
+            Check($"Live Wallpaper Engine: 10 interactive SkSL shaders compile & render cleanly + zero-bloat rotating video cleanup ({shaderErrs})", liveShadersOk);
 
             WindowsSystemHooks.Shutdown(state);
 

@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using OpenPixel.Core;
@@ -23,18 +24,19 @@ namespace OpenPixel.UI
     }
 
     /// <summary>
-    /// GPU-light procedural live wallpaper powered by 0.5x offscreen Skia/SkSL shaders.
-    /// Automatically pauses to 0 FPS when covered by a maximized/fullscreen window,
-    /// when screen locks, or on battery saver, and sits cleanly on the desktop layer.
+    /// Dual-mode hardware-friendly live shader wallpaper anchored cleanly on DesktopLayer (WorkerW / Progman raised desktop).
+    /// Supports both the 10 flagship interactive SkSL Live Shaders (with u_mouse parallax &amp; u_audioEnergy)
+    /// and the 6 legacy ambient procedural themes.
+    /// Drops strictly to 0% GPU / ~0% CPU when covered by maximized/fullscreen apps, locked, or paused on battery.
     /// </summary>
     public sealed class ProceduralWallpaperForm : Form
     {
         private readonly GlobalAppState _state;
         private readonly LyricsShaderEngine _shaders = new();
+        private readonly LiveWallpaperShaders _liveShaders = new();
         private readonly LyricsStudioSettings _shaderCfg = new() { FluidGradientEnabled = true, FluidSpeed = 0.48f, AudioReactiveIntensity = 0.7f };
-        private readonly System.Windows.Forms.Timer _timer = new() { Interval = 33 };
+        private readonly System.Windows.Forms.Timer _timer = new() { Interval = 16 };
         private readonly Stopwatch _clock = Stopwatch.StartNew();
-        private readonly SKPaint _paint = new() { IsAntialias = true };
 
         private IntPtr _memDc = IntPtr.Zero;
         private IntPtr _hBmp = IntPtr.Zero;
@@ -46,9 +48,24 @@ namespace OpenPixel.UI
         private bool _sessionLocked = false;
         private float _timeAccum = 0.0f;
         private long _lastTickMs = 0;
+        private long _lastOcclusionEpoch = -1;
+        private long _lastOcclusionCheckMs = 0;
+        private bool _cachedOccluded = false;
+        private bool _attachedAsWallpaper = false;
+        private Rectangle _lastAttachedMon = Rectangle.Empty;
+
+        private float _smoothMouseX = 0.5f;
+        private float _smoothMouseY = 0.5f;
+        private float _smoothAudio = 0.0f;
 
         [DllImport("shell32.dll")]
         private static extern int SHQueryUserNotificationState(out int pquns);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
 
         public ProceduralWallpaperForm(GlobalAppState state)
         {
@@ -57,6 +74,7 @@ namespace OpenPixel.UI
             ShowInTaskbar = false;
             TopMost = false;
             StartPosition = FormStartPosition.Manual;
+            SetStyle(ControlStyles.Opaque | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
 
             Rectangle mon = TargetBounds();
             Bounds = mon;
@@ -71,17 +89,45 @@ namespace OpenPixel.UI
             get
             {
                 var cp = base.CreateParams;
-                cp.ExStyle |= 0x00080000 | 0x00000080 | 0x08000000 | 0x00000020; // LAYERED | TOOLWINDOW | NOACTIVATE | TRANSPARENT
+                // Non-layered child surface (BitBlt via _memDc -> Paint) renders reliably
+                // inside BOTH Win10/11 23H2 WorkerW AND Win11 24H2+ raised Progman behind desktop icons.
+                cp.ExStyle |= 0x00000020 | 0x00000080 | 0x08000000; // TRANSPARENT | TOOLWINDOW | NOACTIVATE
                 return cp;
             }
         }
 
         protected override bool ShowWithoutActivation => true;
 
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0084) // WM_NCHITTEST -> HTTRANSPARENT so desktop clicks/icons never hit-block
+            {
+                m.Result = new IntPtr(-1);
+                return;
+            }
+            if (m.Msg == 0x007E || m.Msg == 0x001A)
+            {
+                DesktopLayer.Reset();
+                _attachedAsWallpaper = false;
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs pevent) { }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            BlitBackBufferToHdc(e?.Graphics);
+        }
+
         private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
         {
             if (e.Reason == SessionSwitchReason.SessionLock) _sessionLocked = true;
-            else if (e.Reason == SessionSwitchReason.SessionUnlock) _sessionLocked = false;
+            else if (e.Reason == SessionSwitchReason.SessionUnlock)
+            {
+                _sessionLocked = false;
+                WakeFromPause();
+            }
         }
 
         private static Rectangle TargetBounds() =>
@@ -97,57 +143,153 @@ namespace OpenPixel.UI
             SyncState();
         }
 
-        public void RenderNow() => RenderNow(0.016f);
+        public void WakeFromPause()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            _lastOcclusionEpoch = -1;
+            _cachedOccluded = false;
+            int activeMs = PowerAndDisplayProfile.IsBatteryLowPowerActive(_state) ? 33 : 16;
+            if (_timer.Interval != activeMs) _timer.Interval = activeMs;
+            if (!_timer.Enabled) _timer.Start();
+            try { BeginInvoke(new Action(StepFrame)); } catch { }
+        }
 
         public void SyncState()
         {
             if (IsDisposed) return;
             if (!IsHandleCreated) CreateControl();
             Rectangle mon = TargetBounds();
-            if (Bounds != mon) Bounds = mon;
-            DesktopLayer.Attach(Handle, asWallpaper: false, targetBounds: mon);
-            Win32Layered.SetWindowPos(Handle, new IntPtr(1) /* HWND_BOTTOM */, mon.Left, mon.Top, mon.Width, mon.Height, 0x0010 | 0x0040);
+            if (!_attachedAsWallpaper || mon != _lastAttachedMon)
+            {
+                Bounds = mon;
+                DesktopLayer.Attach(Handle, asWallpaper: true, targetBounds: mon);
+                _attachedAsWallpaper = true;
+                _lastAttachedMon = mon;
+            }
             if (!Visible) Show();
+            _lastOcclusionEpoch = -1;
+            _cachedOccluded = false;
             RenderNow(0.016f);
+        }
+
+        public void RenderNow() => RenderNow(0.016f);
+
+        private bool IsOccludedNow()
+        {
+            if (_sessionLocked || _state.IsFullscreenGameActive) return true;
+            if (SHQueryUserNotificationState(out int q) == 0 && (q == 2 || q == 3 || q == 4))
+                return true;
+            if (!_state.Settings.LiveWallpaperPauseWhenCovered && !_state.Settings.PauseVideoWallpaperWhenCovered)
+                return false;
+
+            long curEpoch = SkiaLiquidGlass.SceneEpoch;
+            long nowMs = Environment.TickCount64;
+            if (curEpoch == _lastOcclusionEpoch && (nowMs - _lastOcclusionCheckMs) < 350)
+                return _cachedOccluded;
+
+            _lastOcclusionEpoch = curEpoch;
+            _lastOcclusionCheckMs = nowMs;
+
+            Rectangle mon = TargetBounds();
+            bool occ = false;
+            IntPtr fg = Win32Layered.GetForegroundWindow();
+            if (fg != IntPtr.Zero && Win32Layered.IsWindow(fg) && Win32Layered.IsWindowVisible(fg) && !IsIconic(fg))
+            {
+                Win32Layered.GetWindowThreadProcessId(fg, out uint fgPid);
+                if (fgPid != 0 && fgPid != (uint)Environment.ProcessId && IsZoomed(fg))
+                    occ = true;
+            }
+            if (!occ)
+                occ = _state.IsForegroundMaximized || WindowsSystemHooks.IsScreenCoveredByAppWindows(mon);
+
+            _cachedOccluded = occ;
+            return occ;
         }
 
         private void StepFrame()
         {
             if (IsDisposed || !IsHandleCreated) { _timer.Stop(); return; }
+            bool hasLiveShader = !string.IsNullOrWhiteSpace(_state.Settings.LiveShaderId);
             int themeId = _state.Settings.ProceduralWallpaperTheme;
-            if (themeId <= 0 || _state.Settings.LiveVideoWallpaperEnabled)
+            if ((!hasLiveShader && themeId <= 0) || _state.Settings.LiveVideoWallpaperEnabled)
             {
                 if (Visible) Hide();
+                DesktopLayer.RestoreStaticWallpaper();
                 return;
             }
 
             bool onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
-            bool covered = _sessionLocked ||
-                           _state.IsFullscreenGameActive ||
-                           WindowsSystemHooks.IsScreenCoveredByAppWindows(Bounds);
-            if (!covered && SHQueryUserNotificationState(out int q) == 0 && (q == 2 || q == 3 || q == 4))
-                covered = true;
+            int batMode = Math.Clamp(_state.Settings.LiveWallpaperBatteryMode, 0, 2);
+            bool batPaused = (batMode == 1 && onBattery) ||
+                             (batMode == 2 && _state.Telemetry.BatterySaverOn) ||
+                             (onBattery && _state.Settings.PauseEffectsOnBattery);
+            bool covered = IsOccludedNow();
 
-            if (covered || (onBattery && _state.Settings.PauseEffectsOnBattery))
+            if (covered || batPaused)
             {
-                if (_timer.Interval != 450) _timer.Interval = 450;
+                // Drop strictly to 0% GPU: hide shader surface so static poster underneath displays cleanly
+                if (Visible)
+                {
+                    Hide();
+                    DesktopLayer.RestoreStaticWallpaper();
+                }
+                if (_timer.Interval != 650) _timer.Interval = 650;
                 return;
             }
 
-            int wantMs = _state.Settings.ReduceMotion ? 250 : (onBattery ? 56 : 33);
+            int wantMs = _state.Settings.ReduceMotion
+                ? 250
+                : (onBattery ? 33 : Math.Clamp((int)MathF.Round(1000.0f / Math.Clamp(_state.CurrentRefreshHz, 60.0f, 144.0f)), 8, 17));
             if (_timer.Interval != wantMs) _timer.Interval = wantMs;
 
             long nowMs = _clock.ElapsedMilliseconds;
-            float dt = _lastTickMs > 0 ? Math.Clamp((nowMs - _lastTickMs) / 1000.0f, 0.01f, 0.1f) : 0.033f;
+            float dt = _lastTickMs > 0 ? Math.Clamp((nowMs - _lastTickMs) / 1000.0f, 0.005f, 0.08f) : 0.016f;
             _lastTickMs = nowMs;
-            _timeAccum += _state.Settings.ReduceMotion ? 0.0f : dt;
 
-            if (!Visible)
+            float speedMult = hasLiveShader ? Math.Clamp(_state.Settings.LiveShaderSpeed, 0.25f, 2.0f) : 1.0f;
+            _timeAccum += _state.Settings.ReduceMotion ? 0.0f : dt * speedMult;
+
+            Rectangle mon = TargetBounds();
+            if (!Visible || !_attachedAsWallpaper || mon != _lastAttachedMon)
             {
-                Show();
-                DesktopLayer.Attach(Handle, asWallpaper: false, targetBounds: Bounds);
-                Win32Layered.SetWindowPos(Handle, new IntPtr(1), Bounds.Left, Bounds.Top, Bounds.Width, Bounds.Height, 0x0010 | 0x0040);
+                Bounds = mon;
+                DesktopLayer.Attach(Handle, asWallpaper: true, targetBounds: mon);
+                _attachedAsWallpaper = true;
+                _lastAttachedMon = mon;
+                if (!Visible) Show();
             }
+
+            // Spring-smooth cursor coordinates asynchronously (zero WH_MOUSE_LL hooks!)
+            if (_state.Settings.LiveWallpaperMouseReactive && hasLiveShader)
+            {
+                Point cur = Cursor.Position;
+                float nx = Math.Clamp((cur.X - mon.Left) / (float)Math.Max(1, mon.Width), 0.0f, 1.0f);
+                float ny = Math.Clamp((cur.Y - mon.Top) / (float)Math.Max(1, mon.Height), 0.0f, 1.0f);
+                float damp = 1.0f - MathF.Exp(-dt * 10.0f);
+                _smoothMouseX += (nx - _smoothMouseX) * damp;
+                _smoothMouseY += (ny - _smoothMouseY) * damp;
+            }
+            else
+            {
+                _smoothMouseX += (0.5f - _smoothMouseX) * 0.1f;
+                _smoothMouseY += (0.5f - _smoothMouseY) * 0.1f;
+            }
+
+            // Smoothly sample live WASAPI bass energy while audio plays; decay to 0 cleanly when paused
+            if (_state.Settings.LiveWallpaperAudioReactive && _state.Media.IsPlaying)
+            {
+                float bass = LoopbackAudioAnalyzer.GetSpectrumSnapshot(null);
+                if (bass <= 0.01f)
+                    bass = 0.18f + 0.14f * MathF.Sin(_timeAccum * 4.2f);
+                float aDamp = 1.0f - MathF.Exp(-dt * 12.0f);
+                _smoothAudio += (Math.Clamp(bass, 0.0f, 1.2f) - _smoothAudio) * aDamp;
+            }
+            else
+            {
+                _smoothAudio *= MathF.Exp(-dt * 8.0f);
+                if (_smoothAudio < 0.005f) _smoothAudio = 0.0f;
+            }
+
             RenderNow(dt);
         }
 
@@ -192,31 +334,58 @@ namespace OpenPixel.UI
                 int h = Math.Clamp(Height, 200, 2160);
                 if (!EnsureSurface(w, h) || _skSurf == null) return;
 
-                var pal = GetThemePalette(_state.Settings.ProceduralWallpaperTheme);
-                float beat = _state.Media.IsPlaying ? 0.15f * MathF.Sin(_timeAccum * 3.1f) + 0.15f : 0.0f;
-                _shaderCfg.FogParticlesIntensity = pal.Fog;
                 SKCanvas c = _skSurf.Canvas;
-                c.Clear(pal.C1);
-                _shaders.DrawBackground(c, w, h, _timeAccum, beat, pal.C1, pal.C2, pal.C3, pal.C4,
-                    _shaderCfg, batterySaverActive: false, transparentBase: false);
+                string shaderId = (_state.Settings.LiveShaderId ?? "").Trim();
+                if (!string.IsNullOrEmpty(shaderId))
+                {
+                    _liveShaders.Render(
+                        c, w, h, shaderId,
+                        _timeAccum,
+                        _smoothMouseX, _smoothMouseY,
+                        _smoothAudio,
+                        _state.Settings.LiveShaderAccentA,
+                        _state.Settings.LiveShaderAccentB,
+                        _state.Settings.LiveShaderIntensity);
+                }
+                else
+                {
+                    var pal = GetThemePalette(_state.Settings.ProceduralWallpaperTheme);
+                    float beat = _state.Media.IsPlaying ? 0.15f * MathF.Sin(_timeAccum * 3.1f) + 0.15f : 0.0f;
+                    _shaderCfg.FogParticlesIntensity = pal.Fog;
+                    c.Clear(pal.C1);
+                    _shaders.DrawBackground(c, w, h, _timeAccum, beat, pal.C1, pal.C2, pal.C3, pal.C4,
+                        _shaderCfg, batterySaverActive: false, transparentBase: false);
+                }
                 c.Flush();
 
-                IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
-                if (screenDc == IntPtr.Zero) return;
-                try
-                {
-                    var size = new Win32Layered.SIZE { cx = w, cy = h };
-                    var src = new Win32Layered.POINT { x = 0, y = 0 };
-                    var dst = new Win32Layered.POINT { x = Left, y = Top };
-                    var blend = new Win32Layered.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
-                    Win32Layered.UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, _memDc, ref src, 0, ref blend, 2);
-                }
-                finally { Win32Layered.ReleaseDC(IntPtr.Zero, screenDc); }
+                BlitBackBufferToHdc(null);
             }
             catch (Exception ex)
             {
                 ConfigManager.LogCrash("ProceduralWallpaperForm.RenderNow", ex);
             }
+        }
+
+        private void BlitBackBufferToHdc(Graphics g)
+        {
+            if (_memDc == IntPtr.Zero || _surfW <= 0 || _surfH <= 0 || !IsHandleCreated) return;
+            if (g != null)
+            {
+                IntPtr hdc = g.GetHdc();
+                try
+                {
+                    Win32Layered.StretchBlt(hdc, 0, 0, _surfW, _surfH, _memDc, 0, 0, _surfW, _surfH, 0x00CC0020);
+                }
+                finally { g.ReleaseHdc(hdc); }
+                return;
+            }
+            IntPtr wndDc = Win32Layered.GetDC(Handle);
+            if (wndDc == IntPtr.Zero) return;
+            try
+            {
+                Win32Layered.StretchBlt(wndDc, 0, 0, _surfW, _surfH, _memDc, 0, 0, _surfW, _surfH, 0x00CC0020);
+            }
+            finally { Win32Layered.ReleaseDC(Handle, wndDc); }
         }
 
         private bool EnsureSurface(int w, int h)
@@ -267,9 +436,10 @@ namespace OpenPixel.UI
                 _timer.Stop();
                 _timer.Dispose();
                 if (IsHandleCreated && Win32Layered.IsWindow(Handle)) DesktopLayer.Detach(Handle);
+                DesktopLayer.RestoreStaticWallpaper();
                 ReleaseDib();
-                _paint.Dispose();
                 _shaders.Dispose();
+                _liveShaders.Dispose();
             }
             base.Dispose(disposing);
         }

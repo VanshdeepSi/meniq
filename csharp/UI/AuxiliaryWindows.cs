@@ -561,6 +561,13 @@ namespace OpenPixel.UI
         private static Process _wallpaperProc;
         private static string _wallpaperProcPath = "";
         private static readonly object _wallpaperLock = new();
+        private static readonly SemaphoreSlim _wallpaperOpGate = new(1, 1);
+
+        public static void WakeProceduralWallpaperIfNeeded()
+        {
+            if (_procWallpaper != null && !_procWallpaper.IsDisposed)
+                _procWallpaper.WakeFromPause();
+        }
 
         public static void UpdateLiveVideoWallpaper(GlobalAppState state)
         {
@@ -649,11 +656,16 @@ namespace OpenPixel.UI
             {
                 try
                 {
-                    if (!proc.HasExited) proc.Kill();
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill();
+                        proc.WaitForExit(800);
+                    }
                     proc.Dispose();
                 }
                 catch { }
             }
+            WallpaperService.CleanupOldTempLiveVideos();
             DesktopLayer.RestoreStaticWallpaper();
             try
             {
@@ -667,10 +679,12 @@ namespace OpenPixel.UI
         public static void UpdateProceduralWallpaper(GlobalAppState state)
         {
             if (state == null) return;
+            _wallpaperOpGate.Wait();
             try
             {
                 int theme = state.Settings.ProceduralWallpaperTheme;
-                bool active = theme > 0 && !state.Settings.LiveVideoWallpaperEnabled;
+                string liveShaderId = (state.Settings.LiveShaderId ?? "").Trim();
+                bool active = (theme > 0 || !string.IsNullOrEmpty(liveShaderId)) && !state.Settings.LiveVideoWallpaperEnabled;
                 if (!active)
                 {
                     if (_procWallpaper != null && !_procWallpaper.IsDisposed)
@@ -678,22 +692,23 @@ namespace OpenPixel.UI
                         try { _procWallpaper.Close(); _procWallpaper.Dispose(); } catch { }
                     }
                     _procWallpaper = null;
+                    DesktopLayer.RestoreStaticWallpaper();
                     return;
                 }
 
                 if (_procWallpaper == null || _procWallpaper.IsDisposed)
                     _procWallpaper = new ProceduralWallpaperForm(state);
                 _procWallpaper.SetTheme((ProceduralWallpaperTheme)Math.Clamp(theme, 0, 6));
-                if (!_procWallpaper.Visible)
-                {
-                    _procWallpaper.Show();
-                    _procWallpaper.EnsureAttached();
-                }
+                _procWallpaper.EnsureAttached();
                 _procWallpaper.RenderNow();
             }
             catch (Exception ex)
             {
                 ConfigManager.LogCrash("UpdateProceduralWallpaper", ex);
+            }
+            finally
+            {
+                _wallpaperOpGate.Release();
             }
         }
 

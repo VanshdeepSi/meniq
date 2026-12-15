@@ -5092,7 +5092,115 @@ namespace OpenPixel.UI
                 }
                 py += 8.0f;
             }
-            Section("BUILT-IN LIVE SHADERS (GPU-LIGHT)", paneX, ref py, contentTheme);
+            Section("LIVE INTERACTIVE SHADERS (10)", paneX, ref py, contentTheme);
+            {
+                float bx = paneX;
+                float rowY = py;
+                const float chipH = 29.0f;
+                const float gap = 8.0f;
+                bool offAct = string.IsNullOrWhiteSpace(s.LiveShaderId) && s.ProceduralWallpaperTheme == 0 && !s.LiveVideoWallpaperEnabled;
+                {
+                    var offRc = new RectangleF(bx, rowY, 58.0f, chipH);
+                    if (IsRowVisible(rowY, chipH))
+                    {
+                        float hov = GetHover("lw-off", _renderer.IsHovered(offRc, _mouseX, _mouseY));
+                        _renderer.FillRoundedRect(offRc, 9.0f, offAct ? contentTheme.Accent : Color.FromArgb((int)(22 + 16 * hov), 255, 255, 255));
+                        _renderer.DrawTextStr("Off", offRc, 9.5f, offAct, offAct ? ThemeSpec.AdaptiveInkForBackground(contentTheme.Accent) : contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                        if (ControlVisible(offRc))
+                        {
+                            _renderer.AddHitRegion("lw-off", offRc, () =>
+                            {
+                                s.LiveShaderId = "";
+                                s.ProceduralWallpaperTheme = 0;
+                                s.LiveVideoWallpaperEnabled = false;
+                                AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
+                                AuxiliaryWindows.UpdateProceduralWallpaper(_state);
+                                NotifyChanged();
+                            });
+                        }
+                    }
+                    bx += 58.0f + gap;
+                }
+                foreach (var lp in LiveWallpaperShaders.Presets)
+                {
+                    bool act = string.Equals(s.LiveShaderId, lp.Id, StringComparison.OrdinalIgnoreCase) && !s.LiveVideoWallpaperEnabled;
+                    float tw = _renderer.MeasureTextWidth(lp.Name, 9.5f, act);
+                    float w = Math.Max(74.0f, tw + 22.0f);
+                    if (bx > paneX + 0.5f && bx + w > paneX + paneW + 0.5f) { bx = paneX; rowY += chipH + 7.0f; }
+                    var rect = new RectangleF(bx, rowY, w, chipH);
+                    if (IsRowVisible(rowY, chipH))
+                    {
+                        float hov = GetHover($"lw-sh-{lp.Id}", _renderer.IsHovered(rect, _mouseX, _mouseY));
+                        _renderer.FillRoundedRect(rect, 9.0f, act ? contentTheme.Accent : Color.FromArgb((int)(22 + 16 * hov), 255, 255, 255));
+                        _renderer.DrawTextStr(lp.Name, rect, 9.5f, act, act ? ThemeSpec.AdaptiveInkForBackground(contentTheme.Accent) : contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                        if (ControlVisible(rect))
+                        {
+                            var capLp = lp;
+                            _renderer.AddHitRegion($"lw-sh-{lp.Id}", rect, () =>
+                            {
+                                s.LiveVideoWallpaperEnabled = false;
+                                s.ProceduralWallpaperTheme = 0;
+                                s.LiveShaderId = capLp.Id;
+                                s.LiveShaderAccentA = capLp.AccentA;
+                                s.LiveShaderAccentB = capLp.AccentB;
+                                s.LiveShaderSpeed = capLp.DefaultSpeed;
+                                s.ActiveBuiltInWallpaper = "";
+                                AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
+                                AuxiliaryWindows.UpdateProceduralWallpaper(_state);
+                                NotifyChanged();
+                            });
+                        }
+                    }
+                    bx += w + gap;
+                }
+                py = rowY + chipH + 12.0f;
+            }
+
+            Section("LIVE WALLPAPER PERFORMANCE", paneX, ref py, contentTheme);
+            ToggleRow("Pause when maximized or fullscreen", "Drops strictly to 0% GPU & ~0% CPU whenever any app covers desktop.", paneX, ref py, paneW,
+                s.LiveWallpaperPauseWhenCovered, "lw-pausecov", contentTheme, () =>
+                {
+                    s.LiveWallpaperPauseWhenCovered = !s.LiveWallpaperPauseWhenCovered;
+                    s.PauseVideoWallpaperWhenCovered = s.LiveWallpaperPauseWhenCovered;
+                    AuxiliaryWindows.WakeProceduralWallpaperIfNeeded();
+                    NotifyChanged();
+                });
+            ToggleRow("Audio-reactive wallpaper pulse", "Subtle energy reaction synced to music playback", paneX, ref py, paneW,
+                s.LiveWallpaperAudioReactive, "lw-audioreact", contentTheme, () => { s.LiveWallpaperAudioReactive = !s.LiveWallpaperAudioReactive; NotifyChanged(); });
+            ToggleRow("Mouse-reactive parallax & ripples", "Zero-hook cursor parallax across desktop", paneX, ref py, paneW,
+                s.LiveWallpaperMouseReactive, "lw-mousereact", contentTheme, () => { s.LiveWallpaperMouseReactive = !s.LiveWallpaperMouseReactive; NotifyChanged(); });
+            FlatSliderRow("Shader animation speed", null, $"{s.LiveShaderSpeed:0.2}x", paneX, ref py, paneW,
+                (Math.Clamp(s.LiveShaderSpeed, 0.25f, 2.0f) - 0.25f) / 1.75f, "lw-speed", contentTheme, n =>
+                {
+                    s.LiveShaderSpeed = Math.Clamp(0.25f + n * 1.75f, 0.25f, 2.0f);
+                    NotifyChanged();
+                });
+            {
+                (int Mode, string Title)[] batOpts = { (0, "30 FPS Smooth"), (1, "Static on Battery"), (2, "Saver Only") };
+                _renderer.DrawTextStr("Battery behavior", new RectangleF(paneX, py + 4, 150, 20), 10.6f, true, contentTheme.TextPrimary);
+                float ox = paneX + paneW - 318.0f;
+                for (int bi = 0; bi < batOpts.Length; ++bi)
+                {
+                    var bo = batOpts[bi];
+                    var bRc = new RectangleF(ox + bi * 106.0f, py, 102.0f, 26.0f);
+                    bool sel = s.LiveWallpaperBatteryMode == bo.Mode;
+                    _renderer.FillRoundedRect(bRc, 12.0f, sel ? contentTheme.Accent : Color.FromArgb(255, 22, 23, 27));
+                    _renderer.DrawTextStr(bo.Title, bRc, 8.6f, sel, sel ? ThemeSpec.AdaptiveInkForBackground(contentTheme.Accent) : contentTheme.TextPrimary, hAlign: StringAlignment.Center);
+                    if (ControlVisible(bRc))
+                    {
+                        int capM = bo.Mode;
+                        _renderer.AddHitRegion($"lw-bat-{bi}", bRc, () =>
+                        {
+                            s.LiveWallpaperBatteryMode = capM;
+                            AuxiliaryWindows.WakeProceduralWallpaperIfNeeded();
+                            NotifyChanged();
+                        });
+                    }
+                }
+                py += 34.0f;
+            }
+
+            Section("BUILT-IN AMBIENT THEMES (LEGACY)", paneX, ref py, contentTheme);
             {
                 (int Id, string Label)[] shaderModes =
                 {

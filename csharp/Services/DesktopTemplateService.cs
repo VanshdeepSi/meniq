@@ -35,11 +35,25 @@ namespace OpenPixel.Services
         public List<int> StackTypes { get; set; } = new();
     }
 
+    public sealed class ShaderUniformSpec
+    {
+        public float Speed { get; set; } = 1.0f;
+        public string AccentA { get; set; } = "#60A5FA";
+        public string AccentB { get; set; } = "#818CF8";
+        public float Intensity { get; set; } = 1.0f;
+        public bool MouseReactive { get; set; } = true;
+        public bool AudioReactive { get; set; } = true;
+    }
+
     public sealed class TemplateWallpaperSpec
     {
         public int ProceduralTheme { get; set; } = 0;
         public string BuiltInWallpaperName { get; set; } = "";
         public string CustomWallpaperPath { get; set; } = "";
+        public string WallpaperType { get; set; } = "static"; // "static" | "shader" | "video"
+        public string ShaderId { get; set; } = "";
+        public ShaderUniformSpec ShaderUniforms { get; set; } = new();
+        public string LiveVideoUrl { get; set; } = "";
     }
 
     public sealed class TemplateNotchSpec
@@ -314,7 +328,18 @@ namespace OpenPixel.Services
                 Wallpaper = new TemplateWallpaperSpec
                 {
                     ProceduralTheme = s.ProceduralWallpaperTheme,
-                    BuiltInWallpaperName = curStaticWp
+                    BuiltInWallpaperName = curStaticWp,
+                    WallpaperType = s.LiveVideoWallpaperEnabled ? "video" : (!string.IsNullOrWhiteSpace(s.LiveShaderId) ? "shader" : "static"),
+                    ShaderId = s.LiveShaderId ?? "",
+                    ShaderUniforms = new ShaderUniformSpec
+                    {
+                        Speed = s.LiveShaderSpeed,
+                        AccentA = s.LiveShaderAccentA,
+                        AccentB = s.LiveShaderAccentB,
+                        Intensity = s.LiveShaderIntensity,
+                        MouseReactive = s.LiveWallpaperMouseReactive,
+                        AudioReactive = s.LiveWallpaperAudioReactive
+                    }
                 },
                 Notch = new TemplateNotchSpec
                 {
@@ -409,20 +434,66 @@ namespace OpenPixel.Services
                         s.TaskbarDockMagnification = spec.Taskbar.DockMagnification;
                     }
 
-                    // 3. Apply Wallpaper (Procedural OR Built-In WebP OR Rotating Temp 4K JPG)
+                    // 3. Apply Wallpaper (Live SkSL Shader OR Looping Video OR Built-In WebP OR Rotating Temp 4K JPG)
                     if (spec.Wallpaper != null)
                     {
-                        if (spec.Wallpaper.ProceduralTheme > 0)
+                        string wType = (spec.Wallpaper.WallpaperType ?? "").Trim().ToLowerInvariant();
+                        bool isVideoMode = wType == "video" || (!string.IsNullOrWhiteSpace(spec.Wallpaper.LiveVideoUrl) && wType != "shader");
+                        bool isShaderMode = !isVideoMode && (wType == "shader" || !string.IsNullOrWhiteSpace(spec.Wallpaper.ShaderId) || spec.Wallpaper.ProceduralTheme > 0);
+
+                        if (isVideoMode && !string.IsNullOrWhiteSpace(spec.Wallpaper.CustomWallpaperPath) && File.Exists(spec.Wallpaper.CustomWallpaperPath))
                         {
-                            s.LiveVideoWallpaperEnabled = false;
-                            s.ProceduralWallpaperTheme = spec.Wallpaper.ProceduralTheme;
+                            // Keep static poster underneath so paused/locked states show zero black flash
+                            if (!Path.GetExtension(spec.Wallpaper.CustomWallpaperPath).Equals(".mp4", StringComparison.OrdinalIgnoreCase) &&
+                                !Path.GetExtension(spec.Wallpaper.CustomWallpaperPath).Equals(".webm", StringComparison.OrdinalIgnoreCase))
+                            {
+                                WallpaperService.ApplyImageFile(state, spec.Wallpaper.CustomWallpaperPath, clearLiveModes: false);
+                            }
+                            string vidPath = File.Exists(spec.Wallpaper.LiveVideoUrl) ? spec.Wallpaper.LiveVideoUrl : spec.Wallpaper.CustomWallpaperPath;
+                            s.ProceduralWallpaperTheme = 0;
+                            s.LiveShaderId = "";
                             s.ActiveBuiltInWallpaper = "";
+                            s.LiveVideoWallpaperPath = vidPath;
+                            s.LiveVideoWallpaperEnabled = true;
+                            AuxiliaryWindows.UpdateProceduralWallpaper(state);
+                            AuxiliaryWindows.UpdateLiveVideoWallpaper(state);
+                        }
+                        else if (isShaderMode)
+                        {
+                            // Set static poster underneath FIRST (never black when occluded or on battery saver)
+                            if (!string.IsNullOrWhiteSpace(spec.Wallpaper.CustomWallpaperPath) && File.Exists(spec.Wallpaper.CustomWallpaperPath))
+                            {
+                                WallpaperService.ApplyImageFile(state, spec.Wallpaper.CustomWallpaperPath, clearLiveModes: false);
+                            }
+                            s.LiveVideoWallpaperEnabled = false;
+                            s.ActiveBuiltInWallpaper = "";
+                            if (!string.IsNullOrWhiteSpace(spec.Wallpaper.ShaderId))
+                            {
+                                string normId = LiveWallpaperShaders.NormalizeId(spec.Wallpaper.ShaderId);
+                                var u = spec.Wallpaper.ShaderUniforms ?? new ShaderUniformSpec();
+                                s.LiveShaderId = normId;
+                                s.ProceduralWallpaperTheme = 0;
+                                s.LiveShaderSpeed = Math.Clamp(u.Speed > 0.05f ? u.Speed : 1.0f, 0.25f, 2.0f);
+                                s.LiveShaderAccentA = string.IsNullOrWhiteSpace(u.AccentA) ? "#60A5FA" : u.AccentA;
+                                s.LiveShaderAccentB = string.IsNullOrWhiteSpace(u.AccentB) ? "#818CF8" : u.AccentB;
+                                s.LiveShaderIntensity = Math.Clamp(u.Intensity > 0.05f ? u.Intensity : 1.0f, 0.35f, 1.8f);
+                                s.LiveWallpaperMouseReactive = u.MouseReactive;
+                                s.LiveWallpaperAudioReactive = u.AudioReactive;
+                            }
+                            else
+                            {
+                                s.LiveShaderId = "";
+                                s.ProceduralWallpaperTheme = spec.Wallpaper.ProceduralTheme;
+                            }
                             AuxiliaryWindows.UpdateLiveVideoWallpaper(state);
                             AuxiliaryWindows.UpdateProceduralWallpaper(state);
                         }
                         else
                         {
+                            s.LiveShaderId = "";
                             s.ProceduralWallpaperTheme = 0;
+                            s.LiveVideoWallpaperEnabled = false;
+                            AuxiliaryWindows.UpdateLiveVideoWallpaper(state);
                             AuxiliaryWindows.UpdateProceduralWallpaper(state);
                             if (!string.IsNullOrWhiteSpace(spec.Wallpaper.BuiltInWallpaperName))
                             {
@@ -690,44 +761,66 @@ namespace OpenPixel.Services
             return await ResolveRemoteWallpaperAndApplyAsync(state, chosen, ct).ConfigureAwait(false);
         }
 
+        private static async System.Threading.Tasks.Task<byte[]> DownloadUrlFromHubCandidatesAsync(string rawRef, string hubRoot, System.Threading.CancellationToken ct, int timeoutSec = 14)
+        {
+            if (string.IsNullOrWhiteSpace(rawRef)) return null;
+            string r = rawRef.Trim();
+            string resolvedUrl = r.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || r.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                ? r
+                : (r.StartsWith("/", StringComparison.Ordinal) ? hubRoot + r : "");
+            if (string.IsNullOrWhiteSpace(resolvedUrl)) return null;
+
+            string[] urls = resolvedUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase)
+                ? new[] { resolvedUrl, resolvedUrl.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase) }
+                : new[] { resolvedUrl };
+            foreach (string u in urls)
+            {
+                try
+                {
+                    using var wpHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(timeoutSec) };
+                    wpHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "meniq/1.0");
+                    byte[] bytes = await wpHttp.GetByteArrayAsync(u, ct).ConfigureAwait(false);
+                    if (bytes != null && bytes.Length > 1024)
+                    {
+                        LogTemplateApply($"Downloaded {bytes.Length} bytes from {u}");
+                        return bytes;
+                    }
+                }
+                catch (Exception ex) { LogTemplateApply($"Download attempt failed ({u}): {ex.Message}"); }
+            }
+            return null;
+        }
+
         private static async System.Threading.Tasks.Task<bool> ResolveRemoteWallpaperAndApplyAsync(GlobalAppState state, DesktopTemplateSpec chosen, System.Threading.CancellationToken ct = default)
         {
             string hubRoot = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
-            if (chosen.Wallpaper != null && chosen.Wallpaper.ProceduralTheme <= 0 && !string.IsNullOrWhiteSpace(chosen.Wallpaper.CustomWallpaperPath))
+            if (chosen.Wallpaper != null && chosen.Wallpaper.ProceduralTheme <= 0)
             {
-                string wpRef = chosen.Wallpaper.CustomWallpaperPath.Trim();
-                string resolvedUrl = wpRef.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || wpRef.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-                    ? wpRef
-                    : (wpRef.StartsWith("/", StringComparison.Ordinal) ? hubRoot + wpRef : "");
-                if (!string.IsNullOrWhiteSpace(resolvedUrl))
+                if (!string.IsNullOrWhiteSpace(chosen.Wallpaper.CustomWallpaperPath) && !File.Exists(chosen.Wallpaper.CustomWallpaperPath))
                 {
-                    string[] wpUrls = resolvedUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase)
-                        ? new[] { resolvedUrl, resolvedUrl.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase) }
-                        : new[] { resolvedUrl };
-                    byte[] downloadedBytes = null;
-                    foreach (string wu in wpUrls)
+                    byte[] posterBytes = await DownloadUrlFromHubCandidatesAsync(chosen.Wallpaper.CustomWallpaperPath, hubRoot, ct, 14).ConfigureAwait(false);
+                    if (posterBytes != null)
                     {
-                        try
-                        {
-                            using var wpHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(14) };
-                            wpHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "meniq/1.0");
-                            byte[] imgBytes = await wpHttp.GetByteArrayAsync(wu, ct).ConfigureAwait(false);
-                            if (imgBytes != null && imgBytes.Length > 1024)
-                            {
-                                downloadedBytes = imgBytes;
-                                LogTemplateApply($"Downloaded {imgBytes.Length} bytes from {wu}");
-                                break;
-                            }
-                        }
-                        catch (Exception ex) { LogTemplateApply($"Download attempt failed ({wu}): {ex.Message}"); }
-                    }
-                    if (downloadedBytes != null)
-                    {
-                        string tempWall = WallpaperService.SaveAsRotatingTempWallpaperJpg(downloadedBytes, chosen.Id);
+                        string tempWall = WallpaperService.SaveAsRotatingTempWallpaperJpg(posterBytes, chosen.Id);
                         if (!string.IsNullOrEmpty(tempWall))
                         {
                             chosen.Wallpaper.CustomWallpaperPath = tempWall;
                             LogTemplateApply($"Prepared unique rotating temp wallpaper: {tempWall}");
+                        }
+                    }
+                }
+                string vidRef = chosen.Wallpaper.LiveVideoUrl ?? "";
+                if (!string.IsNullOrWhiteSpace(vidRef) && !File.Exists(vidRef))
+                {
+                    byte[] vidBytes = await DownloadUrlFromHubCandidatesAsync(vidRef, hubRoot, ct, 30).ConfigureAwait(false);
+                    if (vidBytes != null)
+                    {
+                        string ext = vidRef.Contains(".webm", StringComparison.OrdinalIgnoreCase) ? ".webm" : ".mp4";
+                        string tempVid = WallpaperService.SaveAsRotatingTempLiveVideo(vidBytes, chosen.Id, ext);
+                        if (!string.IsNullOrEmpty(tempVid))
+                        {
+                            chosen.Wallpaper.LiveVideoUrl = tempVid;
+                            LogTemplateApply($"Prepared unique rotating temp live video: {tempVid}");
                         }
                     }
                 }
@@ -862,7 +955,7 @@ namespace OpenPixel.Services
                     {
                         using var req = new System.Net.Http.HttpRequestMessage(
                             System.Net.Http.HttpMethod.Get,
-                            $"{sbUrl}/rest/v1/templates?select=id,name,category,tagline,wallpaper_4k_url,layout_blueprint&order=featured.desc,applies_count.desc");
+                            $"{sbUrl}/rest/v1/templates?select=*&order=featured.desc,applies_count.desc");
                         req.Headers.TryAddWithoutValidation("apikey", sbKey);
                         req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {sbKey}");
                         using var resp = await http.SendAsync(req).ConfigureAwait(false);
@@ -882,6 +975,27 @@ namespace OpenPixel.Services
                                     {
                                         spec.Wallpaper ??= new TemplateWallpaperSpec();
                                         spec.Wallpaper.CustomWallpaperPath = w4k;
+                                    }
+                                    if (el.TryGetProperty("wallpaper_type", out var wtEl) && wtEl.ValueKind == JsonValueKind.String)
+                                    {
+                                        spec.Wallpaper ??= new TemplateWallpaperSpec();
+                                        spec.Wallpaper.WallpaperType = wtEl.GetString() ?? "static";
+                                    }
+                                    if (el.TryGetProperty("shader_id", out var shEl) && shEl.ValueKind == JsonValueKind.String)
+                                    {
+                                        spec.Wallpaper ??= new TemplateWallpaperSpec();
+                                        spec.Wallpaper.ShaderId = shEl.GetString() ?? "";
+                                    }
+                                    if (el.TryGetProperty("live_video_url", out var lvEl) && lvEl.ValueKind == JsonValueKind.String)
+                                    {
+                                        spec.Wallpaper ??= new TemplateWallpaperSpec();
+                                        spec.Wallpaper.LiveVideoUrl = lvEl.GetString() ?? "";
+                                    }
+                                    if (el.TryGetProperty("shader_uniforms", out var suEl) && suEl.ValueKind == JsonValueKind.Object)
+                                    {
+                                        spec.Wallpaper ??= new TemplateWallpaperSpec();
+                                        var parsedU = JsonSerializer.Deserialize<ShaderUniformSpec>(suEl.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                                        if (parsedU != null) spec.Wallpaper.ShaderUniforms = parsedU;
                                     }
                                     results.Add(new OnlineHubTemplateEntry
                                     {
@@ -923,6 +1037,17 @@ namespace OpenPixel.Services
                                     {
                                         spec.Wallpaper ??= new TemplateWallpaperSpec();
                                         spec.Wallpaper.CustomWallpaperPath = w4k.StartsWith("/", StringComparison.Ordinal) ? $"{b}{w4k}" : w4k;
+                                    }
+                                    string wType = el.TryGetProperty("wallpaperType", out var wtp) ? wtp.GetString() ?? "" : "";
+                                    string shId = el.TryGetProperty("shaderId", out var shp) ? shp.GetString() ?? "" : "";
+                                    string lvUrl = el.TryGetProperty("liveVideoUrl", out var lvp) ? lvp.GetString() ?? "" : "";
+                                    if (!string.IsNullOrWhiteSpace(wType) || !string.IsNullOrWhiteSpace(shId) || !string.IsNullOrWhiteSpace(lvUrl))
+                                    {
+                                        spec.Wallpaper ??= new TemplateWallpaperSpec();
+                                        if (!string.IsNullOrWhiteSpace(wType)) spec.Wallpaper.WallpaperType = wType;
+                                        if (!string.IsNullOrWhiteSpace(shId)) spec.Wallpaper.ShaderId = shId;
+                                        if (!string.IsNullOrWhiteSpace(lvUrl))
+                                            spec.Wallpaper.LiveVideoUrl = lvUrl.StartsWith("/", StringComparison.Ordinal) ? $"{b}{lvUrl}" : lvUrl;
                                     }
                                     results.Add(new OnlineHubTemplateEntry
                                     {

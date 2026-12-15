@@ -278,6 +278,48 @@ namespace OpenPixel.Services
             catch { return ""; }
         }
 
+        public static string SaveAsRotatingTempLiveVideo(byte[] rawBytes, string templateId, string ext = ".mp4")
+        {
+            if (rawBytes == null || rawBytes.Length < 1024) return "";
+            try
+            {
+                string dir = GetTempWallpaperDir();
+                Directory.CreateDirectory(dir);
+                var cleanSlugSb = new System.Text.StringBuilder();
+                foreach (char c in (templateId ?? "live").ToLowerInvariant())
+                    cleanSlugSb.Append(char.IsLetterOrDigit(c) ? c : '-');
+                string slug = cleanSlugSb.ToString().Trim('-');
+                if (string.IsNullOrEmpty(slug)) slug = "live";
+                string safeExt = string.IsNullOrWhiteSpace(ext) ? ".mp4" : (ext.StartsWith(".") ? ext.ToLowerInvariant() : "." + ext.ToLowerInvariant());
+                if (safeExt != ".mp4" && safeExt != ".webm" && safeExt != ".mov") safeExt = ".mp4";
+
+                string outPath = Path.Combine(dir, $"active_live_{slug}_{DateTime.UtcNow.Ticks}{safeExt}");
+                File.WriteAllBytes(outPath, rawBytes);
+                return File.Exists(outPath) ? outPath : "";
+            }
+            catch { return ""; }
+        }
+
+        public static void CleanupOldTempLiveVideos(string keepFilePath = "")
+        {
+            try
+            {
+                string dir = GetTempWallpaperDir();
+                if (!Directory.Exists(dir)) return;
+                string keepNorm = string.IsNullOrWhiteSpace(keepFilePath) ? "" : Path.GetFullPath(keepFilePath);
+                foreach (string f in Directory.GetFiles(dir, "active_live_*.*"))
+                {
+                    try
+                    {
+                        if (!string.Equals(Path.GetFullPath(f), keepNorm, StringComparison.OrdinalIgnoreCase))
+                            File.Delete(f);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
         public static void CleanupOldTempWallpapers(string keepFilePath)
         {
             try
@@ -298,7 +340,7 @@ namespace OpenPixel.Services
             catch { }
         }
 
-        public static bool ApplyImageFile(GlobalAppState state, string imagePath, int targetMonitor = -1)
+        public static bool ApplyImageFile(GlobalAppState state, string imagePath, int targetMonitor = -1, bool clearLiveModes = true)
         {
             if (state == null || string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath)) return false;
             try
@@ -335,16 +377,28 @@ namespace OpenPixel.Services
                 // Delete all prior temp active_wall_* files so local disk stays spotless (zero buildup!)
                 CleanupOldTempWallpapers(resolved);
 
-                lock (state.SyncRoot)
+                if (clearLiveModes)
                 {
-                    state.Settings.LiveVideoWallpaperEnabled = false;
-                    state.Settings.ProceduralWallpaperTheme = 0;
-                    state.Settings.WallpaperLastChangeMs = ConfigManager.GetTickMs();
-                    state.WallpaperError = "";
+                    lock (state.SyncRoot)
+                    {
+                        state.Settings.LiveVideoWallpaperEnabled = false;
+                        state.Settings.ProceduralWallpaperTheme = 0;
+                        state.Settings.LiveShaderId = "";
+                        state.Settings.WallpaperLastChangeMs = ConfigManager.GetTickMs();
+                        state.WallpaperError = "";
+                    }
+                    ConfigManager.SaveAtomic(state);
+                    try { AuxiliaryWindows.UpdateLiveVideoWallpaper(state); } catch { }
+                    try { AuxiliaryWindows.UpdateProceduralWallpaper(state); } catch { }
                 }
-                ConfigManager.SaveAtomic(state);
-                try { AuxiliaryWindows.UpdateLiveVideoWallpaper(state); } catch { }
-                try { AuxiliaryWindows.UpdateProceduralWallpaper(state); } catch { }
+                else
+                {
+                    lock (state.SyncRoot)
+                    {
+                        state.Settings.WallpaperLastChangeMs = ConfigManager.GetTickMs();
+                        state.WallpaperError = "";
+                    }
+                }
                 SkiaLiquidGlass.InvalidateWallpaperCache();
                 try { AuxiliaryWindows.SyncWallpaperChangeIfNeeded(state, force: true); } catch { }
                 WindowsSystemHooks.RequestUiWake();
