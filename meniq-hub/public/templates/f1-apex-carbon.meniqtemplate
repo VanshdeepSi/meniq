@@ -1,0 +1,59 @@
+{
+  "Id": "f1-apex-carbon",
+  "Name": "F1 Night Apex",
+  "Description": "F1 night telemetry HUD setup with carbon monospace rings, dark smoked notch, and Retro Synthwave lyrics.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/f1-apex-carbon-4k.jpg"
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 4,
+    "GlassBlurRadius": 16,
+    "AccentColorArgb": -1096636,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 9,
+      "NormX": 0.04,
+      "NormY": 0.07,
+      "ScalePercent": 96,
+      "StyleMode": 0,
+      "OpacityPercent": 92,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 16,
+      "CustomAccentArgb": 0
+    },
+    {
+      "Type": 20,
+      "NormX": 0.76,
+      "NormY": 0.07,
+      "ScalePercent": 108,
+      "StyleMode": 3,
+      "OpacityPercent": 98,
+      "GlassBlurOverride": 0,
+      "CornerRadiusDip": 16,
+      "CustomAccentArgb": 0
+    }
+  ],
+  "Lyrics": {
+    "Preset": 3,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.28,
+    "NormY": 0.79,
+    "NormW": 0.44,
+    "NormH": 0.11,
+    "ShowTranslation": false,
+    "ShowRomanization": false
+  }
+}

@@ -1,21 +1,26 @@
 export type HubCategory =
-  | 'Discover'
-  | 'Space & Cosmos'
-  | 'Sports & Matchday'
-  | 'Monuments & Heritage'
-  | 'Epic Landscapes'
+  | 'All'
+  | 'Football'
+  | 'Sports & Speed'
+  | 'Cosmos'
+  | 'Heritage'
+  | 'Landscapes'
   | 'Template Builder'
   | 'How to Install';
 
 export type WidgetKindId = 0 | 3 | 4 | 8 | 9 | 14 | 20 | 21 | 22;
 
 export type ClockVisualVariant =
+  | 'messi-editorial'
+  | 'barca-blaugrana'
+  | 'cr7-nocturne'
+  | 'neymar-joga'
+  | 'scoreboard-mono'
+  | 'pit-telemetry'
+  | 'court-clutch'
   | 'orbital-corner'
   | 'horizon-wide'
   | 'nebula-moon'
-  | 'scoreboard-mono'
-  | 'poster-sky'
-  | 'pit-telemetry'
   | 'serif-heritage'
   | 'gold-serif'
   | 'vermilion-zen'
@@ -84,12 +89,14 @@ export interface DesktopTemplateSpec {
 export interface HubTemplateItem {
   id: string;
   name: string;
-  category: Exclude<HubCategory, 'Discover' | 'Template Builder' | 'How to Install'>;
+  category: Exclude<HubCategory, 'All' | 'Template Builder' | 'How to Install'>;
   tagline: string;
   credit: string;
   creditUrl: string;
   wallpaperPreview: string;
+  wallpaper4k: string;
   accentHex: string;
+  secondaryHex?: string;
   surfaceMode: 'dark' | 'light';
   fontFamily: string;
   clockVariant: ClockVisualVariant;

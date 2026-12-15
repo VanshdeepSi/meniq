@@ -1,0 +1,59 @@
+{
+  "Id": "iceland-aurora-4k",
+  "Name": "Icelandic Aurora",
+  "Description": "Emerald aurora sky left pure in center with corner Nordic clock and focus pill.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/iceland-aurora-4k-4k.jpg"
+  },
+  "Notch": {
+    "Shape": 0,
+    "Theme": 0,
+    "GlassBlurRadius": 22,
+    "AccentColorArgb": -12654454,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 8,
+      "NormX": 0.04,
+      "NormY": 0.07,
+      "ScalePercent": 94,
+      "StyleMode": 0,
+      "OpacityPercent": 84,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": 0
+    },
+    {
+      "Type": 0,
+      "NormX": 0.72,
+      "NormY": 0.69,
+      "ScalePercent": 106,
+      "StyleMode": 3,
+      "OpacityPercent": 95,
+      "GlassBlurOverride": 0,
+      "CornerRadiusDip": 18,
+      "CustomAccentArgb": 0
+    }
+  ],
+  "Lyrics": {
+    "Preset": 4,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.04,
+    "NormY": 0.77,
+    "NormW": 0.4,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false
+  }
+}

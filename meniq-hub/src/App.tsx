@@ -1,20 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Download, Eye, Search, Sparkles, Zap } from 'lucide-react';
+import { ArrowRight, Check, Download, Eye, Search, Sparkles, Zap } from 'lucide-react';
 import { HUB_TEMPLATES } from './data/templates';
 import { HubCategory, HubTemplateItem, downloadMeniqTemplate } from './types';
 import { DesktopSimulator } from './components/DesktopSimulator';
 import { TemplateBuilder } from './components/TemplateBuilder';
 import { InstallGuide } from './components/InstallGuide';
+import { MeniqPingResult, applyTemplateToDesktop, pingMeniqDesktop } from './utils/desktopBridge';
 
 const TABS: HubCategory[] = [
-  'Discover',
-  'Space & Cosmos',
-  'Sports & Matchday',
-  'Monuments & Heritage',
-  'Epic Landscapes',
+  'All',
+  'Football',
+  'Sports & Speed',
+  'Cosmos',
+  'Heritage',
+  'Landscapes',
   'Template Builder',
   'How to Install',
+];
+
+const SPOTLIGHT_IDS = [
+  'messi-goat-10',
+  'fc-barcelona-nou',
+  'saturn-cassini-4k',
+  'golden-temple-night-4k',
 ];
 
 function renderUniqueCardComposition(item: HubTemplateItem) {
@@ -25,14 +34,18 @@ function renderUniqueCardComposition(item: HubTemplateItem) {
   const isItalicSerif =
     item.clockVariant.includes('serif') ||
     item.clockVariant.includes('gold') ||
-    item.clockVariant.includes('alpenglow');
+    item.clockVariant.includes('alpenglow') ||
+    item.clockVariant === 'neymar-joga';
   const isCondensed =
-    item.clockVariant === 'scoreboard-mono' || item.clockVariant === 'poster-sky';
+    item.clockVariant === 'messi-editorial' ||
+    item.clockVariant === 'barca-blaugrana' ||
+    item.clockVariant === 'scoreboard-mono' ||
+    item.clockVariant === 'court-clutch';
   const isLight = item.surfaceMode === 'light';
 
   return (
     <>
-      {/* Unique Hero Time Overlay positioned to match that template's exact composition */}
+      {/* Hero Time Overlay positioned to match negative space */}
       <div
         style={{
           left: clockX,
@@ -42,8 +55,8 @@ function renderUniqueCardComposition(item: HubTemplateItem) {
         }}
         className={`pointer-events-none absolute leading-none ${
           isLight
-            ? 'rounded-lg bg-white/75 px-2 py-1 backdrop-blur-md'
-            : 'drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]'
+            ? 'rounded-lg bg-white/78 px-2 py-1 backdrop-blur-md'
+            : 'drop-shadow-[0_2px_12px_rgba(0,0,0,0.92)]'
         }`}
       >
         <div
@@ -51,7 +64,7 @@ function renderUniqueCardComposition(item: HubTemplateItem) {
             isItalicSerif
               ? 'text-lg font-semibold italic'
               : isCondensed
-              ? 'text-xl font-bold tracking-tight'
+              ? 'text-xl font-bold tracking-wide'
               : 'text-base font-semibold tracking-tight'
           }`}
         >
@@ -61,12 +74,16 @@ function renderUniqueCardComposition(item: HubTemplateItem) {
           className="mt-0.5 text-[7px] font-semibold uppercase tracking-[0.18em]"
           style={{ color: isLight ? '#1e40af' : item.accentHex }}
         >
-          {item.clockVariant === 'orbital-corner'
+          {item.clockVariant === 'messi-editorial'
+            ? 'NO. 10 · CAMPEÓN'
+            : item.clockVariant === 'barca-blaugrana'
+            ? 'MÉS QUE UN CLUB'
+            : item.clockVariant === 'cr7-nocturne'
+            ? 'CR7 · NOCTURNE'
+            : item.clockVariant === 'orbital-corner'
             ? 'ORBIT · SATURN'
             : item.clockVariant === 'gold-serif'
             ? 'DUSK · SAROVAR'
-            : item.clockVariant === 'scoreboard-mono'
-            ? 'MATCHDAY XI'
             : item.category}
         </div>
       </div>
@@ -81,21 +98,21 @@ function renderUniqueCardComposition(item: HubTemplateItem) {
           className={`pointer-events-none absolute rounded-lg border px-2 py-1 text-[8px] font-medium backdrop-blur-md ${
             isLight
               ? 'border-black/10 bg-white/75 text-zinc-900'
-              : 'border-white/15 bg-black/55 text-zinc-200'
+              : 'border-white/15 bg-black/58 text-zinc-200'
           }`}
         >
-          {secW.Type === 9 ? 'CPU 14% · RAM 41%' : secW.Type === 21 ? 'Vinyl · M83' : secW.Type === 3 ? 'Clear Sky 14°' : 'Widget'}
+          {secW.Type === 9 ? 'CPU 14% · RAM 41%' : secW.Type === 21 ? 'Vinyl · M83' : secW.Type === 3 ? 'Clear 14°C' : 'Telemetry'}
         </div>
       )}
 
-      {/* Subtle mini lyrics pill silhouette if floating lyrics enabled */}
+      {/* Clean borderless mini lyrics silhouette */}
       {item.spec.Lyrics?.FloatingEnabled && (
         <div
           style={{
             left: `${Math.round(item.spec.Lyrics.NormX * 100)}%`,
             width: `${Math.round(item.spec.Lyrics.NormW * 100)}%`,
           }}
-          className="pointer-events-none absolute bottom-3 truncate rounded-full border border-white/12 bg-black/50 px-2.5 py-0.5 text-center text-[8px] text-white/85 backdrop-blur-md"
+          className="pointer-events-none absolute bottom-3 truncate text-center text-[8px] font-medium text-white/90 drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]"
         >
           Light bends along the obsidian glass
         </div>
@@ -105,15 +122,44 @@ function renderUniqueCardComposition(item: HubTemplateItem) {
 }
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<HubCategory>('Discover');
+  const [activeTab, setActiveTab] = useState<HubCategory>('All');
   const [query, setQuery] = useState('');
   const [simulatedItem, setSimulatedItem] = useState<HubTemplateItem | null>(null);
   const [appliedId, setAppliedId] = useState<string | null>(null);
+  const [desktopConn, setDesktopConn] = useState<MeniqPingResult>({ connected: false, port: 47821 });
+  const [heroIdx, setHeroIdx] = useState(0);
+
+  const spotlights = useMemo(
+    () => SPOTLIGHT_IDS.map((id) => HUB_TEMPLATES.find((t) => t.id === id)).filter((x): x is HubTemplateItem => !!x),
+    [],
+  );
+
+  useEffect(() => {
+    let alive = true;
+    const poll = async () => {
+      const res = await pingMeniqDesktop();
+      if (alive) setDesktopConn(res);
+    };
+    void poll();
+    const pid = window.setInterval(poll, 7000);
+    return () => {
+      alive = false;
+      window.clearInterval(pid);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (spotlights.length <= 1) return;
+    const tid = window.setInterval(() => {
+      setHeroIdx((i) => (i + 1) % spotlights.length);
+    }, 6500);
+    return () => window.clearInterval(tid);
+  }, [spotlights.length]);
 
   const filteredTemplates = useMemo(() => {
     const q = query.trim().toLowerCase();
     return HUB_TEMPLATES.filter((item) => {
-      if (activeTab !== 'Discover' && activeTab !== 'Template Builder' && activeTab !== 'How to Install') {
+      if (activeTab !== 'All' && activeTab !== 'Template Builder' && activeTab !== 'How to Install') {
         if (item.category !== activeTab) return false;
       }
       if (!q) return true;
@@ -126,10 +172,9 @@ export const App: React.FC = () => {
     });
   }, [activeTab, query]);
 
-  const handleDirectApply = (item: HubTemplateItem, e: React.MouseEvent) => {
+  const handleDirectApply = async (item: HubTemplateItem, e: React.MouseEvent) => {
     e.stopPropagation();
-    const absTemplateUrl = `${window.location.origin}${item.templateUrl}`;
-    window.location.href = `meniq://install-template?id=${encodeURIComponent(item.id)}&url=${encodeURIComponent(absTemplateUrl)}`;
+    await applyTemplateToDesktop(item.spec, item.templateUrl);
     setAppliedId(item.id);
     setTimeout(() => setAppliedId(null), 2400);
   };
@@ -139,33 +184,51 @@ export const App: React.FC = () => {
     downloadMeniqTemplate(item.spec, item.id);
   };
 
+  const heroItem = spotlights[heroIdx] || HUB_TEMPLATES[0];
+
   return (
     <div className="min-h-screen bg-[#06070A] text-[#F5F7FA]">
-      {/* Top Navigation */}
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#06070A]/82 backdrop-blur-2xl">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3.5">
+      {/* Sticky Obsidian Glass Navigation */}
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#06070A]/84 backdrop-blur-2xl">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3">
           <div className="flex items-center gap-3">
             <img src="/meniq-icon.png" alt="meniq" className="h-8 w-8 rounded-xl border border-white/15 object-cover" />
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold tracking-tight text-white">meniq Hub</span>
-                <span className="text-[11px] font-medium text-[#2BE4EA]">v1.0</span>
+                <span className="text-[11px] font-medium text-[#2BE4EA]">4K Studio</span>
               </div>
-              <p className="text-[11px] text-zinc-400">Real Photography &amp; Custom Windows Desktop Compositions</p>
+              <p className="text-[11px] text-zinc-400">Real 3840×2160 Photography &amp; Bespoke Desktop Compositions</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <div
+              className={`hidden items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium md:inline-flex ${
+                desktopConn.connected
+                  ? 'border-emerald-400/30 bg-emerald-500/12 text-emerald-300'
+                  : 'border-white/10 bg-white/[0.03] text-zinc-400'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  desktopConn.connected ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-zinc-500'
+                }`}
+              />
+              <span>{desktopConn.connected ? `meniq Connected · ${desktopConn.pcName}` : 'Local Desktop Standby'}</span>
+            </div>
+
             <div className="relative hidden sm:block">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
               <input
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search cosmos, stadiums, monuments..."
-                className="w-60 rounded-xl border border-white/10 bg-white/[0.04] py-1.5 pl-8 pr-3 text-xs text-white placeholder-zinc-500 outline-none transition focus:w-68 focus:border-[#2BE4EA]/60"
+                placeholder="Messi, Barca, Saturn, Taj..."
+                className="w-56 rounded-xl border border-white/10 bg-white/[0.04] py-1.5 pl-8 pr-3 text-xs text-white placeholder-zinc-500 outline-none transition focus:w-64 focus:border-[#2BE4EA]/60"
               />
             </div>
+
             <button
               type="button"
               onClick={() => setActiveTab('Template Builder')}
@@ -177,48 +240,79 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-5 py-10">
-        {/* Editorial Hero */}
-        <section className="mb-10 flex flex-col items-start justify-between gap-8 lg:flex-row lg:items-end">
-          <div className="max-w-2xl">
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45 }}
-              className="mb-4 flex items-center gap-3"
-            >
-              <img
-                src="/meniq-icon.png"
-                alt="meniq mark"
-                className="h-12 w-12 rounded-2xl border border-white/15 shadow-[0_0_32px_rgba(43,228,234,0.22)]"
-              />
-              <span className="text-xs font-medium uppercase tracking-[0.22em] text-[#2BE4EA]">
-                Editorial Desktop Library
-              </span>
-            </motion.div>
-            <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl lg:text-[42px] lg:leading-[1.12]">
-              Hand-composed Windows workspaces over real NASA, heritage, and landscape photography.
-            </h1>
-            <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-              Each template pairs full-resolution photography with custom clock typography, negative-space widget coordinates, and synced Lyrics Studio styles. Preview interactively or apply straight to meniq.
-            </p>
-          </div>
+      <main className="mx-auto max-w-7xl px-5 py-8">
+        {/* Featured 4K Spotlight Hero */}
+        {heroItem && activeTab !== 'Template Builder' && activeTab !== 'How to Install' && (
+          <section className="mb-9 overflow-hidden rounded-3xl border border-white/12 bg-[#090B10] shadow-[0_24px_80px_rgba(0,0,0,0.65)]">
+            <div className="grid items-stretch lg:grid-cols-12">
+              <div className="flex flex-col justify-between p-6 sm:p-8 lg:col-span-5">
+                <div>
+                  <div className="mb-3 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-[#2BE4EA]">
+                    <span>Featured 4K Setup</span>
+                    <span className="text-zinc-600">/</span>
+                    <span className="text-zinc-300">{heroItem.category}</span>
+                  </div>
+                  <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl lg:text-4xl">
+                    {heroItem.name}
+                  </h1>
+                  <p className="mt-3 text-sm leading-relaxed text-zinc-400">{heroItem.tagline}</p>
+                </div>
 
-          <div className="flex items-center gap-6 border-l border-white/10 pl-6 text-xs text-zinc-400">
-            <div>
-              <div className="text-xl font-semibold text-white">{HUB_TEMPLATES.length}</div>
-              <div>Real Photo Packs</div>
+                <div className="mt-6 space-y-4">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={(e) => handleDirectApply(heroItem, e)}
+                      className="flex items-center gap-2 rounded-xl bg-[#2BE4EA] px-4 py-2.5 text-xs font-semibold text-[#06070A] shadow-[0_0_24px_rgba(43,228,234,0.3)] transition hover:brightness-110"
+                    >
+                      {appliedId === heroItem.id ? <Check className="h-3.5 w-3.5" /> : <Zap className="h-3.5 w-3.5" />}
+                      <span>{appliedId === heroItem.id ? 'Sent to meniq' : 'Apply Directly'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSimulatedItem(heroItem)}
+                      className="flex items-center gap-1.5 rounded-xl border border-white/14 bg-white/[0.05] px-4 py-2.5 text-xs font-medium text-white transition hover:bg-white/10"
+                    >
+                      <span>Interactive Simulator</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Subtle spotlight dots */}
+                  <div className="flex items-center gap-2">
+                    {spotlights.map((s, idx) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setHeroIdx(idx)}
+                        aria-label={`Spotlight ${s.name}`}
+                        className={`h-1.5 rounded-full transition-all ${
+                          idx === heroIdx ? 'w-7 bg-[#2BE4EA]' : 'w-2 bg-white/20 hover:bg-white/40'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div
+                onClick={() => setSimulatedItem(heroItem)}
+                className="relative aspect-video cursor-pointer overflow-hidden border-t border-white/10 bg-black lg:col-span-7 lg:aspect-auto lg:min-h-[300px] lg:border-l lg:border-t-0"
+              >
+                <img
+                  src={heroItem.wallpaperPreview}
+                  alt={heroItem.name}
+                  className="h-full w-full object-cover transition duration-700 hover:scale-[1.02]"
+                />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#090B10]/50 via-transparent to-black/20" />
+                {renderUniqueCardComposition(heroItem)}
+                <span className="pointer-events-none absolute right-3 top-3 rounded-lg border border-white/15 bg-black/65 px-2.5 py-1 text-[10px] font-semibold tracking-wide text-white backdrop-blur-md">
+                  3840 × 2160 UHD
+                </span>
+              </div>
             </div>
-            <div>
-              <div className="text-xl font-semibold text-white">1080p+</div>
-              <div>Local WebP Assets</div>
-            </div>
-            <div>
-              <div className="text-xl font-semibold text-[#2BE4EA]">meniq://</div>
-              <div>1-Click Install</div>
-            </div>
-          </div>
-        </section>
+          </section>
+        )}
 
         {/* Spring Category Navigation Bar */}
         <nav
@@ -262,7 +356,7 @@ export const App: React.FC = () => {
                 onClick={() => setSimulatedItem(item)}
                 className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0A0C12] transition hover:border-white/25 hover:shadow-[0_20px_50px_rgba(0,0,0,0.65)]"
               >
-                {/* Full-bleed Real Photo Preview with Unique Per-Template Composition */}
+                {/* Edge-to-edge 16:9 Preview with Bespoke Composition */}
                 <div className="relative aspect-video w-full overflow-hidden border-b border-white/10 bg-black">
                   <img
                     src={item.wallpaperPreview}
@@ -272,15 +366,17 @@ export const App: React.FC = () => {
                   />
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0A0C12]/65 via-transparent to-black/15" />
 
-                  {/* Mini Notch Pill */}
-                  <div className="pointer-events-none absolute left-1/2 top-2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-black/70 px-2.5 py-0.5 backdrop-blur-md">
+                  <div className="pointer-events-none absolute left-1/2 top-2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-black/72 px-2.5 py-0.5 backdrop-blur-md">
                     <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: item.accentHex }} />
                     <span className="text-[9px] font-medium text-zinc-200">{item.badgeText}</span>
                   </div>
 
                   {renderUniqueCardComposition(item)}
 
-                  <span className="pointer-events-none absolute right-2.5 top-2 inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black/65 px-2 py-0.5 text-[9px] font-medium text-zinc-100 opacity-0 backdrop-blur-md transition group-hover:opacity-100">
+                  <span className="pointer-events-none absolute right-2.5 top-2 rounded-md border border-white/12 bg-black/65 px-1.5 py-0.5 text-[9px] font-semibold text-zinc-200 backdrop-blur-md group-hover:opacity-0 transition">
+                    4K UHD
+                  </span>
+                  <span className="pointer-events-none absolute right-2.5 top-2 inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black/72 px-2 py-0.5 text-[9px] font-medium text-zinc-100 opacity-0 backdrop-blur-md transition group-hover:opacity-100">
                     <Eye className="h-2.5 w-2.5 text-[#2BE4EA]" />
                     Preview
                   </span>
@@ -303,8 +399,8 @@ export const App: React.FC = () => {
                       onClick={(e) => handleDirectApply(item, e)}
                       className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#2BE4EA] hover:text-[#06070A]"
                     >
-                      <Zap className="h-3.5 w-3.5" />
-                      {appliedId === item.id ? 'Sent to meniq' : 'Apply to meniq'}
+                      {appliedId === item.id ? <Check className="h-3.5 w-3.5" /> : <Zap className="h-3.5 w-3.5" />}
+                      <span>{appliedId === item.id ? 'Applied!' : 'Apply to meniq'}</span>
                     </button>
                     <button
                       type="button"
@@ -328,7 +424,7 @@ export const App: React.FC = () => {
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-6 text-xs text-zinc-500">
           <div className="flex items-center gap-2">
             <Sparkles className="h-3.5 w-3.5 text-[#2BE4EA]" />
-            <span>meniq Hub · Real Photography &amp; Obsidian Liquid Glass Desktop Suite</span>
+            <span>meniq Hub · 3840×2160 UHD Wallpapers &amp; Obsidian Liquid Glass Desktop Suite</span>
           </div>
           <div>
             Space imagery via{' '}
@@ -340,12 +436,12 @@ export const App: React.FC = () => {
             >
               NASA/JPL/ESA Public Domain
             </a>{' '}
-            &middot; Landmarks &amp; Sports via Wikimedia Commons CC0/CC-BY-SA.
+            &middot; Sports &amp; Landmarks curated in 4K UHD.
           </div>
         </div>
       </footer>
 
-      {/* Live Desktop Simulator Modal */}
+      {/* Proportional Live Desktop Simulator Modal */}
       <AnimatePresence>
         {simulatedItem && <DesktopSimulator item={simulatedItem} onClose={() => setSimulatedItem(null)} />}
       </AnimatePresence>

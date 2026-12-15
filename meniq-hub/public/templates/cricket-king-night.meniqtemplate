@@ -1,0 +1,59 @@
+{
+  "Id": "cricket-king-night",
+  "Name": "Floodlit Cricket · Test Night",
+  "Description": "Night floodlit cricket 4K frame with condensed scoreboard typography, weather sky card, and crisp cyan rim.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/cricket-king-night-4k.jpg"
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 0,
+    "GlassBlurRadius": 20,
+    "AccentColorArgb": -13058568,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 20,
+      "NormX": 0.04,
+      "NormY": 0.07,
+      "ScalePercent": 112,
+      "StyleMode": 3,
+      "OpacityPercent": 100,
+      "GlassBlurOverride": 0,
+      "CornerRadiusDip": 18,
+      "CustomAccentArgb": 0
+    },
+    {
+      "Type": 3,
+      "NormX": 0.78,
+      "NormY": 0.08,
+      "ScalePercent": 94,
+      "StyleMode": 0,
+      "OpacityPercent": 90,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 18,
+      "CustomAccentArgb": 0
+    }
+  ],
+  "Lyrics": {
+    "Preset": 2,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.28,
+    "NormY": 0.78,
+    "NormW": 0.44,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false
+  }
+}

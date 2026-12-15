@@ -1,0 +1,48 @@
+{
+  "Id": "golden-temple-night-4k",
+  "Name": "Harmandir Sahib · Gold",
+  "Description": "Golden Temple night reflection with upper-sky warm gold serif clock and unobstructed sarovar mirror.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/golden-temple-night-4k-4k.jpg"
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 4,
+    "GlassBlurRadius": 20,
+    "AccentColorArgb": -670639,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 0,
+      "NormX": 0.04,
+      "NormY": 0.06,
+      "ScalePercent": 108,
+      "StyleMode": 3,
+      "OpacityPercent": 95,
+      "GlassBlurOverride": 0,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": 0
+    }
+  ],
+  "Lyrics": {
+    "Preset": 2,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.3,
+    "NormY": 0.1,
+    "NormW": 0.4,
+    "NormH": 0.11,
+    "ShowTranslation": false,
+    "ShowRomanization": false
+  }
+}

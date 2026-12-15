@@ -1,0 +1,59 @@
+{
+  "Id": "ronaldo-cr7-legacy",
+  "Name": "Cristiano Ronaldo · CR7",
+  "Description": "CR7 Nocturne 4K portrait frame with luxury serif typography, dark glass corner rings, and Poster Bold lyrics.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/ronaldo-cr7-legacy-4k.jpg"
+  },
+  "Notch": {
+    "Shape": 0,
+    "Theme": 4,
+    "GlassBlurRadius": 18,
+    "AccentColorArgb": -2838729,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 20,
+      "NormX": 0.04,
+      "NormY": 0.08,
+      "ScalePercent": 112,
+      "StyleMode": 3,
+      "OpacityPercent": 98,
+      "GlassBlurOverride": 0,
+      "CornerRadiusDip": 18,
+      "CustomAccentArgb": 0
+    },
+    {
+      "Type": 9,
+      "NormX": 0.78,
+      "NormY": 0.7,
+      "ScalePercent": 92,
+      "StyleMode": 0,
+      "OpacityPercent": 88,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": 0
+    }
+  ],
+  "Lyrics": {
+    "Preset": 5,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.27,
+    "NormY": 0.77,
+    "NormW": 0.46,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false
+  }
+}

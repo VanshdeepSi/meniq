@@ -1,28 +1,559 @@
 {
-  "version": "1.0.0",
+  "version": "2.0.0",
   "items": [
     {
-      "id": "saturn-cassini-orbital",
-      "name": "Cassini Orbital",
-      "category": "Space & Cosmos",
-      "tagline": "Backlit golden Saturn rings framed by ultra-thin orbital typography and deep silver Liquid Glass.",
-      "credit": "NASA/JPL-Caltech/Space Science Institute — Cassini (Public Domain)",
-      "creditUrl": "https://images.nasa.gov/details/PIA17172",
-      "wallpaperPreview": "/wallpapers/saturn-rings.webp",
-      "accentHex": "#E8CFA2",
+      "id": "messi-goat-10",
+      "name": "Lionel Messi · No. 10",
+      "category": "Football",
+      "tagline": "Dramatic dark-lit 4K Messi composition with upper-corner condensed typography, champagne gold rim & Kinetic Editorial lyrics.",
+      "wallpaperPreview": "/wallpapers/messi-goat-10-preview.webp",
+      "wallpaper4k": "/wallpapers/messi-goat-10-4k.jpg",
+      "accentHex": "#EAB308",
+      "secondaryHex": "#38BDF8",
       "surfaceMode": "dark",
-      "fontFamily": "\"Space Grotesk\", sans-serif",
-      "clockVariant": "orbital-corner",
-      "badgeText": "Space Grotesk · Orbital Glass",
+      "fontFamily": "\"Bebas Neue\", \"Oswald\", sans-serif",
+      "clockVariant": "messi-editorial",
+      "badgeText": "Bebas Neue · Championship Gold",
       "spec": {
-        "Id": "saturn-cassini-orbital",
-        "Name": "Cassini Orbital",
-        "Description": "Backlit Saturn rings with corner orbital clock, system telemetry, and floating Apple Liquid Glass lyrics.",
+        "Id": "messi-goat-10",
+        "Name": "Lionel Messi · No. 10",
+        "Description": "Lionel Messi 4K composition with oversized condensed corner time, gold rim accent, and Kinetic Editorial lyrics.",
         "IsBuiltIn": false,
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/saturn-rings.webp"
+          "CustomWallpaperPath": "/wallpapers/messi-goat-10-4k.jpg"
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 20,
+          "AccentColorArgb": -1395960,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 20,
+            "NormX": 0.04,
+            "NormY": 0.08,
+            "ScalePercent": 112,
+            "StyleMode": 3,
+            "OpacityPercent": 98,
+            "GlassBlurOverride": 0,
+            "CornerRadiusDip": 18,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 21,
+            "NormX": 0.77,
+            "NormY": 0.67,
+            "ScalePercent": 92,
+            "StyleMode": 0,
+            "OpacityPercent": 92,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 22,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 2,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.27,
+          "NormY": 0.77,
+          "NormW": 0.46,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      },
+      "credit": "Curated 4K Football Collection — Lionel Messi",
+      "creditUrl": "https://wallhaven.cc/search?q=Lionel+Messi&purity=100",
+      "templateUrl": "/templates/messi-goat-10.meniqtemplate"
+    },
+    {
+      "id": "fc-barcelona-nou",
+      "name": "FC Barcelona · Camp Nou",
+      "category": "Football",
+      "tagline": "Blaugrana night lights framed by split garnet & sapphire Liquid Glass accents and clean telemetry pill.",
+      "wallpaperPreview": "/wallpapers/fc-barcelona-nou-preview.webp",
+      "wallpaper4k": "/wallpapers/fc-barcelona-nou-4k.jpg",
+      "accentHex": "#A50044",
+      "secondaryHex": "#004D98",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Oswald\", sans-serif",
+      "clockVariant": "barca-blaugrana",
+      "badgeText": "Blaugrana · Smoked Glass",
+      "spec": {
+        "Id": "fc-barcelona-nou",
+        "Name": "FC Barcelona · Camp Nou",
+        "Description": "FC Barcelona 4K backdrop with Blaugrana glass rim accents, top-left poster clock, and floating lyrics.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/fc-barcelona-nou-4k.jpg"
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 22,
+          "AccentColorArgb": -5963708,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.04,
+            "NormY": 0.07,
+            "ScalePercent": 108,
+            "StyleMode": 3,
+            "OpacityPercent": 98,
+            "GlassBlurOverride": 0,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 9,
+            "NormX": 0.78,
+            "NormY": 0.08,
+            "ScalePercent": 92,
+            "StyleMode": 0,
+            "OpacityPercent": 90,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 0,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.28,
+          "NormY": 0.78,
+          "NormW": 0.44,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      },
+      "credit": "Curated 4K Club Collection — Camp Nou",
+      "creditUrl": "https://wallhaven.cc/search?q=Camp+Nou&purity=100",
+      "templateUrl": "/templates/fc-barcelona-nou.meniqtemplate"
+    },
+    {
+      "id": "ronaldo-cr7-legacy",
+      "name": "Cristiano Ronaldo · CR7",
+      "category": "Football",
+      "tagline": "High-contrast nocturnal spotlight with Cinzel championship gold display serif and vertical telemetry rings.",
+      "wallpaperPreview": "/wallpapers/ronaldo-cr7-legacy-preview.webp",
+      "wallpaper4k": "/wallpapers/ronaldo-cr7-legacy-4k.jpg",
+      "accentHex": "#D4AF37",
+      "secondaryHex": "#F8FAFC",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Cinzel\", serif",
+      "clockVariant": "cr7-nocturne",
+      "badgeText": "Cinzel Serif · Nocturne Gold",
+      "spec": {
+        "Id": "ronaldo-cr7-legacy",
+        "Name": "Cristiano Ronaldo · CR7",
+        "Description": "CR7 Nocturne 4K portrait frame with luxury serif typography, dark glass corner rings, and Poster Bold lyrics.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/ronaldo-cr7-legacy-4k.jpg"
+        },
+        "Notch": {
+          "Shape": 0,
+          "Theme": 4,
+          "GlassBlurRadius": 18,
+          "AccentColorArgb": -2838729,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 20,
+            "NormX": 0.04,
+            "NormY": 0.08,
+            "ScalePercent": 112,
+            "StyleMode": 3,
+            "OpacityPercent": 98,
+            "GlassBlurOverride": 0,
+            "CornerRadiusDip": 18,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 9,
+            "NormX": 0.78,
+            "NormY": 0.7,
+            "ScalePercent": 92,
+            "StyleMode": 0,
+            "OpacityPercent": 88,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 5,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.27,
+          "NormY": 0.77,
+          "NormW": 0.46,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      },
+      "credit": "Curated 4K Football Collection — Cristiano Ronaldo",
+      "creditUrl": "https://wallhaven.cc/search?q=Cristiano+Ronaldo&purity=100",
+      "templateUrl": "/templates/ronaldo-cr7-legacy.meniqtemplate"
+    },
+    {
+      "id": "neymar-joga-10",
+      "name": "Neymar Jr · Joga Bonito",
+      "category": "Football",
+      "tagline": "Electric emerald-and-gold night atmosphere paired with slanted kinetic typography and refractive cyan rim glow.",
+      "wallpaperPreview": "/wallpapers/neymar-joga-10-preview.webp",
+      "wallpaper4k": "/wallpapers/neymar-joga-10-4k.jpg",
+      "accentHex": "#2BE4EA",
+      "secondaryHex": "#22C55E",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Oswald\", sans-serif",
+      "clockVariant": "neymar-joga",
+      "badgeText": "Kinetic Pop · Neon Canary",
+      "spec": {
+        "Id": "neymar-joga-10",
+        "Name": "Neymar Jr · Joga Bonito",
+        "Description": "Neymar Jr electric 4K setup with bold italic poster clock, sleek Now Playing card, and Kinetic Pop lyrics.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/neymar-joga-10-4k.jpg"
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 20,
+          "AccentColorArgb": -13900566,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 20,
+            "NormX": 0.04,
+            "NormY": 0.08,
+            "ScalePercent": 110,
+            "StyleMode": 3,
+            "OpacityPercent": 98,
+            "GlassBlurOverride": 0,
+            "CornerRadiusDip": 18,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 14,
+            "NormX": 0.74,
+            "NormY": 0.68,
+            "ScalePercent": 94,
+            "StyleMode": 0,
+            "OpacityPercent": 90,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 1,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.25,
+          "NormY": 0.78,
+          "NormW": 0.48,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      },
+      "credit": "Curated 4K Football Collection — Neymar Jr",
+      "creditUrl": "https://wallhaven.cc/search?q=Neymar&purity=100",
+      "templateUrl": "/templates/neymar-joga-10.meniqtemplate"
+    },
+    {
+      "id": "cricket-king-night",
+      "name": "Floodlit Cricket · Test Night",
+      "category": "Sports & Speed",
+      "tagline": "Dramatic night-test floodlight atmosphere with scoreboard mono digits and frosted broadcast stats strip.",
+      "wallpaperPreview": "/wallpapers/cricket-king-night-preview.webp",
+      "wallpaper4k": "/wallpapers/cricket-king-night-4k.jpg",
+      "accentHex": "#38BDF8",
+      "secondaryHex": "#34D399",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Oswald\", sans-serif",
+      "clockVariant": "scoreboard-mono",
+      "badgeText": "Oswald · Broadcast Glass",
+      "spec": {
+        "Id": "cricket-king-night",
+        "Name": "Floodlit Cricket · Test Night",
+        "Description": "Night floodlit cricket 4K frame with condensed scoreboard typography, weather sky card, and crisp cyan rim.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/cricket-king-night-4k.jpg"
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 20,
+          "AccentColorArgb": -13058568,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 20,
+            "NormX": 0.04,
+            "NormY": 0.07,
+            "ScalePercent": 112,
+            "StyleMode": 3,
+            "OpacityPercent": 100,
+            "GlassBlurOverride": 0,
+            "CornerRadiusDip": 18,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 3,
+            "NormX": 0.78,
+            "NormY": 0.08,
+            "ScalePercent": 94,
+            "StyleMode": 0,
+            "OpacityPercent": 90,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 18,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 2,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.28,
+          "NormY": 0.78,
+          "NormW": 0.44,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      },
+      "credit": "Dietmar Rabich / Floodlit Cricket Arena 4K",
+      "creditUrl": "https://commons.wikimedia.org/wiki/File:Melbourne_(AU),_View_from_Eureka_Tower,_Melbourne_Cricket_Ground_--_2019_--_1450.jpg",
+      "templateUrl": "/templates/cricket-king-night.meniqtemplate"
+    },
+    {
+      "id": "f1-apex-carbon",
+      "name": "F1 Night Apex",
+      "category": "Sports & Speed",
+      "tagline": "Carbon asphalt speed trails synced with JetBrains Mono pit-wall telemetry and racing crimson accents.",
+      "wallpaperPreview": "/wallpapers/f1-apex-carbon-preview.webp",
+      "wallpaper4k": "/wallpapers/f1-apex-carbon-4k.jpg",
+      "accentHex": "#EF4444",
+      "secondaryHex": "#F97316",
+      "surfaceMode": "dark",
+      "fontFamily": "\"JetBrains Mono\", monospace",
+      "clockVariant": "pit-telemetry",
+      "badgeText": "Pit Telemetry · JetBrains Mono",
+      "spec": {
+        "Id": "f1-apex-carbon",
+        "Name": "F1 Night Apex",
+        "Description": "F1 night telemetry HUD setup with carbon monospace rings, dark smoked notch, and Retro Synthwave lyrics.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/f1-apex-carbon-4k.jpg"
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 4,
+          "GlassBlurRadius": 16,
+          "AccentColorArgb": -1096636,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 9,
+            "NormX": 0.04,
+            "NormY": 0.07,
+            "ScalePercent": 96,
+            "StyleMode": 0,
+            "OpacityPercent": 92,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 16,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 20,
+            "NormX": 0.76,
+            "NormY": 0.07,
+            "ScalePercent": 108,
+            "StyleMode": 3,
+            "OpacityPercent": 98,
+            "GlassBlurOverride": 0,
+            "CornerRadiusDip": 16,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 3,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.28,
+          "NormY": 0.79,
+          "NormW": 0.44,
+          "NormH": 0.11,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      },
+      "credit": "Motorsport Apex Collection — F1 Night Race 4K",
+      "creditUrl": "https://wallhaven.cc/search?q=Formula+1&purity=100",
+      "templateUrl": "/templates/f1-apex-carbon.meniqtemplate"
+    },
+    {
+      "id": "basketball-clutch",
+      "name": "Hardwood Clutch",
+      "category": "Sports & Speed",
+      "tagline": "Arena spotlight silhouette under amber rim lights with geometric corner numerals and clean bottom strip.",
+      "wallpaperPreview": "/wallpapers/basketball-clutch-preview.webp",
+      "wallpaper4k": "/wallpapers/basketball-clutch-4k.jpg",
+      "accentHex": "#F59E0B",
+      "secondaryHex": "#FFFFFF",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Bebas Neue\", sans-serif",
+      "clockVariant": "court-clutch",
+      "badgeText": "Spotlight Amber · Poster",
+      "spec": {
+        "Id": "basketball-clutch",
+        "Name": "Hardwood Clutch",
+        "Description": "Dramatic basketball spotlight arena with amber glass accents, clean corner clock, and bottom strip lyrics.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/basketball-clutch-4k.jpg"
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 20,
+          "AccentColorArgb": -680437,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 20,
+            "NormX": 0.04,
+            "NormY": 0.08,
+            "ScalePercent": 112,
+            "StyleMode": 3,
+            "OpacityPercent": 98,
+            "GlassBlurOverride": 0,
+            "CornerRadiusDip": 18,
+            "CustomAccentArgb": 0
+          },
+          {
+            "Type": 14,
+            "NormX": 0.75,
+            "NormY": 0.68,
+            "ScalePercent": 92,
+            "StyleMode": 0,
+            "OpacityPercent": 90,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": 0
+          }
+        ],
+        "Lyrics": {
+          "Preset": 5,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.28,
+          "NormY": 0.78,
+          "NormW": 0.44,
+          "NormH": 0.11,
+          "ShowTranslation": false,
+          "ShowRomanization": false
+        }
+      },
+      "credit": "Court Clutch 4K Sports Collection",
+      "creditUrl": "https://wallhaven.cc/w/96v3lx",
+      "templateUrl": "/templates/basketball-clutch.meniqtemplate"
+    },
+    {
+      "id": "saturn-cassini-4k",
+      "name": "Cassini Orbital · Saturn",
+      "category": "Cosmos",
+      "tagline": "NASA Cassini backlit golden rings paired with ultra-thin Space Grotesk orbital digits and silver Liquid Glass.",
+      "wallpaperPreview": "/wallpapers/saturn-cassini-4k-preview.webp",
+      "wallpaper4k": "/wallpapers/saturn-cassini-4k-4k.jpg",
+      "accentHex": "#E8CFA2",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Space Grotesk\", sans-serif",
+      "clockVariant": "orbital-corner",
+      "badgeText": "Space Grotesk · NASA Cassini",
+      "spec": {
+        "Id": "saturn-cassini-4k",
+        "Name": "Cassini Orbital · Saturn",
+        "Description": "NASA Cassini Saturn 4K setup with orbital corner time, subtle telemetry ring, and Apple Liquid Glass lyrics.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/saturn-cassini-4k-4k.jpg"
         },
         "Notch": {
           "Shape": 1,
@@ -73,30 +604,31 @@
           "ShowRomanization": false
         }
       },
-      "templateUrl": "/templates/saturn-cassini-orbital.meniqtemplate"
+      "credit": "NASA/JPL-Caltech/Space Science Institute — Cassini",
+      "creditUrl": "https://images.nasa.gov/details/PIA17172",
+      "templateUrl": "/templates/saturn-cassini-4k.meniqtemplate"
     },
     {
-      "id": "singularity-event-horizon",
-      "name": "Singularity Horizon",
-      "category": "Space & Cosmos",
-      "tagline": "NASA Goddard accretion disk visualization paired with wide-tracked amber clock and vinyl player.",
-      "credit": "NASA Goddard Space Flight Center / J. Schnittman (Public Domain)",
-      "creditUrl": "https://commons.wikimedia.org/wiki/File:Black_hole%27s_accretion_disk_blank.jpg",
-      "wallpaperPreview": "/wallpapers/black-hole.webp",
+      "id": "gargantua-blackhole-4k",
+      "name": "Event Horizon · Gargantua",
+      "category": "Cosmos",
+      "tagline": "Glowing relativistic accretion disk against pure obsidian space with wide-tracked amber typography and vinyl deck.",
+      "wallpaperPreview": "/wallpapers/gargantua-blackhole-4k-preview.webp",
+      "wallpaper4k": "/wallpapers/gargantua-blackhole-4k-4k.jpg",
       "accentHex": "#FF8A2B",
       "surfaceMode": "dark",
       "fontFamily": "\"Space Grotesk\", sans-serif",
       "clockVariant": "horizon-wide",
-      "badgeText": "Ambient Dream · Amber Rim",
+      "badgeText": "Ambient Dream · Accretion Amber",
       "spec": {
-        "Id": "singularity-event-horizon",
-        "Name": "Singularity Horizon",
-        "Description": "Relativistic black hole accretion disk with wide horizon typography and Ambient Dream lyrics.",
+        "Id": "gargantua-blackhole-4k",
+        "Name": "Event Horizon · Gargantua",
+        "Description": "Glowing accretion disk black hole in 4K with wide horizon typography, vinyl player, and Ambient Dream lyrics.",
         "IsBuiltIn": false,
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/black-hole.webp"
+          "CustomWallpaperPath": "/wallpapers/gargantua-blackhole-4k-4k.jpg"
         },
         "Notch": {
           "Shape": 0,
@@ -126,7 +658,7 @@
             "Type": 21,
             "NormX": 0.77,
             "NormY": 0.68,
-            "ScalePercent": 98,
+            "ScalePercent": 96,
             "StyleMode": 0,
             "OpacityPercent": 92,
             "GlassBlurOverride": -1,
@@ -138,7 +670,7 @@
           "Preset": 4,
           "FloatingEnabled": true,
           "DesktopLayerEnabled": false,
-          "FloatingLayout": 1,
+          "FloatingLayout": 0,
           "NormX": 0.25,
           "NormY": 0.78,
           "NormW": 0.5,
@@ -147,30 +679,31 @@
           "ShowRomanization": false
         }
       },
-      "templateUrl": "/templates/singularity-event-horizon.meniqtemplate"
+      "credit": "Relativistic Singularity / Accretion Disk 4K",
+      "creditUrl": "https://wallhaven.cc/search?q=Gargantua+black+hole&purity=100",
+      "templateUrl": "/templates/gargantua-blackhole-4k.meniqtemplate"
     },
     {
-      "id": "carina-cosmic-cliffs",
-      "name": "Carina Cosmic Cliffs",
-      "category": "Space & Cosmos",
-      "tagline": "Real JWST NIRCam nebula vista with Moon Phase sky readout and lower frosted Now Playing card.",
-      "credit": "NASA, ESA, CSA, STScI — JWST NIRCam (Public Domain)",
-      "creditUrl": "https://images.nasa.gov/details/carina_nebula",
-      "wallpaperPreview": "/wallpapers/carina-cliffs.webp",
+      "id": "carina-jwst-4k",
+      "name": "Carina Cliffs · JWST",
+      "category": "Cosmos",
+      "tagline": "James Webb Space Telescope infrared cliffs framed by astronomical moon-phase clock and starlight glass.",
+      "wallpaperPreview": "/wallpapers/carina-jwst-4k-preview.webp",
+      "wallpaper4k": "/wallpapers/carina-jwst-4k-4k.jpg",
       "accentHex": "#F2A852",
       "surfaceMode": "dark",
       "fontFamily": "\"Inter\", sans-serif",
       "clockVariant": "nebula-moon",
-      "badgeText": "JWST NIRCam · Moon Clock",
+      "badgeText": "JWST NIRCam · Starlight",
       "spec": {
-        "Id": "carina-cosmic-cliffs",
-        "Name": "Carina Cosmic Cliffs",
-        "Description": "James Webb Space Telescope Cosmic Cliffs with Moon Phase clock, sky readout, and glass lyrics.",
+        "Id": "carina-jwst-4k",
+        "Name": "Carina Cliffs · JWST",
+        "Description": "JWST Carina Cosmic Cliffs 4K frame with Moon Phase clock, sky weather pill, and frosted bottom strip.",
         "IsBuiltIn": false,
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/carina-cliffs.webp"
+          "CustomWallpaperPath": "/wallpapers/carina-jwst-4k-4k.jpg"
         },
         "Notch": {
           "Shape": 1,
@@ -206,95 +739,10 @@
             "GlassBlurOverride": -1,
             "CornerRadiusDip": 20,
             "CustomAccentArgb": 0
-          },
-          {
-            "Type": 14,
-            "NormX": 0.04,
-            "NormY": 0.74,
-            "ScalePercent": 96,
-            "StyleMode": 0,
-            "OpacityPercent": 92,
-            "GlassBlurOverride": -1,
-            "CornerRadiusDip": 22,
-            "CustomAccentArgb": 0
           }
         ],
         "Lyrics": {
-          "Preset": 0,
-          "FloatingEnabled": true,
-          "DesktopLayerEnabled": false,
-          "FloatingLayout": 0,
-          "NormX": 0.28,
-          "NormY": 0.78,
-          "NormW": 0.44,
-          "NormH": 0.12,
-          "ShowTranslation": false,
-          "ShowRomanization": true
-        }
-      },
-      "templateUrl": "/templates/carina-cosmic-cliffs.meniqtemplate"
-    },
-    {
-      "id": "matchday-xi-cricket",
-      "name": "Matchday XI Bowl",
-      "category": "Sports & Matchday",
-      "tagline": "Melbourne Cricket Ground aerial perspective with scoreboard clock, compact telemetry, and emerald dock.",
-      "credit": "Dietmar Rabich / Wikimedia Commons — MCG Aerial (CC BY-SA 4.0)",
-      "creditUrl": "https://commons.wikimedia.org/wiki/File:Melbourne_(AU),_View_from_Eureka_Tower,_Melbourne_Cricket_Ground_--_2019_--_1450.jpg",
-      "wallpaperPreview": "/wallpapers/cricket-floodlights.webp",
-      "accentHex": "#34D399",
-      "surfaceMode": "dark",
-      "fontFamily": "\"Oswald\", sans-serif",
-      "clockVariant": "scoreboard-mono",
-      "badgeText": "Oswald Scoreboard · Emerald",
-      "spec": {
-        "Id": "matchday-xi-cricket",
-        "Name": "Matchday XI Bowl",
-        "Description": "Condensed scoreboard clock and compact telemetry anchored above the stadium stands.",
-        "IsBuiltIn": false,
-        "Wallpaper": {
-          "ProceduralTheme": 0,
-          "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/cricket-floodlights.webp"
-        },
-        "Notch": {
-          "Shape": 1,
-          "Theme": 3,
-          "GlassBlurRadius": 18,
-          "AccentColorArgb": -13315175,
-          "NotchAutoHide": true
-        },
-        "Taskbar": {
-          "Enabled": true,
-          "AutoHideMaximized": false,
-          "DockMagnification": true
-        },
-        "Widgets": [
-          {
-            "Type": 20,
-            "NormX": 0.04,
-            "NormY": 0.06,
-            "ScalePercent": 120,
-            "StyleMode": 0,
-            "OpacityPercent": 88,
-            "GlassBlurOverride": -1,
-            "CornerRadiusDip": 14,
-            "CustomAccentArgb": 0
-          },
-          {
-            "Type": 9,
-            "NormX": 0.76,
-            "NormY": 0.07,
-            "ScalePercent": 95,
-            "StyleMode": 0,
-            "OpacityPercent": 92,
-            "GlassBlurOverride": -1,
-            "CornerRadiusDip": 14,
-            "CustomAccentArgb": 0
-          }
-        ],
-        "Lyrics": {
-          "Preset": 1,
+          "Preset": 6,
           "FloatingEnabled": true,
           "DesktopLayerEnabled": false,
           "FloatingLayout": 0,
@@ -306,195 +754,37 @@
           "ShowRomanization": false
         }
       },
-      "templateUrl": "/templates/matchday-xi-cricket.meniqtemplate"
+      "credit": "NASA, ESA, CSA, STScI — JWST NIRCam",
+      "creditUrl": "https://images.nasa.gov/details/carina_nebula",
+      "templateUrl": "/templates/carina-jwst-4k.meniqtemplate"
     },
     {
-      "id": "floodlight-90-arena",
-      "name": "Floodlight 90",
-      "category": "Sports & Matchday",
-      "tagline": "Glowing Allianz Arena night shell leaving pure pitch-black sky for oversized poster typography.",
-      "credit": "Richard Bartz / Wikimedia Commons — Allianz Arena Night (CC BY-SA 2.5)",
-      "creditUrl": "https://commons.wikimedia.org/wiki/File:Allianz_arena_at_night_Richard_Bartz.jpg",
-      "wallpaperPreview": "/wallpapers/football-arena.webp",
-      "accentHex": "#FF4557",
+      "id": "taj-mahal-bluehour-4k",
+      "name": "Taj Mahal · Blue Hour",
+      "category": "Heritage",
+      "tagline": "Unobstructed twilight marble dome with Playfair Display heritage serif suspended in clear upper sky.",
+      "wallpaperPreview": "/wallpapers/taj-mahal-bluehour-4k-preview.webp",
+      "wallpaper4k": "/wallpapers/taj-mahal-bluehour-4k-4k.jpg",
+      "accentHex": "#E6C280",
       "surfaceMode": "dark",
-      "fontFamily": "\"Oswald\", sans-serif",
-      "clockVariant": "poster-sky",
-      "badgeText": "Poster Sky · Crimson Glass",
-      "spec": {
-        "Id": "floodlight-90-arena",
-        "Name": "Floodlight 90",
-        "Description": "Night stadium atmosphere with sky-placed condensed clock and compact crimson Now Playing card.",
-        "IsBuiltIn": false,
-        "Wallpaper": {
-          "ProceduralTheme": 0,
-          "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/football-arena.webp"
-        },
-        "Notch": {
-          "Shape": 1,
-          "Theme": 4,
-          "GlassBlurRadius": 16,
-          "AccentColorArgb": -47785,
-          "NotchAutoHide": true
-        },
-        "Taskbar": {
-          "Enabled": true,
-          "AutoHideMaximized": false,
-          "DockMagnification": true
-        },
-        "Widgets": [
-          {
-            "Type": 20,
-            "NormX": 0.04,
-            "NormY": 0.05,
-            "ScalePercent": 128,
-            "StyleMode": 3,
-            "OpacityPercent": 100,
-            "GlassBlurOverride": 0,
-            "CornerRadiusDip": 16,
-            "CustomAccentArgb": 0
-          },
-          {
-            "Type": 22,
-            "NormX": 0.75,
-            "NormY": 0.73,
-            "ScalePercent": 96,
-            "StyleMode": 0,
-            "OpacityPercent": 92,
-            "GlassBlurOverride": -1,
-            "CornerRadiusDip": 18,
-            "CustomAccentArgb": 0
-          }
-        ],
-        "Lyrics": {
-          "Preset": 5,
-          "FloatingEnabled": true,
-          "DesktopLayerEnabled": false,
-          "FloatingLayout": 0,
-          "NormX": 0.26,
-          "NormY": 0.78,
-          "NormW": 0.46,
-          "NormH": 0.12,
-          "ShowTranslation": false,
-          "ShowRomanization": false
-        }
-      },
-      "templateUrl": "/templates/floodlight-90-arena.meniqtemplate"
-    },
-    {
-      "id": "apex-night-circuit",
-      "name": "Apex Night Circuit",
-      "category": "Sports & Matchday",
-      "tagline": "Singapore Marina Bay night street circuit with monospace pit-wall telemetry and focus stint timer.",
-      "credit": "Wikimedia Commons — Singapore F1 Night Race (CC BY-SA 2.0)",
-      "creditUrl": "https://commons.wikimedia.org/wiki/File:1_singapore_f1_night_race_2012_city_skyline.jpg",
-      "wallpaperPreview": "/wallpapers/f1-circuit.webp",
-      "accentHex": "#2BE4EA",
-      "surfaceMode": "dark",
-      "fontFamily": "\"JetBrains Mono\", monospace",
-      "clockVariant": "pit-telemetry",
-      "badgeText": "JetBrains Mono · Pit Telemetry",
-      "spec": {
-        "Id": "apex-night-circuit",
-        "Name": "Apex Night Circuit",
-        "Description": "Marina Bay night raceway paired with left pit telemetry cards and cyan specular glass.",
-        "IsBuiltIn": false,
-        "Wallpaper": {
-          "ProceduralTheme": 0,
-          "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/f1-circuit.webp"
-        },
-        "Notch": {
-          "Shape": 1,
-          "Theme": 4,
-          "GlassBlurRadius": 14,
-          "AccentColorArgb": -13900566,
-          "NotchAutoHide": true
-        },
-        "Taskbar": {
-          "Enabled": true,
-          "AutoHideMaximized": false,
-          "DockMagnification": true
-        },
-        "Widgets": [
-          {
-            "Type": 9,
-            "NormX": 0.03,
-            "NormY": 0.09,
-            "ScalePercent": 100,
-            "StyleMode": 0,
-            "OpacityPercent": 92,
-            "GlassBlurOverride": -1,
-            "CornerRadiusDip": 14,
-            "CustomAccentArgb": 0
-          },
-          {
-            "Type": 8,
-            "NormX": 0.03,
-            "NormY": 0.28,
-            "ScalePercent": 96,
-            "StyleMode": 0,
-            "OpacityPercent": 92,
-            "GlassBlurOverride": -1,
-            "CornerRadiusDip": 14,
-            "CustomAccentArgb": 0
-          },
-          {
-            "Type": 20,
-            "NormX": 0.77,
-            "NormY": 0.07,
-            "ScalePercent": 112,
-            "StyleMode": 3,
-            "OpacityPercent": 100,
-            "GlassBlurOverride": 0,
-            "CornerRadiusDip": 14,
-            "CustomAccentArgb": 0
-          }
-        ],
-        "Lyrics": {
-          "Preset": 3,
-          "FloatingEnabled": true,
-          "DesktopLayerEnabled": false,
-          "FloatingLayout": 0,
-          "NormX": 0.28,
-          "NormY": 0.78,
-          "NormW": 0.44,
-          "NormH": 0.12,
-          "ShowTranslation": false,
-          "ShowRomanization": false
-        }
-      },
-      "templateUrl": "/templates/apex-night-circuit.meniqtemplate"
-    },
-    {
-      "id": "marble-dusk-taj",
-      "name": "Marble Dusk Taj",
-      "category": "Monuments & Heritage",
-      "tagline": "Symmetrical marble silhouette framed by warm Playfair serif timekeeping and uncluttered center sky.",
-      "credit": "Wikimedia Commons — Taj Mahal Marble Architecture (CC BY-SA 3.0)",
-      "creditUrl": "https://commons.wikimedia.org/wiki/File:Taj_Mahal_N-UP-A28-a.jpg",
-      "wallpaperPreview": "/wallpapers/taj-mahal-dusk.webp",
-      "accentHex": "#E8C48E",
-      "surfaceMode": "dark",
-      "fontFamily": "\"Playfair Display\", serif",
+      "fontFamily": "\"Playfair Display\", Georgia, serif",
       "clockVariant": "serif-heritage",
-      "badgeText": "Playfair Serif · Editorial",
+      "badgeText": "Playfair Display · Marble Dusk",
       "spec": {
-        "Id": "marble-dusk-taj",
-        "Name": "Marble Dusk Taj",
-        "Description": "Architectural marble facade with delicate serif corner clock and bottom-right calendar card.",
+        "Id": "taj-mahal-bluehour-4k",
+        "Name": "Taj Mahal · Blue Hour",
+        "Description": "Taj Mahal twilight dome kept unobstructed in center with sky-anchored editorial serif time and serene lyrics.",
         "IsBuiltIn": false,
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/taj-mahal-dusk.webp"
+          "CustomWallpaperPath": "/wallpapers/taj-mahal-bluehour-4k-4k.jpg"
         },
         "Notch": {
-          "Shape": 0,
-          "Theme": 5,
-          "GlassBlurRadius": 22,
-          "AccentColorArgb": -1522546,
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 24,
+          "AccentColorArgb": -1654144,
           "NotchAutoHide": true
         },
         "Taskbar": {
@@ -505,24 +795,24 @@
         "Widgets": [
           {
             "Type": 0,
-            "NormX": 0.04,
-            "NormY": 0.07,
-            "ScalePercent": 106,
+            "NormX": 0.05,
+            "NormY": 0.06,
+            "ScalePercent": 110,
             "StyleMode": 3,
-            "OpacityPercent": 95,
+            "OpacityPercent": 96,
             "GlassBlurOverride": 0,
-            "CornerRadiusDip": 18,
+            "CornerRadiusDip": 20,
             "CustomAccentArgb": 0
           },
           {
-            "Type": 4,
-            "NormX": 0.76,
-            "NormY": 0.72,
+            "Type": 3,
+            "NormX": 0.79,
+            "NormY": 0.07,
             "ScalePercent": 92,
             "StyleMode": 0,
             "OpacityPercent": 86,
             "GlassBlurOverride": -1,
-            "CornerRadiusDip": 18,
+            "CornerRadiusDip": 20,
             "CustomAccentArgb": 0
           }
         ],
@@ -534,40 +824,41 @@
           "NormX": 0.28,
           "NormY": 0.78,
           "NormW": 0.44,
-          "NormH": 0.12,
+          "NormH": 0.11,
           "ShowTranslation": false,
           "ShowRomanization": false
         }
       },
-      "templateUrl": "/templates/marble-dusk-taj.meniqtemplate"
+      "credit": "Taj Mahal at Blue Hour — Architectural 4K",
+      "creditUrl": "https://wallhaven.cc/w/je83k5",
+      "templateUrl": "/templates/taj-mahal-bluehour-4k.meniqtemplate"
     },
     {
-      "id": "golden-sarovar-night",
-      "name": "Golden Sarovar",
-      "category": "Monuments & Heritage",
-      "tagline": "Harmandir Sahib shimmering on dark Sarovar water with classical Cormorant clock and Romanized lyrics.",
-      "credit": "Wikimedia Commons — Harmandir Sahib Night Sarovar (CC BY-SA 4.0)",
-      "creditUrl": "https://commons.wikimedia.org/wiki/File:Night_View_of_The_Golden_Temple.jpg",
-      "wallpaperPreview": "/wallpapers/golden-temple-night.webp",
+      "id": "golden-temple-night-4k",
+      "name": "Harmandir Sahib · Gold",
+      "category": "Heritage",
+      "tagline": "Illuminated golden sanctuary mirrored in calm water, framed with Cormorant Garamond italic time in clear top sky.",
+      "wallpaperPreview": "/wallpapers/golden-temple-night-4k-preview.webp",
+      "wallpaper4k": "/wallpapers/golden-temple-night-4k-4k.jpg",
       "accentHex": "#F5C451",
       "surfaceMode": "dark",
-      "fontFamily": "\"Cormorant Garamond\", serif",
+      "fontFamily": "\"Cormorant Garamond\", Georgia, serif",
       "clockVariant": "gold-serif",
-      "badgeText": "Cormorant · Dual-Script Lyrics",
+      "badgeText": "Cormorant Serif · Sacred Gold",
       "spec": {
-        "Id": "golden-sarovar-night",
-        "Name": "Golden Sarovar",
-        "Description": "Illuminated golden reflection over calm Sarovar with serif clock and Gurmukhi/Romanized lyrics.",
+        "Id": "golden-temple-night-4k",
+        "Name": "Harmandir Sahib · Gold",
+        "Description": "Golden Temple night reflection with upper-sky warm gold serif clock and unobstructed sarovar mirror.",
         "IsBuiltIn": false,
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/golden-temple-night.webp"
+          "CustomWallpaperPath": "/wallpapers/golden-temple-night-4k-4k.jpg"
         },
         "Notch": {
           "Shape": 1,
-          "Theme": 0,
-          "GlassBlurRadius": 24,
+          "Theme": 4,
+          "GlassBlurRadius": 20,
           "AccentColorArgb": -670639,
           "NotchAutoHide": true
         },
@@ -581,21 +872,10 @@
             "Type": 0,
             "NormX": 0.04,
             "NormY": 0.06,
-            "ScalePercent": 110,
+            "ScalePercent": 108,
             "StyleMode": 3,
-            "OpacityPercent": 96,
+            "OpacityPercent": 95,
             "GlassBlurOverride": 0,
-            "CornerRadiusDip": 20,
-            "CustomAccentArgb": 0
-          },
-          {
-            "Type": 14,
-            "NormX": 0.74,
-            "NormY": 0.08,
-            "ScalePercent": 94,
-            "StyleMode": 0,
-            "OpacityPercent": 84,
-            "GlassBlurOverride": -1,
             "CornerRadiusDip": 20,
             "CustomAccentArgb": 0
           }
@@ -605,44 +885,45 @@
           "FloatingEnabled": true,
           "DesktopLayerEnabled": false,
           "FloatingLayout": 0,
-          "NormX": 0.04,
-          "NormY": 0.75,
-          "NormW": 0.42,
-          "NormH": 0.13,
+          "NormX": 0.3,
+          "NormY": 0.1,
+          "NormW": 0.4,
+          "NormH": 0.11,
           "ShowTranslation": false,
-          "ShowRomanization": true
+          "ShowRomanization": false
         }
       },
-      "templateUrl": "/templates/golden-sarovar-night.meniqtemplate"
+      "credit": "Harmandir Sahib Night Reflection 4K",
+      "creditUrl": "https://commons.wikimedia.org/wiki/File:Night_View_of_The_Golden_Temple.jpg",
+      "templateUrl": "/templates/golden-temple-night-4k.meniqtemplate"
     },
     {
-      "id": "kyoto-twilight-gate",
-      "name": "Kyoto Twilight Gate",
-      "category": "Monuments & Heritage",
-      "tagline": "Fushimi Inari Romon dusk lanterns balanced by right-side corner clock and bottom-left vinyl player.",
-      "credit": "Basile Morin / Wikimedia Commons — Fushimi Inari Dusk (CC0)",
-      "creditUrl": "https://commons.wikimedia.org/wiki/File:Romon_at_dusk,_view_from_inside,_Fushimi_Inari-taisha,_Kyoto,_2016.jpg",
-      "wallpaperPreview": "/wallpapers/kyoto-torii.webp",
-      "accentHex": "#F05246",
+      "id": "kyoto-torii-dusk-4k",
+      "name": "Kyoto Twilight Shrine",
+      "category": "Heritage",
+      "tagline": "Lantern-warm Kyoto twilight gates paired with vermilion notch accents and vertical serene side clock.",
+      "wallpaperPreview": "/wallpapers/kyoto-torii-dusk-4k-preview.webp",
+      "wallpaper4k": "/wallpapers/kyoto-torii-dusk-4k-4k.jpg",
+      "accentHex": "#FF6B4A",
       "surfaceMode": "dark",
       "fontFamily": "\"Cormorant Garamond\", serif",
       "clockVariant": "vermilion-zen",
-      "badgeText": "Vermilion Zen · Vinyl",
+      "badgeText": "Zen Editorial · Vermilion",
       "spec": {
-        "Id": "kyoto-twilight-gate",
-        "Name": "Kyoto Twilight Gate",
-        "Description": "Dusk shrine lanterns paired with right-corner zen clock and glowing vinyl player card.",
+        "Id": "kyoto-torii-dusk-4k",
+        "Name": "Kyoto Twilight Shrine",
+        "Description": "Kyoto dusk temple gates with serene vermilion accent rim and minimalist corner vinyl card.",
         "IsBuiltIn": false,
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/kyoto-torii.webp"
+          "CustomWallpaperPath": "/wallpapers/kyoto-torii-dusk-4k-4k.jpg"
         },
         "Notch": {
           "Shape": 0,
-          "Theme": 3,
-          "GlassBlurRadius": 20,
-          "AccentColorArgb": -1027514,
+          "Theme": 0,
+          "GlassBlurRadius": 22,
+          "AccentColorArgb": -38070,
           "NotchAutoHide": true
         },
         "Taskbar": {
@@ -653,20 +934,20 @@
         "Widgets": [
           {
             "Type": 20,
-            "NormX": 0.76,
-            "NormY": 0.07,
-            "ScalePercent": 110,
+            "NormX": 0.04,
+            "NormY": 0.08,
+            "ScalePercent": 106,
             "StyleMode": 3,
-            "OpacityPercent": 95,
+            "OpacityPercent": 96,
             "GlassBlurOverride": 0,
             "CornerRadiusDip": 18,
             "CustomAccentArgb": 0
           },
           {
             "Type": 21,
-            "NormX": 0.04,
-            "NormY": 0.7,
-            "ScalePercent": 98,
+            "NormX": 0.77,
+            "NormY": 0.67,
+            "ScalePercent": 94,
             "StyleMode": 0,
             "OpacityPercent": 90,
             "GlassBlurOverride": -1,
@@ -675,42 +956,43 @@
           }
         ],
         "Lyrics": {
-          "Preset": 4,
+          "Preset": 6,
           "FloatingEnabled": true,
           "DesktopLayerEnabled": false,
           "FloatingLayout": 0,
-          "NormX": 0.3,
-          "NormY": 0.77,
-          "NormW": 0.42,
+          "NormX": 0.04,
+          "NormY": 0.76,
+          "NormW": 0.4,
           "NormH": 0.12,
           "ShowTranslation": false,
           "ShowRomanization": false
         }
       },
-      "templateUrl": "/templates/kyoto-twilight-gate.meniqtemplate"
+      "credit": "Kyoto Twilight Heritage 4K",
+      "creditUrl": "https://commons.wikimedia.org/wiki/File:Romon_at_dusk,_view_from_inside,_Fushimi_Inari-taisha,_Kyoto,_2016.jpg",
+      "templateUrl": "/templates/kyoto-torii-dusk-4k.meniqtemplate"
     },
     {
-      "id": "dolomites-alpenglow",
+      "id": "dolomites-alpenglow-4k",
       "name": "Dolomites Alpenglow",
-      "category": "Epic Landscapes",
-      "tagline": "Sun-struck Alpine limestone ridges beneath deep slate sky holding airy serif sky typography.",
-      "credit": "Wikimedia Commons — Dolomites Alpenglow (CC BY-SA 3.0)",
-      "creditUrl": "https://commons.wikimedia.org/wiki/File:Alpengl%C3%BChen_5236.jpg",
-      "wallpaperPreview": "/wallpapers/dolomites-alpenglow.webp",
+      "category": "Landscapes",
+      "tagline": "Last light striking jagged alpine spires below open twilight sky, clean weather pill & whisper lyrics.",
+      "wallpaperPreview": "/wallpapers/dolomites-alpenglow-4k-preview.webp",
+      "wallpaper4k": "/wallpapers/dolomites-alpenglow-4k-4k.jpg",
       "accentHex": "#FF8C42",
       "surfaceMode": "dark",
       "fontFamily": "\"Playfair Display\", serif",
       "clockVariant": "sky-alpenglow",
-      "badgeText": "Playfair Sky · Alpine Minimal",
+      "badgeText": "Alpine Dusk · Rose Amber",
       "spec": {
-        "Id": "dolomites-alpenglow",
+        "Id": "dolomites-alpenglow-4k",
         "Name": "Dolomites Alpenglow",
-        "Description": "Alpenglow jagged ridges with open-sky serif time, weather pill, and minimalist lyrics.",
+        "Description": "Alpenglow Dolomites peaks with open-sky serif time, weather pill, and minimalist lyrics.",
         "IsBuiltIn": false,
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/dolomites-alpenglow.webp"
+          "CustomWallpaperPath": "/wallpapers/dolomites-alpenglow-4k-4k.jpg"
         },
         "Notch": {
           "Shape": 1,
@@ -729,7 +1011,7 @@
             "Type": 0,
             "NormX": 0.05,
             "NormY": 0.07,
-            "ScalePercent": 114,
+            "ScalePercent": 112,
             "StyleMode": 3,
             "OpacityPercent": 96,
             "GlassBlurOverride": 0,
@@ -761,30 +1043,31 @@
           "ShowRomanization": false
         }
       },
-      "templateUrl": "/templates/dolomites-alpenglow.meniqtemplate"
+      "credit": "Dolomites Alpenglow Peaks 4K",
+      "creditUrl": "https://wallhaven.cc/w/rrmy27",
+      "templateUrl": "/templates/dolomites-alpenglow-4k.meniqtemplate"
     },
     {
-      "id": "iceland-aurora-horizon",
+      "id": "iceland-aurora-4k",
       "name": "Icelandic Aurora",
-      "category": "Epic Landscapes",
-      "tagline": "Emerald Northern Lights mirrored on calm volcanic water with low-profile Nordic corner layout.",
-      "credit": "Jonatan Pie / Wikimedia Commons (CC0 Public Domain)",
-      "creditUrl": "https://commons.wikimedia.org/wiki/File:Iceland_lake_Northern_Lights_(Unsplash).jpg",
-      "wallpaperPreview": "/wallpapers/iceland-aurora.webp",
+      "category": "Landscapes",
+      "tagline": "Emerald Northern Lights arcing over glassy basalt lagoons with Nordic Focus widget & bottom corner time.",
+      "wallpaperPreview": "/wallpapers/iceland-aurora-4k-preview.webp",
+      "wallpaper4k": "/wallpapers/iceland-aurora-4k-4k.jpg",
       "accentHex": "#3EE88A",
       "surfaceMode": "dark",
       "fontFamily": "\"Space Grotesk\", sans-serif",
       "clockVariant": "nordic-clean",
       "badgeText": "Nordic Clean · Aurora Green",
       "spec": {
-        "Id": "iceland-aurora-horizon",
+        "Id": "iceland-aurora-4k",
         "Name": "Icelandic Aurora",
-        "Description": "Emerald aurora sky left pure in center with corner Nordic clock, focus pill, and weather.",
+        "Description": "Emerald aurora sky left pure in center with corner Nordic clock and focus pill.",
         "IsBuiltIn": false,
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/iceland-aurora.webp"
+          "CustomWallpaperPath": "/wallpapers/iceland-aurora-4k-4k.jpg"
         },
         "Notch": {
           "Shape": 0,
@@ -835,30 +1118,31 @@
           "ShowRomanization": false
         }
       },
-      "templateUrl": "/templates/iceland-aurora-horizon.meniqtemplate"
+      "credit": "Icelandic Aurora Reflection 4K",
+      "creditUrl": "https://wallhaven.cc/w/m3m2zm",
+      "templateUrl": "/templates/iceland-aurora-4k.meniqtemplate"
     },
     {
-      "id": "mount-fuji-bluehour",
-      "name": "Fuji Blue Hour",
-      "category": "Epic Landscapes",
-      "tagline": "Calm Kawaguchi water surface and snow-capped Fuji framed by crisp frosted Swiss cards.",
-      "credit": "Wikimedia Commons — Mount Fuji, Lake Kawaguchi (CC BY-SA 4.0)",
-      "creditUrl": "https://commons.wikimedia.org/wiki/File:Mount_Fuji_from_Lake_Kawaguchi_20170206.jpg",
-      "wallpaperPreview": "/wallpapers/mount-fuji-dusk.webp",
+      "id": "fuji-twilight-4k",
+      "name": "Mount Fuji · Twilight",
+      "category": "Landscapes",
+      "tagline": "Calm Kawaguchi water surface reflecting Fuji under frosted bright-glass Swiss widgets and crisp cobalt edge.",
+      "wallpaperPreview": "/wallpapers/fuji-twilight-4k-preview.webp",
+      "wallpaper4k": "/wallpapers/fuji-twilight-4k-4k.jpg",
       "accentHex": "#60A5FA",
       "surfaceMode": "light",
       "fontFamily": "\"Inter\", sans-serif",
       "clockVariant": "fuji-calm",
       "badgeText": "PureWhite Frosted · Fuji",
       "spec": {
-        "Id": "mount-fuji-bluehour",
-        "Name": "Fuji Blue Hour",
+        "Id": "fuji-twilight-4k",
+        "Name": "Mount Fuji · Twilight",
         "Description": "Lake Kawaguchi view with bright frosted calendar, corner time, and crisp Editorial Minimal lyrics.",
         "IsBuiltIn": false,
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/mount-fuji-dusk.webp"
+          "CustomWallpaperPath": "/wallpapers/fuji-twilight-4k-4k.jpg"
         },
         "Notch": {
           "Shape": 1,
@@ -909,7 +1193,9 @@
           "ShowRomanization": false
         }
       },
-      "templateUrl": "/templates/mount-fuji-bluehour.meniqtemplate"
+      "credit": "Mount Fuji Lake Kawaguchi Blue Hour 4K",
+      "creditUrl": "https://commons.wikimedia.org/wiki/File:Mount_Fuji_from_Lake_Kawaguchi_20170206.jpg",
+      "templateUrl": "/templates/fuji-twilight-4k.meniqtemplate"
     }
   ]
 }
