@@ -1262,6 +1262,7 @@ namespace OpenPixel.UI
 
         private readonly GlobalAppState _state;
         private readonly TaskbarBackdropCache _backdropCache = new();
+        private readonly DwmGlassBackingForm _dwmBacking = new();
         private bool _appBarRegistered;
         private Rectangle _appBarMonitor = Rectangle.Empty;
 
@@ -1727,6 +1728,7 @@ namespace OpenPixel.UI
                 else if (_hideSlide01 >= 0.995f && _hideSlideTarget >= 0.995f)
                 {
                     _hoverPopup?.HidePopup();
+                    _dwmBacking.HideBacking();
                     if (Visible) Hide();
                 }
                 else
@@ -1739,6 +1741,7 @@ namespace OpenPixel.UI
                     if (!wasVis) Show();
                     Win32Layered.SetWindowPos(Handle, wasVis ? IntPtr.Zero : HWND_TOPMOST, _lastWinX, ny, 0, 0,
                         SWP_NOSIZE | SWP_NOACTIVATE | (wasVis ? SWP_NOZORDER : 0) | SWP_NOREDRAW);
+                    _dwmBacking.SyncPositionOnly(Handle, _lastWinX, ny);
                 }
             }
 
@@ -2400,6 +2403,51 @@ namespace OpenPixel.UI
             return _cachedDockSkPath;
         }
 
+        private static GraphicsPath BuildPhysicalDockGdiPath(
+            float x, float y, float w, float h, float r, float waveX, float waveAmp, float flare)
+        {
+            var gp = new GraphicsPath();
+            float right = x + w;
+            float bottom = y + h;
+            float fl = Math.Max(4.0f, flare);
+            float rr = Math.Clamp(r, 4.0f, MathF.Min(w * 0.25f, h * 0.45f));
+
+            gp.StartFigure();
+            gp.AddBezier(x - fl, bottom, x - fl * 0.35f, bottom, x, bottom - fl * 0.35f, x, bottom - fl);
+            gp.AddLine(x, bottom - fl, x, y + rr);
+            gp.AddArc(x, y, rr * 2.0f, rr * 2.0f, 180.0f, 90.0f);
+
+            float topStart = x + rr;
+            float topEnd = right - rr;
+            if (waveAmp > 0.05f && topEnd > topStart + 18.0f)
+            {
+                float halfSpan = MathF.Min(132.0f * (fl / 14.0f), (topEnd - topStart) * 0.48f);
+                float clampedPeakX = Math.Clamp(waveX, topStart + 20.0f, topEnd - 20.0f);
+                float wL = Math.Max(topStart, clampedPeakX - halfSpan);
+                float wR = Math.Min(topEnd, clampedPeakX + halfSpan);
+                float leftSpan = clampedPeakX - wL;
+                float rightSpan = wR - clampedPeakX;
+                float edgeRatio = MathF.Min(leftSpan, rightSpan) / MathF.Max(1.0f, halfSpan * 0.55f);
+                float amp = waveAmp * Math.Clamp(edgeRatio, 0.25f, 1.0f);
+                float peakY = y - amp;
+
+                if (wL > topStart + 0.25f) gp.AddLine(topStart, y, wL, y);
+                gp.AddBezier(wL, y, wL + leftSpan * 0.50f, y, clampedPeakX - leftSpan * 0.48f, peakY, clampedPeakX, peakY);
+                gp.AddBezier(clampedPeakX, peakY, clampedPeakX + rightSpan * 0.48f, peakY, wR - rightSpan * 0.50f, y, wR, y);
+                if (wR < topEnd - 0.25f) gp.AddLine(wR, y, topEnd, y);
+            }
+            else
+            {
+                gp.AddLine(topStart, y, topEnd, y);
+            }
+
+            gp.AddArc(right - rr * 2.0f, y, rr * 2.0f, rr * 2.0f, 270.0f, 90.0f);
+            gp.AddLine(right, y + rr, right, bottom - fl);
+            gp.AddBezier(right, bottom - fl, right, bottom - fl * 0.35f, right + fl * 0.35f, bottom, right + fl, bottom);
+            gp.CloseFigure();
+            return gp;
+        }
+
         private void SyncTraySkCache()
         {
             if (ReferenceEquals(_lastTrayCacheSrc, _cachedTray)) return;
@@ -2588,35 +2636,49 @@ namespace OpenPixel.UI
             canvas.Save();
             canvas.ClipPath(skPath, SKClipOperation.Intersect, true);
 
-            bool isSlidingOrReordering = MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f || _draggingPinActive;
-            var settledCaptureRect = new Rectangle(x, monitor.Bottom - physH - BottomMargin, physW, physH);
             bool onBattery = PowerAndDisplayProfile.IsBatteryLowPowerActive(_state);
-            SKImage backdropImg = _backdropCache.GetBackdropImage(
-                settledCaptureRect, physW, physH, logicalW, logicalH, tbScale, notchR, FlarePad,
-                _state.Settings.Theme, MathF.Max(8.0f, _state.Settings.GlassBlurRadius),
-                _tbIsFullscreen, isSlidingOrReordering, onBattery, out bool usedLiveGlass);
-
-            if (backdropImg != null)
+            bool wantsHwGlass = !_state.Settings.DrawWithProcessor && !onBattery && theme.IsGlass;
+            bool usedLiveGlass = wantsHwGlass;
+            if (wantsHwGlass)
             {
-                canvas.DrawImage(backdropImg, new SKRect(0, 0, logicalW, logicalH), LinearSampling, _skImgPaint);
+                _skFillPaint.Color = theme.IsLight ? new SKColor(238, 242, 248, 4) : new SKColor(11, 14, 20, 4);
+                canvas.DrawRect(0, 0, logicalW, logicalH, _skFillPaint);
             }
             else
             {
-                Color sf = theme.Fill;
-                _skFillPaint.Color = new SKColor(sf.R, sf.G, sf.B, 236);
-                canvas.DrawRect(0, 0, logicalW, logicalH, _skFillPaint);
-            }
+                SKImage backdropImg = onBattery && theme.IsGlass
+                    ? null
+                    : _backdropCache.GetBackdropImage(
+                        new Rectangle(x, monitor.Bottom - physH - BottomMargin, physW, physH),
+                        physW, physH, logicalW, logicalH, tbScale, notchR, FlarePad,
+                        _state.Settings.Theme, MathF.Max(8.0f, _state.Settings.GlassBlurRadius),
+                        _tbIsFullscreen, MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f || _draggingPinActive,
+                        onBattery, out usedLiveGlass);
 
-            if (usedLiveGlass && !theme.IsLight)
-            {
-                float lum = Math.Clamp(_backdropCache.LastLuminance, 0.0f, 1.0f);
-                float t = Math.Clamp((lum - 0.22f) / 0.68f, 0.0f, 1.0f);
-                float smooth = t * t * (3.0f - 2.0f * t);
-                byte scrimA = (byte)Math.Clamp((int)MathF.Round(96 + (188 - 96) * smooth), 0, 255);
-                _skFillPaint.Color = _state.Settings.Theme == SurfaceTheme.CandyGlass
-                    ? new SKColor(26, 10, 24, scrimA)
-                    : new SKColor(10, 11, 15, scrimA);
-                canvas.DrawRect(0, 0, logicalW, logicalH, _skFillPaint);
+                if (backdropImg != null)
+                {
+                    canvas.DrawImage(backdropImg, new SKRect(0, 0, logicalW, logicalH), LinearSampling, _skImgPaint);
+                }
+                else
+                {
+                    Color sf = theme.Fill;
+                    _skFillPaint.Color = theme.IsGlass && onBattery
+                        ? (theme.IsLight ? new SKColor(232, 236, 244, 236) : new SKColor(12, 14, 21, 240))
+                        : new SKColor(sf.R, sf.G, sf.B, 236);
+                    canvas.DrawRect(0, 0, logicalW, logicalH, _skFillPaint);
+                }
+
+                if (usedLiveGlass && !theme.IsLight)
+                {
+                    float lum = Math.Clamp(_backdropCache.LastLuminance, 0.0f, 1.0f);
+                    float t = Math.Clamp((lum - 0.22f) / 0.68f, 0.0f, 1.0f);
+                    float smooth = t * t * (3.0f - 2.0f * t);
+                    byte scrimA = (byte)Math.Clamp((int)MathF.Round(96 + (188 - 96) * smooth), 0, 255);
+                    _skFillPaint.Color = _state.Settings.Theme == SurfaceTheme.CandyGlass
+                        ? new SKColor(26, 10, 24, scrimA)
+                        : new SKColor(10, 11, 15, scrimA);
+                    canvas.DrawRect(0, 0, logicalW, logicalH, _skFillPaint);
+                }
             }
 
             SKColor tbInk = theme.IsLight ? ToSk(theme.TextPrimary) : new SKColor(246, 246, 250, 255);
@@ -2936,6 +2998,31 @@ namespace OpenPixel.UI
             canvas.Restore();
             canvas.Flush();
             PresentDockSurface(x, y, physW, physH);
+
+            if (wantsHwGlass)
+            {
+                using GraphicsPath gdiDockPath = BuildPhysicalDockGdiPath(
+                    barRect.X * tbScale, barRect.Y * tbScale,
+                    barRect.Width * tbScale, barRect.Height * tbScale,
+                    notchR * tbScale, _waveX * tbScale, _waveAmp * tbScale, FlarePad * tbScale);
+                uint tintAbgr = theme.IsLight
+                    ? DwmGlassBackingForm.PackAbgr(166, 236, 240, 248)
+                    : (_state.Settings.Theme == SurfaceTheme.CandyGlass
+                        ? DwmGlassBackingForm.PackAbgr(164, 26, 12, 32)
+                        : (_state.Settings.Theme == SurfaceTheme.Acrylic
+                            ? DwmGlassBackingForm.PackAbgr(206, 14, 17, 24)
+                            : DwmGlassBackingForm.PackAbgr(174, 11, 14, 20)));
+                long sig = ((long)physW & 0xFFFL)
+                         | (((long)physH & 0x3FFL) << 12)
+                         | (((long)Math.Round(notchR * tbScale) & 0xFFL) << 22)
+                         | (((long)Math.Round(_waveX * tbScale * 2.0f) & 0xFFFL) << 30)
+                         | (((long)Math.Round(_waveAmp * tbScale * 4.0f) & 0xFFL) << 42);
+                _dwmBacking.SyncBehindPath(Handle, Bounds, gdiDockPath, tintAbgr, _state.Settings.HideFromScreenshots, sig);
+            }
+            else
+            {
+                _dwmBacking.HideBacking();
+            }
         }
 
         private void DrawDockAppSlot(
@@ -3958,6 +4045,7 @@ namespace OpenPixel.UI
                 _artRoundRect.Dispose();
                 _dockPathBuilder.Dispose();
                 _backdropCache.Dispose();
+                _dwmBacking.Dispose();
                 ReleaseDockSurface();
             }
             base.Dispose(disposing);
@@ -4091,6 +4179,7 @@ namespace OpenPixel.UI
 
         private readonly GlobalAppState _state;
         private readonly LiquidGlassRenderer _renderer = new();
+        private readonly DwmGlassBackingForm _dwmBacking = new();
         private readonly List<WindowCard> _cards = new();
         private readonly System.Windows.Forms.Timer _outsideDismissTimer = new() { Interval = 32 };
         private bool _wasMouseBtnDown;
@@ -4266,6 +4355,7 @@ namespace OpenPixel.UI
             _app = null;
             _hoverCardIdx = -1;
             _hoverCloseIdx = -1;
+            _dwmBacking.HideBacking();
             if (Visible) Hide();
         }
 
@@ -4430,27 +4520,16 @@ namespace OpenPixel.UI
 
             var box = new RectangleF(1, 1, lw - 2, lh - 2);
             float r = _mode == PopupMode.Windows ? 13.0f : (_mode == PopupMode.Battery ? 12.0f : 10.0f);
-            bool drewGlass = false;
-            if (!_state.Settings.DrawWithProcessor && theme.IsGlass)
+            bool wantsHwGlass = !_state.Settings.DrawWithProcessor && !PowerAndDisplayProfile.IsBatteryLowPowerActive(_state) && theme.IsGlass;
+            bool drewGlass = wantsHwGlass;
+            if (wantsHwGlass)
             {
-                using var gp = _renderer.CreateIslandOrNotchPath(box.X, box.Y, box.Width, box.Height, r, 0, EdgePlacement.TopCenter);
-                Region prevClip = _renderer.G.Clip;
-                _renderer.G.SetClip(gp, CombineMode.Replace);
-                drewGlass = _renderer.RenderLiquidGlassBackdrop(
-                    new Rectangle(Left + (int)MathF.Round(_scale), Top + (int)MathF.Round(_scale), Math.Max(8, Width - (int)MathF.Round(2 * _scale)), Math.Max(8, Height - (int)MathF.Round(2 * _scale))),
-                    box.X, box.Y, box.Width, box.Height,
-                    Math.Clamp(_state.Settings.GlassBlurRadius, 10.0f, 36.0f),
-                    _state.Settings.Theme,
-                    cornerRadiusPx: r * _scale,
-                    cornerSheen: 0.75f,
-                    reuseWithoutCaptureMs: 250.0f);
-                if (drewGlass && !light)
-                    _renderer.ApplyAdaptiveGlassLegibilityScrim(box, r, _state.Settings.Theme, minAlpha: 42, maxAlpha: 174);
-                else if (drewGlass && light)
-                    _renderer.FillRoundedRect(box, r, Color.FromArgb(148, 244, 246, 250));
-                _renderer.G.Clip = prevClip;
+                _renderer.FillRoundedRect(box, r, light ? Color.FromArgb(4, 240, 242, 246) : Color.FromArgb(4, 11, 13, 20));
             }
-            if (!drewGlass) _renderer.FillRoundedRect(box, r, outerBg);
+            else
+            {
+                _renderer.FillRoundedRect(box, r, outerBg);
+            }
             _renderer.DrawRoundedRect(box, r, outerRim, 1.0f);
 
             if (_mode == PopupMode.Windows)
@@ -4555,6 +4634,17 @@ namespace OpenPixel.UI
             }
 
             _renderer.EndLayeredFrame(Handle, Location, 255);
+            if (wantsHwGlass)
+            {
+                uint tint = light
+                    ? DwmGlassBackingForm.PackAbgr(168, 240, 243, 248)
+                    : DwmGlassBackingForm.PackAbgr(199, 11, 13, 20);
+                _dwmBacking.SyncBehindRounded(Handle, Bounds, r * _scale, tint, _state.Settings.HideFromScreenshots);
+            }
+            else
+            {
+                _dwmBacking.HideBacking();
+            }
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -4674,6 +4764,7 @@ namespace OpenPixel.UI
             if (disposing)
             {
                 _outsideDismissTimer.Dispose();
+                _dwmBacking.Dispose();
                 UnregisterAllThumbnails();
                 _cards.Clear();
                 _renderer.Dispose();
@@ -4701,6 +4792,7 @@ namespace OpenPixel.UI
 
         private readonly GlobalAppState _state;
         private readonly LiquidGlassRenderer _renderer = new();
+        private readonly DwmGlassBackingForm _dwmBacking = new();
         private readonly System.Windows.Forms.Timer _timer = new() { Interval = 15 };
         private readonly Dictionary<string, float> _hover = new();
         private readonly Dictionary<string, float> _hoverTarget = new();

@@ -302,7 +302,8 @@ namespace OpenPixel.UI
         public static void RenderIslandFrame(
             LiquidGlassRenderer r, GlobalAppState state,
             Rectangle windowScreenRect, float canvasW, float canvasH, float timeSec,
-            Action onOpenSettings, Action<WidgetType> onToggleDesktopWidget)
+            Action onOpenSettings, Action<WidgetType> onToggleDesktopWidget,
+            bool useHardwareDwmGlass = false)
         {
             // Commit any queued slider/theme updates atomically on the render tick!
             state.CommitPendingParametersOnRenderTick();
@@ -352,10 +353,22 @@ namespace OpenPixel.UI
                 Region prevClip = r.G.Clip;
                 r.G.SetClip(path, CombineMode.Replace);
 
-                // 1. Surface Fill: Exact Kyant0/AndroidLiquidGlass C# port covering the full
-                // flared notch silhouette — including the idling strip so it blurs its real background fast & efficiently.
+                // 1. Surface Fill: Hardware Windows DWM Acrylic when enabled on AC (0ms readback, live composite),
+                //    with pre-baked obsidian gradient on battery or CPU backdrop fallback when requested.
                 bool drewGlass = false;
-                if (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic)
+                bool wantsHwGlass = useHardwareDwmGlass &&
+                    (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic) &&
+                    !(state.IsFullscreenGameActive && !state.IslandOpen && !s.GameStripShowBackground);
+                bool onBatteryLow = PowerAndDisplayProfile.IsBatteryLowPowerActive(state);
+                if (wantsHwGlass)
+                {
+                    Color hitAlphaTint = theme.IsLight
+                        ? Color.FromArgb(4, 240, 242, 246)
+                        : Color.FromArgb(4, 10, 12, 18);
+                    r.FillRoundedRect(new RectangleF(left - 24, top - 24, width + 48, height + 48), 1.0f, hitAlphaTint);
+                    drewGlass = true;
+                }
+                else if ((s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic) && !onBatteryLow)
                 {
                     float flare = (s.Edge == EdgePlacement.TopCenter && shapeNotch > 0.5f)
                         ? DipMetrics.FlareR * ((shapeNotch - 0.5f) * 2.0f)
@@ -407,18 +420,30 @@ namespace OpenPixel.UI
 
                 if (!drewGlass)
                 {
-                    Color surfaceFill = s.Theme switch
+                    if (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic)
                     {
-                        SurfaceTheme.LiquidGlass => theme.IsLight ? Color.FromArgb(200, 232, 236, 244) : Color.FromArgb(204, 10, 12, 16),
-                        SurfaceTheme.CandyGlass  => Color.FromArgb(185, 212, 88, 168),
-                        SurfaceTheme.Acrylic     => Color.FromArgb(198, 18, 21, 28),
-                        _                        => theme.Fill
-                    };
-                    if (state.IsFullscreenGameActive && !state.IslandOpen && !s.GameStripShowBackground)
-                    {
-                        surfaceFill = Color.FromArgb(4, 0, 0, 0);
+                        Color gradTop = theme.IsLight
+                            ? Color.FromArgb(228, 236, 240, 248)
+                            : (s.Theme == SurfaceTheme.CandyGlass ? Color.FromArgb(228, 40, 18, 48) : Color.FromArgb(228, 14, 17, 24));
+                        Color gradBot = theme.IsLight
+                            ? Color.FromArgb(242, 222, 228, 238)
+                            : (s.Theme == SurfaceTheme.CandyGlass ? Color.FromArgb(242, 22, 10, 28) : Color.FromArgb(244, 8, 10, 14));
+                        if (state.IsFullscreenGameActive && !state.IslandOpen && !s.GameStripShowBackground)
+                        {
+                            gradTop = Color.FromArgb(4, 0, 0, 0);
+                            gradBot = Color.FromArgb(4, 0, 0, 0);
+                        }
+                        var gradBounds = new RectangleF(left - 24, top - 2, width + 48, Math.Max(8.0f, height + 4.0f));
+                        using var obsBrush = new LinearGradientBrush(gradBounds, gradTop, gradBot, 90.0f);
+                        r.G.FillRectangle(obsBrush, gradBounds);
                     }
-                    r.FillRoundedRect(new RectangleF(left - 20, top - 20, width + 40, height + 40), 1.0f, surfaceFill);
+                    else
+                    {
+                        Color surfaceFill = theme.Fill;
+                        if (state.IsFullscreenGameActive && !state.IslandOpen && !s.GameStripShowBackground)
+                            surfaceFill = Color.FromArgb(4, 0, 0, 0);
+                        r.FillRoundedRect(new RectangleF(left - 20, top - 20, width + 40, height + 40), 1.0f, surfaceFill);
+                    }
                 }
 
                 // 2. Full-Bleed Album-Art Backdrop:
@@ -487,19 +512,24 @@ namespace OpenPixel.UI
                 else
                 {
                     Color rimTop = theme.IsLight
-                        ? Color.FromArgb(56, 12, 12, 14)
-                        : (drewGlass ? Color.FromArgb(88, 255, 255, 255)
+                        ? Color.FromArgb(60, 12, 12, 14)
+                        : (drewGlass ? Color.FromArgb(82, 255, 255, 255)
                             : (s.Theme == SurfaceTheme.Black || s.Theme == SurfaceTheme.PureBlack
-                                ? Color.FromArgb(24, 255, 255, 255)
+                                ? Color.FromArgb(26, 255, 255, 255)
                                 : Color.FromArgb(72, theme.Edge.R, theme.Edge.G, theme.Edge.B)));
                     Color rimBot = theme.IsLight
                         ? Color.FromArgb(22, 12, 12, 14)
-                        : Color.FromArgb(drewGlass ? 32 : 18, theme.Edge.R, theme.Edge.G, theme.Edge.B);
+                        : Color.FromArgb(drewGlass ? 22 : 18, theme.Edge.R, theme.Edge.G, theme.Edge.B);
                     using var rimGrad = new LinearGradientBrush(
                         new RectangleF(left - 20.0f, top, width + 40.0f, Math.Max(4.0f, height)),
                         rimTop, rimBot, 90.0f);
                     using var rimPen = new Pen(rimGrad, drewGlass ? 1.3f : 1.15f);
                     r.G.DrawPath(rimPen, path);
+                    if (drewGlass && !collapsedShape && !theme.IsLight)
+                    {
+                        using var topSheenPen = new Pen(Color.FromArgb(30, 255, 255, 255), 1.0f);
+                        r.G.DrawLine(topSheenPen, left + radius * 0.5f, top + 0.8f, left + width - radius * 0.5f, top + 0.8f);
+                    }
                 }
 
                 // 3-second hover tooltip for any button in the open notch
@@ -4026,7 +4056,7 @@ namespace OpenPixel.UI
 
                 case PanelId.Launcher:
                 {
-                    // Tools Tab (6-Square-Dots): Screenshot / Snip / Record launcher, 6 quick-tool slots, + recent captures
+                    // Quick Tools & Utilities 3x2 grid + compact pinned app shortcuts + recent captures
                     string[] capLabels = { "Screenshot", "Snip", state.IsRecordingScreen ? "Stop Rec" : "Record" };
                     string[] capIcons = { "camera", "scissors", "" };
                     float capGap = 10.0f;
@@ -4034,19 +4064,19 @@ namespace OpenPixel.UI
                     for (int i = 0; i < 3; ++i)
                     {
                         float bx = bodyLeft + i * (capW + capGap);
-                        var bRect = new RectangleF(bx, bodyTop, capW, 42.0f);
+                        var bRect = new RectangleF(bx, bodyTop, capW, 40.0f);
                         float bHov = EaseHover(state, $"l-cap-h-{i}", r.IsHovered(bRect, state.PointerDipX, state.PointerDipY));
-                        r.FillRoundedRect(bRect, 14.0f, Color.FromArgb((int)(28 + 18 * bHov), 255, 255, 255));
+                        r.FillRoundedRect(bRect, 13.0f, Color.FromArgb((int)(28 + 18 * bHov), 255, 255, 255));
                         if (i == 2)
                         {
-                            r.FillCircle(bx + 28.0f, bRect.Y + 21.0f, 5.5f, Color.FromArgb(255, 255, 69, 58));
-                            r.DrawTextStr(capLabels[i], new RectangleF(bx + 42.0f, bRect.Y, capW - 48.0f, bRect.Height), 13.0f, true, theme.TextPrimary);
+                            r.FillCircle(bx + 26.0f, bRect.Y + 20.0f, 5.2f, Color.FromArgb(255, 255, 69, 58));
+                            r.DrawTextStr(capLabels[i], new RectangleF(bx + 40.0f, bRect.Y, capW - 46.0f, bRect.Height), 12.8f, true, theme.TextPrimary);
                         }
                         else
                         {
-                            float ix = bx + 26.0f;
-                            r.DrawLucideIcon(capIcons[i], ix, bRect.Y + 21.0f, 16.5f, theme.TextPrimary);
-                            r.DrawTextStr(capLabels[i], new RectangleF(ix + 14.0f, bRect.Y, capW - 44.0f, bRect.Height), 13.0f, true, theme.TextPrimary);
+                            float ix = bx + 24.0f;
+                            r.DrawLucideIcon(capIcons[i], ix, bRect.Y + 20.0f, 16.0f, theme.TextPrimary);
+                            r.DrawTextStr(capLabels[i], new RectangleF(ix + 14.0f, bRect.Y, capW - 42.0f, bRect.Height), 12.8f, true, theme.TextPrimary);
                         }
                         int capI = i;
                         r.AddHitRegion($"l-cap-{i}", bRect, () =>
@@ -4073,51 +4103,103 @@ namespace OpenPixel.UI
                         });
                     }
 
-                    // 6 customizable quick-tool slots
-                    float slotGap = 8.0f;
-                    float slotW = (bodyW - slotGap * 5.0f) / 6.0f;
-                    float slotY = bodyTop + 50.0f;
-                    for (int i = 0; i < 6; ++i)
+                    // Row 2: Built-in high-utility daily tools (OCR Text, Color Pick, Keep Awake)
+                    float row2Y = bodyTop + 46.0f;
+                    bool awakeOn = FileMagicService.IsKeepAwakeActive;
+                    string[] utilLabels = { "OCR Text", "Color Pick", FileMagicService.KeepAwakeShortLabel };
+                    string[] utilIcons = { "file-text", "palette", "zap" };
+                    for (int i = 0; i < 3; ++i)
                     {
-                        float sx = bodyLeft + i * (slotW + slotGap);
-                        var sRect = new RectangleF(sx, slotY, slotW, 50.0f);
-                        var slot = state.LauncherSlots[i];
-                        bool configured = slot != null && !string.IsNullOrEmpty(slot.TargetPath);
-                        float sHov = EaseHover(state, $"l-slot-h-{i}", r.IsHovered(sRect, state.PointerDipX, state.PointerDipY));
-                        if (configured)
+                        float ux = bodyLeft + i * (capW + capGap);
+                        var uRect = new RectangleF(ux, row2Y, capW, 40.0f);
+                        float uHov = EaseHover(state, $"l-util-h-{i}", r.IsHovered(uRect, state.PointerDipX, state.PointerDipY));
+                        bool activeTint = (i == 2 && awakeOn);
+                        Color bgCol = activeTint
+                            ? Color.FromArgb((int)(46 + 20 * uHov), 255, 214, 10)
+                            : Color.FromArgb((int)(24 + 18 * uHov), 255, 255, 255);
+                        r.FillRoundedRect(uRect, 13.0f, bgCol);
+                        if (activeTint)
+                            r.DrawRoundedRect(uRect, 13.0f, Color.FromArgb(145, 255, 214, 10), 1.0f);
+                        float ix = ux + 24.0f;
+                        Color icoCol = activeTint ? Color.FromArgb(255, 255, 214, 10) : theme.Accent;
+                        r.DrawLucideIcon(utilIcons[i], ix, uRect.Y + 20.0f, 15.5f, icoCol);
+                        r.DrawTextStr(utilLabels[i], new RectangleF(ix + 14.0f, uRect.Y, capW - 42.0f, uRect.Height), 12.6f, true, theme.TextPrimary);
+                        int utilI = i;
+                        r.AddHitRegion($"l-util-{i}", uRect, () =>
                         {
-                            r.FillRoundedRect(sRect, 13.0f, Color.FromArgb((int)(22 + 18 * sHov), slot.BadgeColor.R, slot.BadgeColor.G, slot.BadgeColor.B));
-                            Bitmap appIco = AppIcons.ForShortcut(slot.TargetPath);
-                            if (appIco != null)
+                            if (utilI == 0)
                             {
-                                r.G.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                                try { r.G.DrawImage(appIco, sx + (slotW - 26.0f) * 0.5f, slotY + 12.0f, 26.0f, 26.0f); } catch { }
+                                state.IslandOpen = false;
+                                WindowsSystemHooks.CaptureOcrTextSnip(state);
+                            }
+                            else if (utilI == 1)
+                            {
+                                state.IslandOpen = false;
+                                WindowsSystemHooks.LaunchInteractiveColorLoupe(state);
                             }
                             else
                             {
-                                r.FillCircle(sx + slotW * 0.5f, slotY + 25.0f, 12.0f, slot.BadgeColor);
-                                r.DrawTextStr((i + 1).ToString(), sRect, 12.0f, true, Color.White, mono: true, hAlign: StringAlignment.Center);
+                                FileMagicService.CycleKeepAwake(state);
                             }
-                            r.DrawTextStr(EndEllipsis(slot.Label, 10), new RectangleF(sx - 2.0f, slotY + 52.0f, slotW + 4.0f, 18.0f), 11.0f, false, theme.TextMuted, hAlign: StringAlignment.Center);
+                        });
+                    }
+
+                    // Compact custom pinned app shortcuts strip (configured apps launch on click; + Pin configures next empty slot)
+                    float pinY = row2Y + 46.0f;
+                    var configuredSlots = new List<(int idx, LauncherSlot cfg)>();
+                    int firstEmptyIdx = -1;
+                    for (int i = 0; i < 6; ++i)
+                    {
+                        var sl = state.LauncherSlots[i];
+                        if (sl != null && !string.IsNullOrEmpty(sl.TargetPath)) configuredSlots.Add((i, sl));
+                        else if (firstEmptyIdx < 0) firstEmptyIdx = i;
+                    }
+                    float pinX = bodyLeft;
+                    float pinMaxRight = bodyLeft + bodyW - (firstEmptyIdx >= 0 ? 92.0f : 0.0f);
+                    for (int ci = 0; ci < configuredSlots.Count; ++ci)
+                    {
+                        var (slotIdx, slCfg) = configuredSlots[ci];
+                        string sName = string.IsNullOrWhiteSpace(slCfg.Label) ? $"App {slotIdx + 1}" : slCfg.Label;
+                        float pillW = Math.Clamp(34.0f + r.MeasureTextWidth(sName, 11.2f, true), 76.0f, 134.0f);
+                        if (pinX + pillW > pinMaxRight) break;
+                        var pRect = new RectangleF(pinX, pinY, pillW, 26.0f);
+                        float pHov = EaseHover(state, $"l-slot-h-{slotIdx}", r.IsHovered(pRect, state.PointerDipX, state.PointerDipY));
+                        r.FillRoundedRect(pRect, 9.0f, Color.FromArgb((int)(24 + 20 * pHov), 255, 255, 255));
+                        Bitmap appIco = AppIcons.ForShortcut(slCfg.TargetPath);
+                        if (appIco != null)
+                        {
+                            r.G.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            try { r.G.DrawImage(appIco, pRect.X + 7.0f, pRect.Y + 5.0f, 16.0f, 16.0f); } catch { }
                         }
                         else
                         {
-                            using var dash = new Pen(Color.FromArgb((int)(78 + 44 * sHov), theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B), 1.3f);
-                            dash.DashStyle = DashStyle.Custom;
-                            dash.DashPattern = new[] { 3.5f, 3.5f };
-                            using var sp = RoundedRectPath(sRect, 13.0f);
-                            r.G.DrawPath(dash, sp);
-                            r.DrawLucideIcon("plus", sx + slotW * 0.5f, slotY + 25.0f, 14.5f, theme.TextMuted);
-                            r.DrawTextStr("Add", new RectangleF(sx - 2.0f, slotY + 52.0f, slotW + 4.0f, 18.0f), 11.2f, false,
-                                Color.FromArgb(215, theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B), hAlign: StringAlignment.Center);
+                            r.FillCircle(pRect.X + 14.0f, pRect.Y + 13.0f, 5.5f, slCfg.BadgeColor);
                         }
-                        int slotIdx = i;
-                        r.AddHitRegion($"l-slot-{i}", sRect, () => WindowsSystemHooks.ConfigureLauncherSlot(state, slotIdx));
+                        r.DrawTextStr(EndEllipsis(sName, 11), new RectangleF(pRect.X + 26.0f, pRect.Y, pillW - 30.0f, 26.0f), 11.2f, false, theme.TextPrimary);
+                        string launchTarget = slCfg.TargetPath;
+                        int editIdx = slotIdx;
+                        r.AddHitRegion($"l-slot-{slotIdx}", pRect, () =>
+                        {
+                            state.IslandOpen = false;
+                            try { Process.Start(new ProcessStartInfo(launchTarget) { UseShellExecute = true }); }
+                            catch { WindowsSystemHooks.ConfigureLauncherSlot(state, editIdx); }
+                        });
+                        pinX += pillW + 6.0f;
+                    }
+                    if (firstEmptyIdx >= 0)
+                    {
+                        var addRect = new RectangleF(pinX, pinY, Math.Min(92.0f, bodyLeft + bodyW - pinX), 26.0f);
+                        float aHov = EaseHover(state, "l-pin-add", r.IsHovered(addRect, state.PointerDipX, state.PointerDipY));
+                        r.FillRoundedRect(addRect, 9.0f, Color.FromArgb((int)(16 + 18 * aHov), 255, 255, 255));
+                        r.DrawLucideIcon("plus", addRect.X + 13.0f, addRect.Y + 13.0f, 11.5f, theme.TextMuted);
+                        r.DrawTextStr("Pin app", new RectangleF(addRect.X + 23.0f, addRect.Y, addRect.Width - 26.0f, 26.0f), 11.2f, false, theme.TextMuted);
+                        int targetEmpty = firstEmptyIdx;
+                        r.AddHitRegion("l-slot-add", addRect, () => WindowsSystemHooks.ConfigureLauncherSlot(state, targetEmpty));
                     }
 
                     // Recent captured screenshots strip
                     var captures = GetRecentCapturesCached();
-                    float stripY = slotY + 76.0f;
+                    float stripY = row2Y + 80.0f;
                     if (captures.Count > 0)
                     {
                         r.DrawTextStr("Recent captures", new RectangleF(bodyLeft, stripY, 120.0f, 18.0f), 10.8f, true, theme.TextMuted);

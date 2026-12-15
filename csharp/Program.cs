@@ -44,6 +44,7 @@ namespace OpenPixel
 
         private readonly GlobalAppState _state = GlobalAppState.Instance;
         private readonly LiquidGlassRenderer _renderer = new();
+        private readonly DwmGlassBackingForm _dwmBacking = new();
         private SettingsWindow _settingsWindow;
         private OnboardingWindow _onboardingWindow;
         private Action _onSettingsChanged;
@@ -206,6 +207,7 @@ namespace OpenPixel
                     }
                     else if (hiddenForFs && Visible)
                     {
+                        _dwmBacking.HideBacking();
                         Hide();
                     }
                 }
@@ -1199,10 +1201,33 @@ namespace OpenPixel
             if (_state.Media.HasSession && _state.Media.IsPlaying) return true;
             if (_state.IsRecordingScreen || _state.ObsRecordingActive || _state.Sensors.MicActive) return true;
             if (_state.Media.LyricsFetching || _state.WebDrawerVisible) return true;
-            // Keep Liquid Glass live while open or hovered so moving windows behind it never lag.
-            if (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass)
-                return _state.IslandOpen || _state.PointerInsideIsland;
             return false;
+        }
+
+        private bool WantsIslandHardwareDwmGlass()
+        {
+            var s = _state.Settings;
+            if (s.DrawWithProcessor || _state.IsThemeBlending) return false;
+            if (s.Theme != SurfaceTheme.LiquidGlass && s.Theme != SurfaceTheme.CandyGlass && s.Theme != SurfaceTheme.Acrylic) return false;
+            if (PowerAndDisplayProfile.IsBatteryLowPowerActive(_state)) return false;
+            if (_state.IsFullscreenGameActive && !_state.IslandOpen && !s.GameStripShowBackground) return false;
+            return true;
+        }
+
+        private uint GetIslandDwmTint(bool collapsedShape)
+        {
+            var s = _state.Settings;
+            ThemeSpec theme = ThemeSpec.Get(s.Theme);
+            if (theme.IsLight)
+                return DwmGlassBackingForm.PackAbgr(collapsedShape ? (byte)216 : (byte)168, 236, 239, 246);
+            if (collapsedShape)
+                return DwmGlassBackingForm.PackAbgr(234, 9, 11, 16);
+            return s.Theme switch
+            {
+                SurfaceTheme.CandyGlass => DwmGlassBackingForm.PackAbgr(178, 28, 12, 34),
+                SurfaceTheme.Acrylic    => DwmGlassBackingForm.PackAbgr(216, 14, 17, 24),
+                _                       => DwmGlassBackingForm.PackAbgr(199, 10, 12, 18),
+            };
         }
 
         public void RenderIslandNow()
@@ -1219,6 +1244,7 @@ namespace OpenPixel
                              (_state.IsAnyFullscreenApp && _state.Settings.HideNotchInAllFullscreenApps));
             if (_state.IslandHidden || fsHidden)
             {
+                _dwmBacking.HideBacking();
                 if (Visible) Hide();
                 StopAnimTimer();
                 return;
@@ -1239,13 +1265,51 @@ namespace OpenPixel
                 PositionOnTargetMonitor();
                 if (!_renderer.BeginLayeredFrame(Width, Height, 1.0f)) return;
 
+                bool hwGlass = WantsIslandHardwareDwmGlass();
                 float timeSec = (float)Stopwatch.GetElapsedTime(AnimClockStart).TotalSeconds;
                 IslandTabsRenderer.RenderIslandFrame(
                     _renderer, _state, Bounds, Width, Height, timeSec,
                     onOpenSettings: () => EnsureSettingsWindow().ToggleVisibility(),
-                    onToggleDesktopWidget: wt => AuxiliaryWindows.ToggleDesktopWidget(_state, wt));
+                    onToggleDesktopWidget: wt => AuxiliaryWindows.ToggleDesktopWidget(_state, wt),
+                    useHardwareDwmGlass: hwGlass);
 
                 _renderer.EndLayeredFrame(Handle, Location, 255);
+
+                if (hwGlass)
+                {
+                    IslandTabsRenderer.ComputeCurrentIslandGeometry(
+                        _state, Width, out float gl, out float gt, out float gw, out float gh, out float gr);
+                    if (gw > 1.0f && gh > 1.0f)
+                    {
+                        bool collapsedShape = gh < 12.0f ||
+                            (_state.IsFullscreenGameActive && !_state.IslandOpen &&
+                             _state.Settings.GameOverlayMasterEnabled &&
+                             _state.Settings.GameOverlayMode == GameOverlayMode.SlimStrip);
+                        float shapeNotch = collapsedShape
+                            ? 1.0f
+                            : Math.Clamp(_state.NotchSpring.Value / 100.0f, 0.0f, 1.0f);
+                        using var gPath = _renderer.CreateIslandOrNotchPath(gl, gt, gw, gh, gr, shapeNotch, _state.Settings.Edge);
+                        long sig = ((long)Math.Round(gl) & 0xFFFL)
+                                 | (((long)Math.Round(gt) & 0xFFFL) << 12)
+                                 | (((long)Math.Round(gw) & 0xFFFL) << 24)
+                                 | (((long)Math.Round(gh) & 0xFFFL) << 36)
+                                 | (((long)Math.Round(gr) & 0xFFL) << 48)
+                                 | (collapsedShape ? (1L << 58) : 0L)
+                                 | ((long)_state.Settings.Edge << 60);
+                        _dwmBacking.SyncBehindPath(
+                            Handle, Bounds, gPath,
+                            GetIslandDwmTint(collapsedShape),
+                            _state.Settings.HideFromScreenshots, sig);
+                    }
+                    else
+                    {
+                        _dwmBacking.HideBacking();
+                    }
+                }
+                else
+                {
+                    _dwmBacking.HideBacking();
+                }
             }
             catch
             {
@@ -2218,6 +2282,7 @@ namespace OpenPixel
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
             AuxiliaryWindows.CloseAll(_state);
+            _dwmBacking.Dispose();
             AppIcons.Shutdown();
             ConfigManager.SaveAtomic(_state);
             _onboardingWindow?.Close();
