@@ -37,11 +37,14 @@ export async function applyTemplateToDesktop(
   const origin = window.location.origin;
   const wpPath = spec.Wallpaper?.CustomWallpaperPath || '';
   const absWp = wpPath.startsWith('/') ? `${origin}${wpPath}` : wpPath;
+  const lvPath = spec.Wallpaper?.LiveVideoUrl || '';
+  const absLv = lvPath.startsWith('/') ? `${origin}${lvPath}` : lvPath;
   const resolvedSpec: DesktopTemplateSpec = {
     ...spec,
     Wallpaper: {
       ...spec.Wallpaper,
       CustomWallpaperPath: absWp,
+      LiveVideoUrl: absLv,
     },
   };
 

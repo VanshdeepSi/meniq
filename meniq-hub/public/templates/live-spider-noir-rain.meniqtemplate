@@ -1,0 +1,92 @@
+{
+  "Id": "live-spider-noir-rain",
+  "Name": "Spider-Noir Halftone Storm",
+  "Description": "Graphic comic halftone city silhouettes with crimson neon horizon, vertical downpour & sharp lightning flashes.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/posters/spider-noir-rain-4k.jpg",
+    "WallpaperType": "shader",
+    "ShaderId": "spider-noir-rain",
+    "ShaderUniforms": {
+      "Speed": 1.15,
+      "AccentA": "#EF4444",
+      "AccentB": "#38BDF8",
+      "Intensity": 1.1,
+      "MouseReactive": true,
+      "AudioReactive": true
+    },
+    "LiveVideoUrl": ""
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 0,
+    "GlassBlurRadius": 22,
+    "AccentColorArgb": -1096636,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 0,
+      "NormX": 0.04,
+      "NormY": 0.09,
+      "NormW": 0.34,
+      "NormH": 0.2,
+      "ScalePercent": 100,
+      "StyleMode": 3,
+      "OpacityPercent": 96,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -1096636,
+      "Archetype": "split-poster-condensed",
+      "Align": "left",
+      "FontFamily": "Anton",
+      "AccentHex": "#EF4444",
+      "Label": "EARTH-1610 · NOIR",
+      "SizeClass": "medium",
+      "StackTypes": []
+    },
+    {
+      "Type": 21,
+      "NormX": 0.77,
+      "NormY": 0.65,
+      "NormW": 0.18,
+      "NormH": 0.22,
+      "ScalePercent": 100,
+      "StyleMode": 0,
+      "OpacityPercent": 94,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": -1096636,
+      "Archetype": "",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#EF4444",
+      "Label": "",
+      "SizeClass": "small",
+      "StackTypes": []
+    }
+  ],
+  "Lyrics": {
+    "Preset": 5,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.25,
+    "NormY": 0.78,
+    "NormW": 0.46,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false,
+    "Align": "center",
+    "FontFamily": "Anton",
+    "AccentHex": "#EF4444",
+    "GlowColor": "#EF4444"
+  }
+}

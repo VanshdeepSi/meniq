@@ -6,7 +6,10 @@
   "Wallpaper": {
     "ProceduralTheme": 0,
     "BuiltInWallpaperName": "",
-    "CustomWallpaperPath": "/wallpapers/basketball-clutch-4k.jpg"
+    "CustomWallpaperPath": "/wallpapers/basketball-clutch-4k.jpg",
+    "WallpaperType": "static",
+    "ShaderId": "",
+    "LiveVideoUrl": ""
   },
   "Notch": {
     "Shape": 1,

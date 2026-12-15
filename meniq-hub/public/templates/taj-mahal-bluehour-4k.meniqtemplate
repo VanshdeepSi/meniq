@@ -6,7 +6,10 @@
   "Wallpaper": {
     "ProceduralTheme": 0,
     "BuiltInWallpaperName": "",
-    "CustomWallpaperPath": "/wallpapers/taj-mahal-bluehour-4k-4k.jpg"
+    "CustomWallpaperPath": "/wallpapers/taj-mahal-bluehour-4k-4k.jpg",
+    "WallpaperType": "static",
+    "ShaderId": "",
+    "LiveVideoUrl": ""
   },
   "Notch": {
     "Shape": 1,

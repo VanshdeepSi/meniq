@@ -6,7 +6,10 @@
   "Wallpaper": {
     "ProceduralTheme": 0,
     "BuiltInWallpaperName": "",
-    "CustomWallpaperPath": "/wallpapers/spiderman-neon-rain-4k.jpg"
+    "CustomWallpaperPath": "/wallpapers/spiderman-neon-rain-4k.jpg",
+    "WallpaperType": "static",
+    "ShaderId": "",
+    "LiveVideoUrl": ""
   },
   "Notch": {
     "Shape": 1,

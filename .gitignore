@@ -8,6 +8,7 @@ App/build/
 App/main.apk
 .vs/
 .tmp/
+.tmp_posters/
 .nuget_packages/
 .dotnet_appdata/
 .dotnet_localappdata/

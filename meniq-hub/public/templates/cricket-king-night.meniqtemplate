@@ -6,7 +6,10 @@
   "Wallpaper": {
     "ProceduralTheme": 0,
     "BuiltInWallpaperName": "",
-    "CustomWallpaperPath": "/wallpapers/cricket-king-night-4k.jpg"
+    "CustomWallpaperPath": "/wallpapers/cricket-king-night-4k.jpg",
+    "WallpaperType": "static",
+    "ShaderId": "",
+    "LiveVideoUrl": ""
   },
   "Notch": {
     "Shape": 1,

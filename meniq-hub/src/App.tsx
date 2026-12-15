@@ -5,12 +5,14 @@ import { HUB_TEMPLATES } from './data/templates';
 import { fetchLiveTemplates, incrementTemplateStat, isSupabaseConfigured } from './lib/supabase';
 import { HubCategory, HubTemplateItem, downloadMeniqTemplate } from './types';
 import { DesktopSimulator } from './components/DesktopSimulator';
+import { LiveWallpaperCanvas } from './components/LiveWallpaperCanvas';
 import { TemplateBuilder } from './components/TemplateBuilder';
 import { InstallGuide } from './components/InstallGuide';
 import { MeniqPingResult, applyTemplateToDesktop, pingMeniqDesktop } from './utils/desktopBridge';
 
 const TABS: HubCategory[] = [
   'All',
+  'Live Wallpapers',
   'Football',
   'Cinema & Heroes',
   'Sports & Speed',
@@ -24,6 +26,8 @@ const TABS: HubCategory[] = [
 ];
 
 const SPOTLIGHT_IDS = [
+  'live-obsidian-meniscus',
+  'live-gargantua-horizon',
   'messi-goat-10',
   'spiderman-neon-rain',
   'interstellar-beyond',
@@ -163,6 +167,7 @@ export const App: React.FC = () => {
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [simulatedItem, setSimulatedItem] = useState<HubTemplateItem | null>(null);
   const [appliedId, setAppliedId] = useState<string | null>(null);
+  const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
   const [desktopConn, setDesktopConn] = useState<MeniqPingResult>({ connected: false, port: 47821 });
   const [heroIdx, setHeroIdx] = useState(0);
 
@@ -369,15 +374,30 @@ export const App: React.FC = () => {
                 onClick={() => setSimulatedItem(heroItem)}
                 className="relative aspect-video cursor-pointer overflow-hidden border-t border-white/10 bg-black lg:col-span-7 lg:aspect-auto lg:min-h-[300px] lg:border-l lg:border-t-0"
               >
-                <img
-                  src={heroItem.wallpaperPreview}
-                  alt={heroItem.name}
-                  className="h-full w-full object-cover transition duration-700 hover:scale-[1.02]"
-                />
+                {heroItem.wallpaperType === 'shader' && heroItem.shaderId ? (
+                  <LiveWallpaperCanvas
+                    shaderId={heroItem.shaderId}
+                    speed={heroItem.shaderUniforms?.Speed ?? 1.0}
+                    accentA={heroItem.shaderUniforms?.AccentA ?? heroItem.accentHex}
+                    accentB={heroItem.shaderUniforms?.AccentB ?? heroItem.secondaryHex ?? '#818CF8'}
+                    intensity={heroItem.shaderUniforms?.Intensity ?? 1.0}
+                    mouseReactive={heroItem.shaderUniforms?.MouseReactive ?? true}
+                    audioReactive={heroItem.shaderUniforms?.AudioReactive ?? true}
+                    paused={Boolean(simulatedItem)}
+                    posterUrl={heroItem.wallpaperPreview}
+                    className="h-full w-full"
+                  />
+                ) : (
+                  <img
+                    src={heroItem.wallpaperPreview}
+                    alt={heroItem.name}
+                    className="h-full w-full object-cover transition duration-700 hover:scale-[1.02]"
+                  />
+                )}
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#090B10]/50 via-transparent to-black/20" />
                 {renderUniqueCardComposition(heroItem)}
                 <span className="pointer-events-none absolute right-3 top-3 rounded-lg border border-white/15 bg-black/65 px-2.5 py-1 text-[10px] font-semibold tracking-wide text-white backdrop-blur-md">
-                  3840 × 2160 UHD
+                  {heroItem.wallpaperType && heroItem.wallpaperType !== 'static' ? 'LIVE · 60FPS SHADER' : '3840 × 2160 UHD'}
                 </span>
               </div>
             </div>
@@ -408,7 +428,15 @@ export const App: React.FC = () => {
                       className="absolute inset-0 rounded-xl bg-[#2BE4EA] shadow-[0_0_20px_rgba(43,228,234,0.35)]"
                     />
                   )}
-                  <span className="relative z-10">{tab}</span>
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    {tab === 'Live Wallpapers' && (
+                      <span className="relative flex h-2 w-2">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-400 opacity-75" />
+                        <span className={`relative inline-flex h-2 w-2 rounded-full ${active ? 'bg-[#06070A]' : 'bg-[#2BE4EA]'}`} />
+                      </span>
+                    )}
+                    {tab}
+                  </span>
                 </button>
               );
             })}
@@ -470,9 +498,11 @@ export const App: React.FC = () => {
               <article
                 key={item.id}
                 onClick={() => setSimulatedItem(item)}
+                onMouseEnter={() => setHoveredCardId(item.id)}
+                onMouseLeave={() => setHoveredCardId((cur) => (cur === item.id ? null : cur))}
                 className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0A0C12] transition hover:border-white/25 hover:shadow-[0_20px_50px_rgba(0,0,0,0.65)]"
               >
-                {/* Edge-to-edge 16:9 Preview with Bespoke Composition */}
+                {/* Edge-to-edge 16:9 Preview with Bespoke Composition (Live Shader animates on hover for 0 idle GPU) */}
                 <div className="relative aspect-video w-full overflow-hidden border-b border-white/10 bg-black">
                   <img
                     src={item.wallpaperPreview}
@@ -480,6 +510,19 @@ export const App: React.FC = () => {
                     className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
                     loading="lazy"
                   />
+                  {hoveredCardId === item.id && item.wallpaperType === 'shader' && item.shaderId && !simulatedItem && (
+                    <LiveWallpaperCanvas
+                      shaderId={item.shaderId}
+                      speed={item.shaderUniforms?.Speed ?? 1.0}
+                      accentA={item.shaderUniforms?.AccentA ?? item.accentHex}
+                      accentB={item.shaderUniforms?.AccentB ?? item.secondaryHex ?? '#818CF8'}
+                      intensity={item.shaderUniforms?.Intensity ?? 1.0}
+                      mouseReactive={item.shaderUniforms?.MouseReactive ?? true}
+                      audioReactive={item.shaderUniforms?.AudioReactive ?? true}
+                      posterUrl={item.wallpaperPreview}
+                      className="pointer-events-none absolute inset-0 h-full w-full"
+                    />
+                  )}
                   <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0A0C12]/65 via-transparent to-black/15" />
 
                   <div className="pointer-events-none absolute left-1/2 top-2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-black/72 px-2.5 py-0.5 backdrop-blur-md">
@@ -490,7 +533,7 @@ export const App: React.FC = () => {
                   {renderUniqueCardComposition(item)}
 
                   <span className="pointer-events-none absolute right-2.5 top-2 rounded-md border border-white/12 bg-black/65 px-1.5 py-0.5 text-[9px] font-semibold text-zinc-200 backdrop-blur-md group-hover:opacity-0 transition">
-                    4K UHD
+                    {item.wallpaperType && item.wallpaperType !== 'static' ? 'LIVE · 60FPS' : '4K UHD'}
                   </span>
                   <span className="pointer-events-none absolute right-2.5 top-2 inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black/72 px-2 py-0.5 text-[9px] font-medium text-zinc-100 opacity-0 backdrop-blur-md transition group-hover:opacity-100">
                     <Eye className="h-2.5 w-2.5 text-[#2BE4EA]" />

@@ -1,16 +1,30 @@
 import React, { useMemo, useState } from 'react';
-import { CloudUpload, Download, ImagePlus, Plus, Trash2, Zap } from 'lucide-react';
+import { CloudUpload, Download, Film, ImagePlus, Plus, Sparkles, Trash2, Zap } from 'lucide-react';
 import {
   DesktopTemplateSpec,
   LYRICS_PRESET_NAMES,
   TemplateWidgetSpec,
   WIDGET_LABELS,
+  WallpaperType,
   WidgetKindId,
   downloadMeniqTemplate,
   hexToArgbInt32,
 } from '../types';
 import { DesktopStage } from './DesktopStage';
 import { publishTemplateToSupabase } from '../lib/supabase';
+
+const LIVE_SHADERS: { id: string; label: string; accentA: string; accentB: string }[] = [
+  { id: 'obsidian-meniscus', label: 'Obsidian Liquid Meniscus', accentA: '#60A5FA', accentB: '#818CF8' },
+  { id: 'gargantua-horizon', label: 'Gargantua Event Horizon', accentA: '#F59E0B', accentB: '#FDE68A' },
+  { id: 'aurora-borealis', label: 'Nordic Aurora Curtains', accentA: '#10B981', accentB: '#8B5CF6' },
+  { id: 'cyber-rain-tokyo', label: 'Neo-Tokyo Midnight Rain', accentA: '#06B6D4', accentB: '#EC4899' },
+  { id: 'prism-audio-nebula', label: 'Audio-Reactive Prism Nebula', accentA: '#38BDF8', accentB: '#C084FC' },
+  { id: 'saturn-drift', label: 'Saturn Orbital Dust Drift', accentA: '#FACC15', accentB: '#60A5FA' },
+  { id: 'matchday-floodlights', label: 'Matchday Floodlight Mist', accentA: '#3B82F6', accentB: '#EF4444' },
+  { id: 'spider-noir-rain', label: 'Spider-Noir Halftone Storm', accentA: '#EF4444', accentB: '#38BDF8' },
+  { id: 'lofi-rainy-window', label: 'Lo-Fi Midnight Rainy Window', accentA: '#FB923C', accentB: '#38BDF8' },
+  { id: 'apex-telemetry-grid', label: 'Apex Telemetry Horizon', accentA: '#10B981', accentB: '#E5E7EB' },
+];
 
 const PROCEDURAL_THEMES = [
   { id: 0, label: 'Custom / Backdrop Image' },
@@ -23,8 +37,16 @@ const PROCEDURAL_THEMES = [
 ];
 
 export const TemplateBuilder: React.FC<{ onPublished?: () => void }> = ({ onPublished }) => {
-  const [name, setName] = useState('Cassini Obsidian Custom');
-  const [wallpaperUrl, setWallpaperUrl] = useState('/wallpapers/saturn-cassini-4k-preview.webp');
+  const [name, setName] = useState('Obsidian Meniscus Custom');
+  const [wallpaperType, setWallpaperType] = useState<WallpaperType>('shader');
+  const [shaderId, setShaderId] = useState<string>('obsidian-meniscus');
+  const [shaderSpeed, setShaderSpeed] = useState<number>(1.0);
+  const [shaderIntensity, setShaderIntensity] = useState<number>(1.0);
+  const [secondaryHex, setSecondaryHex] = useState<string>('#818CF8');
+  const [mouseReactive, setMouseReactive] = useState<boolean>(true);
+  const [audioReactive, setAudioReactive] = useState<boolean>(true);
+  const [liveVideoUrl, setLiveVideoUrl] = useState<string>('');
+  const [wallpaperUrl, setWallpaperUrl] = useState('/wallpapers/posters/obsidian-meniscus-preview.webp');
   const [wallpaperFile, setWallpaperFile] = useState<File | null>(null);
   const [publishState, setPublishState] = useState<{ busy: boolean; msg: string; ok?: boolean }>({
     busy: false,
@@ -32,7 +54,7 @@ export const TemplateBuilder: React.FC<{ onPublished?: () => void }> = ({ onPubl
   });
   const [proceduralTheme, setProceduralTheme] = useState<number>(0);
   const [surfaceMode, setSurfaceMode] = useState<'dark' | 'light'>('dark');
-  const [accentHex, setAccentHex] = useState('#2BE4EA');
+  const [accentHex, setAccentHex] = useState('#60A5FA');
   const [notchShape, setNotchShape] = useState<0 | 1>(1);
   const [blurRadius, setBlurRadius] = useState(22);
   const [dockMag, setDockMag] = useState(true);
@@ -56,9 +78,28 @@ export const TemplateBuilder: React.FC<{ onPublished?: () => void }> = ({ onPubl
       Description: 'Created with meniq Hub Template Builder.',
       IsBuiltIn: false,
       Wallpaper: {
-        ProceduralTheme: proceduralTheme,
+        ProceduralTheme: wallpaperType === 'static' ? proceduralTheme : 0,
         BuiltInWallpaperName: '',
-        CustomWallpaperPath: wallpaperUrl.startsWith('blob:') ? '' : wallpaperUrl,
+        CustomWallpaperPath:
+          wallpaperType === 'shader'
+            ? `/wallpapers/posters/${shaderId}-4k.jpg`
+            : wallpaperUrl.startsWith('blob:')
+            ? ''
+            : wallpaperUrl,
+        WallpaperType: wallpaperType,
+        ShaderId: wallpaperType === 'shader' ? shaderId : '',
+        ShaderUniforms:
+          wallpaperType === 'shader'
+            ? {
+                Speed: shaderSpeed,
+                AccentA: accentHex,
+                AccentB: secondaryHex,
+                Intensity: shaderIntensity,
+                MouseReactive: mouseReactive,
+                AudioReactive: audioReactive,
+              }
+            : undefined,
+        LiveVideoUrl: wallpaperType === 'video' && !liveVideoUrl.startsWith('blob:') ? liveVideoUrl : '',
       },
       Notch: {
         Shape: notchShape,
@@ -86,15 +127,21 @@ export const TemplateBuilder: React.FC<{ onPublished?: () => void }> = ({ onPubl
         ShowRomanization: false,
       },
     };
-  }, [accentHex, blurRadius, dockMag, lyricsEnabled, lyricsPreset, name, notchShape, proceduralTheme, surfaceMode, wallpaperUrl, widgets]);
+  }, [accentHex, audioReactive, blurRadius, dockMag, liveVideoUrl, lyricsEnabled, lyricsPreset, mouseReactive, name, notchShape, proceduralTheme, secondaryHex, shaderId, shaderIntensity, shaderSpeed, surfaceMode, wallpaperType, wallpaperUrl, widgets]);
 
   const handleUploadWallpaper = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const objUrl = URL.createObjectURL(file);
     setWallpaperFile(file);
-    setWallpaperUrl(objUrl);
-    setProceduralTheme(0);
+    if (file.type.startsWith('video/') || /\.(mp4|webm)$/i.test(file.name)) {
+      setWallpaperType('video');
+      setLiveVideoUrl(objUrl);
+    } else {
+      setWallpaperType('static');
+      setWallpaperUrl(objUrl);
+      setProceduralTheme(0);
+    }
   };
 
   const handlePublishToSupabase = async () => {
@@ -103,10 +150,15 @@ export const TemplateBuilder: React.FC<{ onPublished?: () => void }> = ({ onPubl
       item: {
         id: builtSpec.Id,
         name: builtSpec.Name,
-        category: 'Gaming & Minimal',
+        category: wallpaperType === 'static' ? 'Gaming & Minimal' : 'Live Wallpapers',
         tagline: builtSpec.Description,
         accentHex,
+        secondaryHex,
         surfaceMode,
+        wallpaperType,
+        shaderId: wallpaperType === 'shader' ? shaderId : undefined,
+        shaderUniforms: builtSpec.Wallpaper.ShaderUniforms,
+        liveVideoUrl: wallpaperType === 'video' ? liveVideoUrl : undefined,
         fontFamily: '"Space Grotesk", "Segoe UI", sans-serif',
         spec: builtSpec,
       },
@@ -173,17 +225,53 @@ export const TemplateBuilder: React.FC<{ onPublished?: () => void }> = ({ onPubl
           <div className="text-xs text-zinc-300">
             Drag any widget on the canvas to position it using normalized multi-monitor coordinates (<code className="text-[#2BE4EA]">0.0–1.0</code>).
           </div>
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/14 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/12">
-            <ImagePlus className="h-3.5 w-3.5 text-[#2BE4EA]" />
-            <span>Upload Wallpaper</span>
-            <input type="file" accept="image/*" onChange={handleUploadWallpaper} className="hidden" />
-          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            {(['shader', 'static', 'video'] as WallpaperType[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => {
+                  setWallpaperType(mode);
+                  if (mode === 'shader') {
+                    setWallpaperUrl(`/wallpapers/posters/${shaderId}-preview.webp`);
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                  wallpaperType === mode
+                    ? 'border-[#2BE4EA] bg-[#2BE4EA]/15 text-[#2BE4EA]'
+                    : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/10'
+                }`}
+              >
+                {mode === 'shader' && <Sparkles className="h-3.5 w-3.5" />}
+                {mode === 'static' && <ImagePlus className="h-3.5 w-3.5" />}
+                {mode === 'video' && <Film className="h-3.5 w-3.5" />}
+                <span>
+                  {mode === 'shader'
+                    ? 'Live Interactive Shader'
+                    : mode === 'static'
+                    ? 'Static 4K Image'
+                    : 'Live Video Loop'}
+                </span>
+              </button>
+            ))}
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/14 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/12">
+              <ImagePlus className="h-3.5 w-3.5 text-[#2BE4EA]" />
+              <span>{wallpaperType === 'video' ? 'Upload .mp4 / .webm' : 'Upload Wallpaper'}</span>
+              <input
+                type="file"
+                accept={wallpaperType === 'video' ? 'video/mp4,video/webm' : 'image/*,video/mp4,video/webm'}
+                onChange={handleUploadWallpaper}
+                className="hidden"
+              />
+            </label>
+          </div>
         </div>
 
         <DesktopStage
           spec={builtSpec}
           wallpaperUrl={wallpaperUrl}
           accentHex={accentHex}
+          secondaryHex={secondaryHex}
           surfaceMode={surfaceMode}
           interactiveDrag
           selectedWidgetIndex={selectedIdx}
@@ -250,20 +338,107 @@ export const TemplateBuilder: React.FC<{ onPublished?: () => void }> = ({ onPubl
           </div>
         </div>
 
-        <div>
-          <label className="block text-[11px] font-medium uppercase tracking-wider text-zinc-400">Backdrop Source</label>
-          <select
-            value={proceduralTheme}
-            onChange={(e) => setProceduralTheme(Number(e.target.value))}
-            className="mt-1.5 w-full rounded-xl border border-white/12 bg-[#0B0D14] px-2.5 py-2 text-xs text-white outline-none"
-          >
-            {PROCEDURAL_THEMES.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        {wallpaperType === 'shader' ? (
+          <div className="space-y-2.5 rounded-xl border border-cyan-400/20 bg-cyan-500/[0.05] p-3">
+            <label className="block text-[11px] font-medium uppercase tracking-wider text-cyan-200">
+              Live Interactive Shader (SkSL + WebGL2)
+            </label>
+            <select
+              value={shaderId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setShaderId(nextId);
+                setWallpaperUrl(`/wallpapers/posters/${nextId}-preview.webp`);
+                const match = LIVE_SHADERS.find((s) => s.id === nextId);
+                if (match) {
+                  setAccentHex(match.accentA);
+                  setSecondaryHex(match.accentB);
+                }
+              }}
+              className="w-full rounded-xl border border-white/12 bg-[#0B0D14] px-2.5 py-2 text-xs text-white outline-none"
+            >
+              {LIVE_SHADERS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            <div className="grid grid-cols-2 gap-2.5 text-[11px] text-zinc-300">
+              <label className="space-y-1">
+                <span>Speed ({shaderSpeed.toFixed(2)}x)</span>
+                <input
+                  type="range"
+                  min={0.25}
+                  max={2.0}
+                  step={0.05}
+                  value={shaderSpeed}
+                  onChange={(e) => setShaderSpeed(Number(e.target.value))}
+                  className="w-full accent-[#2BE4EA]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span>Glow ({Math.round(shaderIntensity * 100)}%)</span>
+                <input
+                  type="range"
+                  min={0.6}
+                  max={1.45}
+                  step={0.05}
+                  value={shaderIntensity}
+                  onChange={(e) => setShaderIntensity(Number(e.target.value))}
+                  className="w-full accent-[#2BE4EA]"
+                />
+              </label>
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-zinc-300">
+              <label className="flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={mouseReactive}
+                  onChange={(e) => setMouseReactive(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#2BE4EA]"
+                />
+                Mouse parallax
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={audioReactive}
+                  onChange={(e) => setAudioReactive(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#2BE4EA]"
+                />
+                Audio bass pulse
+              </label>
+            </div>
+          </div>
+        ) : wallpaperType === 'video' ? (
+          <div className="space-y-2 rounded-xl border border-white/12 bg-black/30 p-3">
+            <label className="block text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              Video Loop URL (.mp4 / .webm)
+            </label>
+            <input
+              type="text"
+              placeholder="https://.../loop-4k.mp4 or upload above"
+              value={liveVideoUrl}
+              onChange={(e) => setLiveVideoUrl(e.target.value)}
+              className="w-full rounded-xl border border-white/12 bg-black/50 px-2.5 py-2 text-xs text-white outline-none focus:border-[#2BE4EA]"
+            />
+          </div>
+        ) : (
+          <div>
+            <label className="block text-[11px] font-medium uppercase tracking-wider text-zinc-400">Backdrop Source</label>
+            <select
+              value={proceduralTheme}
+              onChange={(e) => setProceduralTheme(Number(e.target.value))}
+              className="mt-1.5 w-full rounded-xl border border-white/12 bg-[#0B0D14] px-2.5 py-2 text-xs text-white outline-none"
+            >
+              {PROCEDURAL_THEMES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <div>

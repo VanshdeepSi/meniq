@@ -6,7 +6,10 @@
   "Wallpaper": {
     "ProceduralTheme": 0,
     "BuiltInWallpaperName": "",
-    "CustomWallpaperPath": "/wallpapers/porsche-gt3rs-carbon-4k.jpg"
+    "CustomWallpaperPath": "/wallpapers/porsche-gt3rs-carbon-4k.jpg",
+    "WallpaperType": "static",
+    "ShaderId": "",
+    "LiveVideoUrl": ""
   },
   "Notch": {
     "Shape": 1,

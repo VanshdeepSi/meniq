@@ -66,37 +66,63 @@ async function main() {
   const rows = [];
 
   for (const item of items) {
-    const stem = path.basename(item.wallpaper4k).replace(/-4k\.jpg$/i, '');
-    const jpgName = `${stem}-4k.jpg`;
-    const webpName = `${stem}-preview.webp`;
-    const jpgLocal = path.join(WALL_DIR, jpgName);
-    const webpLocal = path.join(WALL_DIR, webpName);
+    let cdn4k = '';
+    let cdnPrev = '';
+    let cdnVideo = item.liveVideoUrl || '';
 
-    if (!fs.existsSync(jpgLocal) || !fs.existsSync(webpLocal)) {
-      throw new Error(`Missing local asset for ${item.id}: ${jpgName} / ${webpName}`);
+    if (item.wallpaperType === 'shader' && item.shaderId) {
+      const pJpg = `posters/${item.shaderId}-4k.jpg`;
+      const pWebp = `posters/${item.shaderId}-preview.webp`;
+      const jpgLocal = path.join(WALL_DIR, 'posters', `${item.shaderId}-4k.jpg`);
+      const webpLocal = path.join(WALL_DIR, 'posters', `${item.shaderId}-preview.webp`);
+      if (!fs.existsSync(jpgLocal) || !fs.existsSync(webpLocal)) {
+        throw new Error(`Missing shader poster for ${item.id}: ${jpgLocal}`);
+      }
+      const { error: e1 } = await supabase.storage.from('wallpapers').upload(pJpg, fs.readFileSync(jpgLocal), {
+        contentType: 'image/jpeg', cacheControl: '31536000', upsert: true,
+      });
+      if (e1) throw new Error(`Upload failed (${pJpg}): ${e1.message}`);
+      const { error: e2 } = await supabase.storage.from('wallpapers').upload(pWebp, fs.readFileSync(webpLocal), {
+        contentType: 'image/webp', cacheControl: '31536000', upsert: true,
+      });
+      if (e2) throw new Error(`Upload failed (${pWebp}): ${e2.message}`);
+      cdn4k = `${url}/storage/v1/object/public/wallpapers/${pJpg}`;
+      cdnPrev = `${url}/storage/v1/object/public/wallpapers/${pWebp}`;
+      cdnChecks.push(cdn4k, cdnPrev);
+    } else {
+      const stem = path.basename(item.wallpaper4k).replace(/-4k\.jpg$/i, '');
+      const jpgName = `${stem}-4k.jpg`;
+      const webpName = `${stem}-preview.webp`;
+      const jpgLocal = path.join(WALL_DIR, jpgName);
+      const webpLocal = path.join(WALL_DIR, webpName);
+
+      if (!fs.existsSync(jpgLocal) || !fs.existsSync(webpLocal)) {
+        throw new Error(`Missing local asset for ${item.id}: ${jpgName} / ${webpName}`);
+      }
+
+      const { error: upJpgErr } = await supabase.storage.from('wallpapers').upload(jpgName, fs.readFileSync(jpgLocal), {
+        contentType: 'image/jpeg',
+        cacheControl: '31536000',
+        upsert: true,
+      });
+      if (upJpgErr) throw new Error(`Upload failed (${jpgName}): ${upJpgErr.message}`);
+
+      const { error: upWebpErr } = await supabase.storage.from('wallpapers').upload(webpName, fs.readFileSync(webpLocal), {
+        contentType: 'image/webp',
+        cacheControl: '31536000',
+        upsert: true,
+      });
+      if (upWebpErr) throw new Error(`Upload failed (${webpName}): ${upWebpErr.message}`);
+
+      cdn4k = `${url}/storage/v1/object/public/wallpapers/${jpgName}`;
+      cdnPrev = `${url}/storage/v1/object/public/wallpapers/${webpName}`;
+      cdnChecks.push(cdn4k, cdnPrev);
     }
-
-    const { error: upJpgErr } = await supabase.storage.from('wallpapers').upload(jpgName, fs.readFileSync(jpgLocal), {
-      contentType: 'image/jpeg',
-      cacheControl: '31536000',
-      upsert: true,
-    });
-    if (upJpgErr) throw new Error(`Upload failed (${jpgName}): ${upJpgErr.message}`);
-
-    const { error: upWebpErr } = await supabase.storage.from('wallpapers').upload(webpName, fs.readFileSync(webpLocal), {
-      contentType: 'image/webp',
-      cacheControl: '31536000',
-      upsert: true,
-    });
-    if (upWebpErr) throw new Error(`Upload failed (${webpName}): ${upWebpErr.message}`);
-
-    const cdn4k = `${url}/storage/v1/object/public/wallpapers/${jpgName}`;
-    const cdnPrev = `${url}/storage/v1/object/public/wallpapers/${webpName}`;
-    cdnChecks.push(cdn4k, cdnPrev);
 
     item.wallpaper4k = cdn4k;
     item.wallpaperPreview = cdnPrev;
     item.spec.Wallpaper.CustomWallpaperPath = cdn4k;
+    if (cdnVideo) item.spec.Wallpaper.LiveVideoUrl = cdnVideo;
 
     fs.writeFileSync(path.join(TPL_DIR, `${item.id}.meniqtemplate`), JSON.stringify(item.spec, null, 2), 'utf8');
 
@@ -109,6 +135,10 @@ async function main() {
       credit_url: item.creditUrl || '',
       wallpaper_4k_url: cdn4k,
       wallpaper_preview_url: cdnPrev,
+      wallpaper_type: item.wallpaperType || 'static',
+      shader_id: item.shaderId || '',
+      shader_uniforms: item.shaderUniforms || {},
+      live_video_url: cdnVideo,
       accent_hex: item.accentHex,
       secondary_hex: item.secondaryHex || '',
       surface_mode: item.surfaceMode || 'dark',
@@ -134,12 +164,18 @@ async function main() {
 
   fs.writeFileSync(CATALOG_PATH, JSON.stringify({ ...catalog, items }, null, 2), 'utf8');
 
-  // 4. Clean local heavy wallpaper images now that Supabase CDN is verified
-  for (const f of fs.readdirSync(WALL_DIR)) {
-    if (/\.(jpg|jpeg|webp|png)$/i.test(f)) {
-      fs.unlinkSync(path.join(WALL_DIR, f));
+  // 4. Clean local heavy wallpaper images & shader posters now that Supabase CDN is verified
+  const cleanDirImages = (dir) => {
+    if (!fs.existsSync(dir)) return;
+    for (const f of fs.readdirSync(dir)) {
+      if (/\.(jpg|jpeg|webp|png|mp4|webm)$/i.test(f)) {
+        fs.unlinkSync(path.join(dir, f));
+      }
     }
-  }
+  };
+  cleanDirImages(WALL_DIR);
+  cleanDirImages(path.join(WALL_DIR, 'posters'));
+  cleanDirImages(path.join(WALL_DIR, 'live'));
   console.log('[cleanup] Removed local public/wallpapers/* binaries; catalog.json now points directly to Supabase CDN.');
 }
 

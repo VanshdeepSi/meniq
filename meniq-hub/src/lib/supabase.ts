@@ -1,6 +1,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { HUB_TEMPLATES } from '../data/templates';
-import { DesktopTemplateSpec, HubCategory, HubTemplateItem } from '../types';
+import { DesktopTemplateSpec, HubCategory, HubTemplateItem, ShaderUniformSpec, WallpaperType } from '../types';
 
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
@@ -33,6 +33,10 @@ interface SupabaseTemplateRow {
   credit_url: string;
   wallpaper_4k_url: string;
   wallpaper_preview_url: string;
+  wallpaper_type?: WallpaperType;
+  shader_id?: string;
+  shader_uniforms?: ShaderUniformSpec;
+  live_video_url?: string;
   accent_hex: string;
   secondary_hex?: string;
   surface_mode: 'dark' | 'light';
@@ -71,6 +75,10 @@ export async function fetchLiveTemplates(): Promise<{ items: HubTemplateItem[]; 
       creditUrl: row.credit_url || 'https://wallhaven.cc',
       wallpaperPreview: row.wallpaper_preview_url,
       wallpaper4k: row.wallpaper_4k_url,
+      wallpaperType: row.wallpaper_type || row.layout_blueprint?.Wallpaper?.WallpaperType || 'static',
+      shaderId: row.shader_id || row.layout_blueprint?.Wallpaper?.ShaderId || undefined,
+      shaderUniforms: row.shader_uniforms || row.layout_blueprint?.Wallpaper?.ShaderUniforms,
+      liveVideoUrl: row.live_video_url || row.layout_blueprint?.Wallpaper?.LiveVideoUrl || undefined,
       accentHex: row.accent_hex || '#2BE4EA',
       secondaryHex: row.secondary_hex || undefined,
       surfaceMode: row.surface_mode === 'light' ? 'light' : 'dark',
@@ -87,6 +95,10 @@ export async function fetchLiveTemplates(): Promise<{ items: HubTemplateItem[]; 
         Wallpaper: {
           ...row.layout_blueprint.Wallpaper,
           CustomWallpaperPath: row.wallpaper_4k_url || row.layout_blueprint.Wallpaper.CustomWallpaperPath,
+          WallpaperType: row.wallpaper_type || row.layout_blueprint.Wallpaper.WallpaperType || 'static',
+          ShaderId: row.shader_id || row.layout_blueprint.Wallpaper.ShaderId || '',
+          ShaderUniforms: row.shader_uniforms || row.layout_blueprint.Wallpaper.ShaderUniforms,
+          LiveVideoUrl: row.live_video_url || row.layout_blueprint.Wallpaper.LiveVideoUrl || '',
         },
       },
     }));
@@ -117,7 +129,12 @@ export async function publishTemplateToSupabase(params: {
     category: string;
     tagline: string;
     accentHex: string;
+    secondaryHex?: string;
     surfaceMode: 'dark' | 'light';
+    wallpaperType?: WallpaperType;
+    shaderId?: string;
+    shaderUniforms?: ShaderUniformSpec;
+    liveVideoUrl?: string;
     fontFamily: string;
     spec: DesktopTemplateSpec;
   };
@@ -139,19 +156,33 @@ export async function publishTemplateToSupabase(params: {
     cdnPrev = cdn4k;
   }
 
+  let cdnLiveVideo = params.item.liveVideoUrl || params.item.spec.Wallpaper?.LiveVideoUrl || '';
+  if (cdnLiveVideo.startsWith('blob:')) cdnLiveVideo = '';
+  if (cdnLiveVideo.startsWith('/') && typeof window !== 'undefined') {
+    cdnLiveVideo = `${window.location.origin}${cdnLiveVideo}`;
+  }
+
   if (params.wallpaperFile) {
     const ext = params.wallpaperFile.name.split('.').pop()?.toLowerCase() || 'jpg';
-    const key = `community/${params.item.id}-${Date.now()}.${ext}`;
+    const isVid = params.wallpaperFile.type.startsWith('video/') || ext === 'mp4' || ext === 'webm';
+    const key = isVid
+      ? `live/${params.item.id}-${Date.now()}.${ext}`
+      : `community/${params.item.id}-${Date.now()}.${ext}`;
     const { error: upErr } = await client.storage.from('wallpapers').upload(key, params.wallpaperFile, {
-      contentType: params.wallpaperFile.type || 'image/jpeg',
+      contentType: params.wallpaperFile.type || (isVid ? 'video/mp4' : 'image/jpeg'),
       cacheControl: '31536000',
       upsert: true,
     });
     if (upErr) {
       return { ok: false, message: `Wallpaper upload failed: ${upErr.message}` };
     }
-    cdn4k = `${SUPABASE_URL}/storage/v1/object/public/wallpapers/${key}`;
-    cdnPrev = cdn4k;
+    const pubUrl = `${SUPABASE_URL}/storage/v1/object/public/wallpapers/${key}`;
+    if (isVid) {
+      cdnLiveVideo = pubUrl;
+    } else {
+      cdn4k = pubUrl;
+      cdnPrev = pubUrl;
+    }
   }
 
   const blueprint: DesktopTemplateSpec = {
@@ -159,6 +190,7 @@ export async function publishTemplateToSupabase(params: {
     Wallpaper: {
       ...params.item.spec.Wallpaper,
       CustomWallpaperPath: cdn4k,
+      LiveVideoUrl: cdnLiveVideo,
     },
   };
 
@@ -171,8 +203,12 @@ export async function publishTemplateToSupabase(params: {
     credit_url: '',
     wallpaper_4k_url: cdn4k,
     wallpaper_preview_url: cdnPrev,
+    wallpaper_type: params.item.wallpaperType || params.item.spec.Wallpaper?.WallpaperType || 'static',
+    shader_id: params.item.shaderId || params.item.spec.Wallpaper?.ShaderId || '',
+    shader_uniforms: params.item.shaderUniforms || params.item.spec.Wallpaper?.ShaderUniforms || {},
+    live_video_url: cdnLiveVideo,
     accent_hex: params.item.accentHex,
-    secondary_hex: '',
+    secondary_hex: params.item.secondaryHex || '',
     surface_mode: params.item.surfaceMode,
     font_family: params.item.fontFamily,
     clock_variant: params.item.spec.Widgets[0]?.Archetype || 'bottom-left-editorial',

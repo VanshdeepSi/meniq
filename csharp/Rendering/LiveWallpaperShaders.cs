@@ -265,7 +265,7 @@ half4 main(float2 fragCoord) {
     // Relativistic disk compression + lensing halo
     float2 diskUv = float2(p.x * 0.92, p.y * 4.4 + 0.05 * sin(p.x * 6.0 + u_time * 0.4));
     float diskR = length(diskUv);
-    float swirl = fbm(float2(diskR * 7.5 - u_time * 0.45, ang * 2.0 + diskR * 4.0));
+    float swirl = fbm(float2(diskR * 7.5 - u_time * 0.45, cos(ang) * 1.8 + sin(ang) * 1.8 + diskR * 3.5));
     float doppler = clamp(0.75 + 0.38 * (p.x / max(r, 0.08)), 0.45, 1.25);
 
     float diskBand = exp(-abs(diskR - 0.27) * 20.0) + 0.45 * exp(-abs(diskR - 0.34) * 11.0);

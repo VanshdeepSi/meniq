@@ -44,6 +44,13 @@ CREATE TABLE IF NOT EXISTS public.templates (
 CREATE INDEX IF NOT EXISTS idx_templates_category ON public.templates (category);
 CREATE INDEX IF NOT EXISTS idx_templates_featured_applies ON public.templates (featured DESC, applies_count DESC);
 
+-- 2b. Live Wallpaper Extensions (Idempotent for existing deployments)
+ALTER TABLE public.templates ADD COLUMN IF NOT EXISTS wallpaper_type text NOT NULL DEFAULT 'static';
+ALTER TABLE public.templates ADD COLUMN IF NOT EXISTS shader_id text DEFAULT '';
+ALTER TABLE public.templates ADD COLUMN IF NOT EXISTS shader_uniforms jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE public.templates ADD COLUMN IF NOT EXISTS live_video_url text DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_templates_wallpaper_type ON public.templates (wallpaper_type);
+
 -- 3. Row Level Security
 ALTER TABLE public.templates ENABLE ROW LEVEL SECURITY;
 

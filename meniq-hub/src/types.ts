@@ -1,5 +1,6 @@
 export type HubCategory =
   | 'All'
+  | 'Live Wallpapers'
   | 'Football'
   | 'Cinema & Heroes'
   | 'Sports & Speed'
@@ -10,6 +11,17 @@ export type HubCategory =
   | 'Gaming & Minimal'
   | 'Template Builder'
   | 'How to Install';
+
+export type WallpaperType = 'static' | 'shader' | 'video';
+
+export interface ShaderUniformSpec {
+  Speed: number;
+  AccentA: string;
+  AccentB: string;
+  Intensity: number;
+  MouseReactive: boolean;
+  AudioReactive: boolean;
+}
 
 export type WidgetKindId = 0 | 3 | 4 | 8 | 9 | 12 | 14 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31;
 
@@ -58,6 +70,10 @@ export interface TemplateWallpaperSpec {
   ProceduralTheme: number;
   BuiltInWallpaperName: string;
   CustomWallpaperPath: string;
+  WallpaperType?: WallpaperType;
+  ShaderId?: string;
+  ShaderUniforms?: ShaderUniformSpec;
+  LiveVideoUrl?: string;
 }
 
 export interface TemplateNotchSpec {
@@ -120,6 +136,10 @@ export interface HubTemplateItem {
   clockVariant: ClockVisualVariant;
   badgeText: string;
   templateUrl: string;
+  wallpaperType?: WallpaperType;
+  shaderId?: string;
+  shaderUniforms?: ShaderUniformSpec;
+  liveVideoUrl?: string;
   featured?: boolean;
   applies_count?: number;
   likes_count?: number;

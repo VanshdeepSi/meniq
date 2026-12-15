@@ -6,6 +6,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HUB_DIR = path.resolve(__dirname, '..');
 const TPL_DIR = path.join(HUB_DIR, 'public', 'templates');
 const WALL_DIR = path.join(HUB_DIR, 'public', 'wallpapers');
+const POSTER_DIR = path.join(WALL_DIR, 'posters');
 const META_PATH = path.join(WALL_DIR, '_meta.json');
 
 fs.mkdirSync(TPL_DIR, { recursive: true });
@@ -46,6 +47,8 @@ function makeItem({
   name,
   category,
   tagline,
+  credit: customCredit,
+  creditUrl: customCreditUrl,
   accentHex,
   secondaryHex,
   surfaceMode = 'dark',
@@ -54,25 +57,41 @@ function makeItem({
   featured = false,
   notchShape = 1,
   blur = 22,
+  wallpaperType = 'static',
+  shaderId = '',
+  shaderUniforms = null,
+  liveVideoUrl = '',
   widgets,
   lyrics,
 }) {
-  const stem = wallStem || id;
+  const stem = wallStem || shaderId || id;
+  const isPoster = wallpaperType !== 'static' && Boolean(shaderId);
   const jpgName = `${stem}-4k.jpg`;
   const webpName = `${stem}-preview.webp`;
-  if (!fs.existsSync(path.join(WALL_DIR, jpgName))) {
-    throw new Error(`Missing 4K JPG for ${id}: ${jpgName}`);
+  const checkPath = isPoster ? path.join(POSTER_DIR, jpgName) : path.join(WALL_DIR, jpgName);
+  if (!fs.existsSync(checkPath)) {
+    throw new Error(`Missing 4K JPG for ${id}: ${checkPath}`);
   }
   const m = fetchedMeta[id] || fetchedMeta[stem] || {};
-  const wallpaper4k = `/wallpapers/${jpgName}`;
-  const wallpaperPreview = `/wallpapers/${webpName}`;
+  const wallpaper4k = isPoster ? `/wallpapers/posters/${jpgName}` : `/wallpapers/${jpgName}`;
+  const wallpaperPreview = isPoster ? `/wallpapers/posters/${webpName}` : `/wallpapers/${webpName}`;
+  const resolvedUniforms = shaderUniforms
+    ? {
+        Speed: shaderUniforms.Speed ?? 1.0,
+        AccentA: shaderUniforms.AccentA ?? accentHex,
+        AccentB: shaderUniforms.AccentB ?? (secondaryHex || '#818CF8'),
+        Intensity: shaderUniforms.Intensity ?? 1.0,
+        MouseReactive: shaderUniforms.MouseReactive ?? true,
+        AudioReactive: shaderUniforms.AudioReactive ?? true,
+      }
+    : undefined;
   return {
     id,
     name,
     category,
     tagline,
-    credit: m.credit || 'meniq Curated 4K',
-    creditUrl: m.creditUrl || 'https://wallhaven.cc',
+    credit: customCredit || m.credit || (wallpaperType === 'shader' ? 'meniq Live SkSL + WebGL2' : 'meniq Curated 4K'),
+    creditUrl: customCreditUrl || m.creditUrl || 'https://meniq.app',
     wallpaperPreview,
     wallpaper4k,
     accentHex,
@@ -81,6 +100,10 @@ function makeItem({
     fontFamily,
     clockVariant: widgets[0]?.Archetype || 'bottom-left-editorial',
     badgeText,
+    wallpaperType,
+    shaderId: shaderId || undefined,
+    shaderUniforms: resolvedUniforms,
+    liveVideoUrl: liveVideoUrl || undefined,
     featured,
     templateUrl: `/templates/${id}.meniqtemplate`,
     spec: {
@@ -92,6 +115,10 @@ function makeItem({
         ProceduralTheme: 0,
         BuiltInWallpaperName: '',
         CustomWallpaperPath: wallpaper4k,
+        WallpaperType: wallpaperType,
+        ShaderId: shaderId || '',
+        ShaderUniforms: resolvedUniforms,
+        LiveVideoUrl: liveVideoUrl || '',
       },
       Notch: {
         Shape: notchShape,
@@ -606,6 +633,200 @@ const ITEMS = [
       { Type: 9, Archetype: 'telemetry-cluster', NormX: 0.04, NormY: 0.71, ScalePercent: 92, StyleMode: 0, OpacityPercent: 86, AccentHex: '#F59E0B' },
     ],
     lyrics: { Preset: 2, NormX: 0.28, NormY: 0.77, NormW: 0.46, Align: 'center', FontFamily: 'Georgia', GlowColor: '#F59E0B' },
+  }),
+
+  // ================= LIVE WALLPAPERS (INTERACTIVE SHADERS) =================
+  makeItem({
+    id: 'live-gargantua-horizon',
+    name: 'Gargantua Event Horizon',
+    category: 'Live Wallpapers',
+    tagline: 'Raymarched relativistic black hole with swirling golden-amber accretion disk, orbital rings & parallax starfield.',
+    credit: 'meniq Live Shader Studio · Interactive SkSL',
+    accentHex: '#F59E0B',
+    secondaryHex: '#FDE68A',
+    fontFamily: '"Space Grotesk", "Segoe UI", sans-serif',
+    badgeText: 'Live Shader · 60fps',
+    featured: true,
+    wallpaperType: 'shader',
+    shaderId: 'gargantua-horizon',
+    shaderUniforms: { Speed: 1.0, AccentA: '#F59E0B', AccentB: '#FDE68A', Intensity: 1.05, MouseReactive: true, AudioReactive: true },
+    widgets: [
+      { Type: 0, Archetype: 'orbital-ring-minimal', NormX: 0.04, NormY: 0.08, NormW: 0.26, NormH: 0.24, StyleMode: 3, Align: 'left', FontFamily: 'Space Grotesk', AccentHex: '#F59E0B', Label: 'GARGANTUA · SINGULARITY' },
+      { Type: 24, NormX: 0.79, NormY: 0.08, NormW: 0.16, NormH: 0.17, SizeClass: 'small', StyleMode: 0, OpacityPercent: 92, AccentHex: '#F59E0B' },
+    ],
+    lyrics: { Preset: 4, NormX: 0.26, NormY: 0.78, NormW: 0.48, Align: 'center', FontFamily: 'Space Grotesk', GlowColor: '#F59E0B' },
+  }),
+  makeItem({
+    id: 'live-obsidian-meniscus',
+    name: 'Obsidian Liquid Meniscus',
+    category: 'Live Wallpapers',
+    tagline: 'Signature meniq dark liquid-metal waves with icy sapphire & violet chromatic caustics responding to cursor & bass.',
+    credit: 'meniq Signature Live Shader · Interactive SkSL',
+    accentHex: '#60A5FA',
+    secondaryHex: '#818CF8',
+    fontFamily: '"Instrument Serif", "Georgia", serif',
+    badgeText: 'Signature Live · Audio',
+    featured: true,
+    wallpaperType: 'shader',
+    shaderId: 'obsidian-meniscus',
+    shaderUniforms: { Speed: 1.0, AccentA: '#60A5FA', AccentB: '#818CF8', Intensity: 1.0, MouseReactive: true, AudioReactive: true },
+    widgets: [
+      { Type: 0, Archetype: 'giant-hero-serif', NormX: 0.30, NormY: 0.31, NormW: 0.40, NormH: 0.22, StyleMode: 3, Align: 'center', FontFamily: 'Instrument Serif', AccentHex: '#60A5FA', Label: 'OBSIDIAN · MENISCUS' },
+      { Type: 25, NormX: 0.67, NormY: 0.07, NormW: 0.28, NormH: 0.17, SizeClass: 'medium', StackTypes: [26, 27, 28], StyleMode: 0, OpacityPercent: 90, AccentHex: '#60A5FA' },
+    ],
+    lyrics: { Preset: 0, NormX: 0.25, NormY: 0.77, NormW: 0.50, Align: 'center', FontFamily: 'Inter', GlowColor: '#60A5FA' },
+  }),
+  makeItem({
+    id: 'live-aurora-borealis',
+    name: 'Nordic Aurora Curtains',
+    category: 'Live Wallpapers',
+    tagline: 'Volumetric emerald, teal, and violet northern lights rippling smoothly over alpine ridgelines & starlit reflections.',
+    credit: 'meniq Live Shader Studio · Volumetric SkSL',
+    accentHex: '#10B981',
+    secondaryHex: '#8B5CF6',
+    fontFamily: '"Fraunces", "Georgia", serif',
+    badgeText: 'Live Shader · Nordic',
+    wallpaperType: 'shader',
+    shaderId: 'aurora-borealis',
+    shaderUniforms: { Speed: 0.95, AccentA: '#10B981', AccentB: '#8B5CF6', Intensity: 1.05, MouseReactive: true, AudioReactive: true },
+    widgets: [
+      { Type: 0, Archetype: 'bottom-left-editorial', NormX: 0.05, NormY: 0.69, NormW: 0.33, NormH: 0.19, StyleMode: 3, Align: 'left', FontFamily: 'Fraunces', AccentHex: '#10B981', Label: '68°N · TROMSØ SKY' },
+      { Type: 26, NormX: 0.67, NormY: 0.08, NormW: 0.28, NormH: 0.17, SizeClass: 'medium', StyleMode: 0, OpacityPercent: 88, AccentHex: '#10B981' },
+    ],
+    lyrics: { Preset: 4, NormX: 0.27, NormY: 0.77, NormW: 0.46, Align: 'center', FontFamily: 'Fraunces', GlowColor: '#10B981' },
+  }),
+  makeItem({
+    id: 'live-cyber-rain-tokyo',
+    name: 'Neo-Tokyo Midnight Rain',
+    category: 'Live Wallpapers',
+    tagline: 'Diagonal neon rain streaks, volumetric magenta/cyan fog & wet asphalt bokeh shimmer with right-edge stacked time.',
+    credit: 'meniq Live Shader Studio · Atmospheric SkSL',
+    accentHex: '#06B6D4',
+    secondaryHex: '#EC4899',
+    fontFamily: '"Bebas Neue", "Segoe UI", sans-serif',
+    badgeText: 'Live Shader · Cyber',
+    wallpaperType: 'shader',
+    shaderId: 'cyber-rain-tokyo',
+    shaderUniforms: { Speed: 1.15, AccentA: '#06B6D4', AccentB: '#EC4899', Intensity: 1.05, MouseReactive: true, AudioReactive: true },
+    widgets: [
+      { Type: 0, Archetype: 'vertical-stacked-neon', NormX: 0.76, NormY: 0.12, NormW: 0.20, NormH: 0.35, StyleMode: 3, Align: 'right', FontFamily: 'Bebas Neue', AccentHex: '#06B6D4', Label: 'SHIBUYA · RAIN' },
+      { Type: 27, NormX: 0.05, NormY: 0.09, NormW: 0.16, NormH: 0.17, SizeClass: 'small', StyleMode: 0, OpacityPercent: 90, AccentHex: '#EC4899' },
+    ],
+    lyrics: { Preset: 3, NormX: 0.05, NormY: 0.77, NormW: 0.46, Align: 'left', FontFamily: 'Consolas', GlowColor: '#06B6D4' },
+  }),
+  makeItem({
+    id: 'live-prism-audio-nebula',
+    name: 'Audio-Reactive Prism Nebula',
+    category: 'Live Wallpapers',
+    tagline: 'Obsidian plasma ribbons & iridescent caustics synced live to Windows WASAPI loopback bass & Now Playing stand-by card.',
+    credit: 'meniq Live Shader Studio · Audio Reactive',
+    accentHex: '#38BDF8',
+    secondaryHex: '#C084FC',
+    fontFamily: '"Plus Jakarta Sans", "Segoe UI", sans-serif',
+    badgeText: 'Audio Reactive · 60fps',
+    wallpaperType: 'shader',
+    shaderId: 'prism-audio-nebula',
+    shaderUniforms: { Speed: 1.05, AccentA: '#38BDF8', AccentB: '#C084FC', Intensity: 1.15, MouseReactive: true, AudioReactive: true },
+    widgets: [
+      { Type: 0, Archetype: 'minimal-bar-clock', NormX: 0.04, NormY: 0.08, NormW: 0.28, NormH: 0.13, StyleMode: 3, Align: 'left', FontFamily: 'Plus Jakarta Sans', AccentHex: '#38BDF8', Label: 'WASAPI · PRISM' },
+      { Type: 14, NormX: 0.67, NormY: 0.08, NormW: 0.28, NormH: 0.18, SizeClass: 'medium', StyleMode: 0, OpacityPercent: 92, AccentHex: '#C084FC' },
+    ],
+    lyrics: { Preset: 1, NormX: 0.23, NormY: 0.76, NormW: 0.54, Align: 'center', FontFamily: 'Plus Jakarta Sans', GlowColor: '#38BDF8' },
+  }),
+  makeItem({
+    id: 'live-saturn-drift',
+    name: 'Saturn Orbital Dust Drift',
+    category: 'Live Wallpapers',
+    tagline: 'Slow celestial drift past backlit Cassini ring bands, icy dust motes & precision telemetry ring clock.',
+    credit: 'meniq Live Shader Studio · Cosmos SkSL',
+    accentHex: '#FACC15',
+    secondaryHex: '#60A5FA',
+    fontFamily: '"Space Grotesk", "Segoe UI", sans-serif',
+    badgeText: 'Live Shader · Space',
+    wallpaperType: 'shader',
+    shaderId: 'saturn-drift',
+    shaderUniforms: { Speed: 0.85, AccentA: '#FACC15', AccentB: '#60A5FA', Intensity: 1.0, MouseReactive: true, AudioReactive: true },
+    widgets: [
+      { Type: 0, Archetype: 'orbital-ring-minimal', NormX: 0.05, NormY: 0.09, NormW: 0.26, NormH: 0.23, StyleMode: 3, Align: 'left', FontFamily: 'Space Grotesk', AccentHex: '#FACC15', Label: 'CASSINI · ORBIT' },
+      { Type: 9, Archetype: 'telemetry-cluster', NormX: 0.71, NormY: 0.68, ScalePercent: 94, StyleMode: 0, OpacityPercent: 88, AccentHex: '#FACC15' },
+    ],
+    lyrics: { Preset: 2, NormX: 0.26, NormY: 0.78, NormW: 0.48, Align: 'center', FontFamily: 'Space Grotesk', GlowColor: '#FACC15' },
+  }),
+  makeItem({
+    id: 'live-matchday-floodlights',
+    name: 'Matchday Floodlight Mist',
+    category: 'Live Wallpapers',
+    tagline: 'Crisp UCL stadium floodlight beams slicing through drifting night mist & ember particles above clean turf.',
+    credit: 'meniq Live Shader Studio · Matchday',
+    accentHex: '#3B82F6',
+    secondaryHex: '#EF4444',
+    fontFamily: '"Oswald", "Segoe UI", sans-serif',
+    badgeText: 'Live Shader · Matchday',
+    wallpaperType: 'shader',
+    shaderId: 'matchday-floodlights',
+    shaderUniforms: { Speed: 1.0, AccentA: '#3B82F6', AccentB: '#EF4444', Intensity: 1.05, MouseReactive: true, AudioReactive: true },
+    widgets: [
+      { Type: 0, Archetype: 'broadcast-scoreboard', NormX: 0.04, NormY: 0.08, NormW: 0.34, NormH: 0.18, StyleMode: 3, Align: 'left', FontFamily: 'Oswald', AccentHex: '#3B82F6', Label: 'UCL · NIGHT KO' },
+      { Type: 27, NormX: 0.79, NormY: 0.08, NormW: 0.16, NormH: 0.17, SizeClass: 'small', StyleMode: 0, OpacityPercent: 92, AccentHex: '#EF4444' },
+    ],
+    lyrics: { Preset: 5, NormX: 0.26, NormY: 0.77, NormW: 0.48, Align: 'center', FontFamily: 'Oswald', GlowColor: '#3B82F6' },
+  }),
+  makeItem({
+    id: 'live-spider-noir-rain',
+    name: 'Spider-Noir Halftone Storm',
+    category: 'Live Wallpapers',
+    tagline: 'Graphic comic halftone city silhouettes with crimson neon horizon, vertical downpour & sharp lightning flashes.',
+    credit: 'meniq Live Shader Studio · Spider-Verse',
+    accentHex: '#EF4444',
+    secondaryHex: '#38BDF8',
+    fontFamily: '"Anton", "Impact", sans-serif',
+    badgeText: 'Live Shader · Comic Noir',
+    wallpaperType: 'shader',
+    shaderId: 'spider-noir-rain',
+    shaderUniforms: { Speed: 1.15, AccentA: '#EF4444', AccentB: '#38BDF8', Intensity: 1.1, MouseReactive: true, AudioReactive: true },
+    widgets: [
+      { Type: 0, Archetype: 'split-poster-condensed', NormX: 0.04, NormY: 0.09, NormW: 0.34, NormH: 0.20, StyleMode: 3, Align: 'left', FontFamily: 'Anton', AccentHex: '#EF4444', Label: 'EARTH-1610 · NOIR' },
+      { Type: 21, NormX: 0.77, NormY: 0.65, NormW: 0.18, NormH: 0.22, SizeClass: 'small', StyleMode: 0, OpacityPercent: 94, AccentHex: '#EF4444' },
+    ],
+    lyrics: { Preset: 5, NormX: 0.25, NormY: 0.78, NormW: 0.46, Align: 'center', FontFamily: 'Anton', GlowColor: '#EF4444' },
+  }),
+  makeItem({
+    id: 'live-lofi-rainy-window',
+    name: 'Lo-Fi Midnight Rainy Window',
+    category: 'Live Wallpapers',
+    tagline: 'Warm amber indoor lamp glow behind realistic sliding raindrops on dark glass with soft bokeh streetlights.',
+    credit: 'meniq Live Shader Studio · Lo-Fi Glass',
+    accentHex: '#FB923C',
+    secondaryHex: '#38BDF8',
+    fontFamily: '"Fraunces", "Georgia", serif',
+    badgeText: 'Live Shader · Lo-Fi',
+    wallpaperType: 'shader',
+    shaderId: 'lofi-rainy-window',
+    shaderUniforms: { Speed: 0.9, AccentA: '#FB923C', AccentB: '#38BDF8', Intensity: 1.0, MouseReactive: true, AudioReactive: true },
+    widgets: [
+      { Type: 0, Archetype: 'bottom-left-editorial', NormX: 0.05, NormY: 0.68, NormW: 0.34, NormH: 0.20, StyleMode: 3, Align: 'left', FontFamily: 'Fraunces', AccentHex: '#FB923C', Label: 'MIDNIGHT · LO-FI' },
+      { Type: 8, NormX: 0.71, NormY: 0.08, NormW: 0.24, NormH: 0.17, SizeClass: 'medium', StyleMode: 0, OpacityPercent: 90, AccentHex: '#FB923C' },
+    ],
+    lyrics: { Preset: 4, NormX: 0.27, NormY: 0.77, NormW: 0.46, Align: 'center', FontFamily: 'Fraunces', GlowColor: '#FB923C' },
+  }),
+  makeItem({
+    id: 'live-apex-telemetry-grid',
+    name: 'Apex Telemetry Horizon',
+    category: 'Live Wallpapers',
+    tagline: 'Perspective racing circuit grid swept by emerald & silver laser waves, parallax horizon & pit-wall HUD clock.',
+    credit: 'meniq Live Shader Studio · Motorsport HUD',
+    accentHex: '#10B981',
+    secondaryHex: '#E5E7EB',
+    fontFamily: '"JetBrains Mono", "Consolas", monospace',
+    badgeText: 'Live Shader · Telemetry',
+    wallpaperType: 'shader',
+    shaderId: 'apex-telemetry-grid',
+    shaderUniforms: { Speed: 1.1, AccentA: '#10B981', AccentB: '#E5E7EB', Intensity: 1.05, MouseReactive: true, AudioReactive: true },
+    widgets: [
+      { Type: 0, Archetype: 'pitwall-telemetry-hud', NormX: 0.04, NormY: 0.08, NormW: 0.34, NormH: 0.18, StyleMode: 3, Align: 'left', FontFamily: 'JetBrains Mono', AccentHex: '#10B981', Label: 'SECTOR · TELEMETRY' },
+      { Type: 24, NormX: 0.79, NormY: 0.08, NormW: 0.16, NormH: 0.17, SizeClass: 'small', StyleMode: 0, OpacityPercent: 92, AccentHex: '#10B981' },
+    ],
+    lyrics: { Preset: 3, NormX: 0.26, NormY: 0.77, NormW: 0.48, Align: 'center', FontFamily: 'JetBrains Mono', GlowColor: '#10B981' },
   }),
 ];
 

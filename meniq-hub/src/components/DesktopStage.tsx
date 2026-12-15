@@ -19,6 +19,7 @@ import {
   TemplateWidgetSpec,
   WidgetKindId,
 } from '../types';
+import { LiveWallpaperCanvas } from './LiveWallpaperCanvas';
 
 interface DesktopStageProps {
   spec: DesktopTemplateSpec;
@@ -35,6 +36,14 @@ interface DesktopStageProps {
   selectedWidgetIndex?: number | null;
   onSelectWidget?: (index: number | null) => void;
   onMoveWidget?: (index: number, normX: number, normY: number) => void;
+  shaderSpeed?: number;
+  shaderAccentA?: string;
+  shaderAccentB?: string;
+  shaderIntensity?: number;
+  mouseReactive?: boolean;
+  audioReactive?: boolean;
+  simulateAudio?: boolean;
+  paused?: boolean;
 }
 
 const SAMPLE_LYRICS = [
@@ -66,6 +75,14 @@ export const DesktopStage: React.FC<DesktopStageProps> = ({
   selectedWidgetIndex = null,
   onSelectWidget,
   onMoveWidget,
+  shaderSpeed,
+  shaderAccentA,
+  shaderAccentB,
+  shaderIntensity,
+  mouseReactive,
+  audioReactive,
+  simulateAudio,
+  paused = false,
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const [notchExpanded, setNotchExpanded] = useState(false);
@@ -181,28 +198,56 @@ export const DesktopStage: React.FC<DesktopStageProps> = ({
         aspect === '21:9' ? 'aspect-[21/9]' : 'aspect-video'
       }`}
     >
-      {/* Procedural or Image Wallpaper Backdrop */}
-      {spec.Wallpaper.ProceduralTheme > 0 ? (
-        <div
-          className="absolute inset-0"
-          style={{
-            background:
-              spec.Wallpaper.ProceduralTheme === 3
-                ? 'repeating-linear-gradient(135deg, #0b0c0f 0px, #0b0c0f 12px, #101218 12px, #101218 24px)'
-                : `radial-gradient(circle at 28% 28%, ${accentHex}29, transparent 52%), radial-gradient(circle at 76% 70%, #6366f12e, transparent 56%), #06070A`,
-          }}
+      {/* Live Shader, Video Loop, Procedural, or Static Image Backdrop */}
+      {(spec.Wallpaper.WallpaperType === 'shader' || Boolean(spec.Wallpaper.ShaderId)) && spec.Wallpaper.ShaderId ? (
+        <LiveWallpaperCanvas
+          shaderId={spec.Wallpaper.ShaderId}
+          speed={shaderSpeed ?? spec.Wallpaper.ShaderUniforms?.Speed ?? 1.0}
+          accentA={shaderAccentA ?? spec.Wallpaper.ShaderUniforms?.AccentA ?? accentHex}
+          accentB={shaderAccentB ?? spec.Wallpaper.ShaderUniforms?.AccentB ?? secondaryHex ?? '#818CF8'}
+          intensity={shaderIntensity ?? spec.Wallpaper.ShaderUniforms?.Intensity ?? 1.0}
+          mouseReactive={mouseReactive ?? spec.Wallpaper.ShaderUniforms?.MouseReactive ?? true}
+          audioReactive={audioReactive ?? spec.Wallpaper.ShaderUniforms?.AudioReactive ?? true}
+          simulateAudio={simulateAudio ?? false}
+          paused={paused}
+          posterUrl={wallpaperUrl}
+          className="absolute inset-0 h-full w-full"
         />
-      ) : null}
+      ) : spec.Wallpaper.WallpaperType === 'video' && spec.Wallpaper.LiveVideoUrl ? (
+        <video
+          src={spec.Wallpaper.LiveVideoUrl}
+          poster={wallpaperUrl || undefined}
+          autoPlay={!paused}
+          loop
+          muted
+          playsInline
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      ) : (
+        <>
+          {spec.Wallpaper.ProceduralTheme > 0 ? (
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  spec.Wallpaper.ProceduralTheme === 3
+                    ? 'repeating-linear-gradient(135deg, #0b0c0f 0px, #0b0c0f 12px, #101218 12px, #101218 24px)'
+                    : `radial-gradient(circle at 28% 28%, ${accentHex}29, transparent 52%), radial-gradient(circle at 76% 70%, #6366f12e, transparent 56%), #06070A`,
+              }}
+            />
+          ) : null}
 
-      {wallpaperUrl && (
-        <img
-          src={wallpaperUrl}
-          alt={spec.Name}
-          className={`absolute inset-0 h-full w-full object-cover ${
-            spec.Wallpaper.ProceduralTheme > 0 ? 'opacity-35 mix-blend-screen' : 'opacity-100'
-          }`}
-          draggable={false}
-        />
+          {wallpaperUrl && (
+            <img
+              src={wallpaperUrl}
+              alt={spec.Name}
+              className={`absolute inset-0 h-full w-full object-cover ${
+                spec.Wallpaper.ProceduralTheme > 0 ? 'opacity-35 mix-blend-screen' : 'opacity-100'
+              }`}
+              draggable={false}
+            />
+          )}
+        </>
       )}
 
       {/* Subtle legibility gradient */}

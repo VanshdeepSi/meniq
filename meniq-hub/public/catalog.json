@@ -16,6 +16,7 @@
       "fontFamily": "\"Oswald\", \"Bahnschrift Condensed\", sans-serif",
       "clockVariant": "split-poster-condensed",
       "badgeText": "Football · No. 10",
+      "wallpaperType": "static",
       "featured": true,
       "templateUrl": "/templates/messi-goat-10.meniqtemplate",
       "spec": {
@@ -26,7 +27,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/messi-goat-10-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/messi-goat-10-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -115,6 +119,7 @@
       "fontFamily": "\"Oswald\", \"Bahnschrift Condensed\", sans-serif",
       "clockVariant": "split-poster-condensed",
       "badgeText": "Football · #19",
+      "wallpaperType": "static",
       "featured": true,
       "templateUrl": "/templates/lamine-yamal-19.meniqtemplate",
       "spec": {
@@ -125,7 +130,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/lamine-yamal-19-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/lamine-yamal-19-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -214,6 +222,7 @@
       "fontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
       "clockVariant": "vertical-stacked-neon",
       "badgeText": "Football · KDB 17",
+      "wallpaperType": "static",
       "featured": true,
       "templateUrl": "/templates/kevin-de-bruyne-17.meniqtemplate",
       "spec": {
@@ -224,7 +233,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/kevin-de-bruyne-17-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/kevin-de-bruyne-17-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -313,6 +325,7 @@
       "fontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
       "clockVariant": "broadcast-scoreboard",
       "badgeText": "Football · Camp Nou",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/fc-barcelona-nou.meniqtemplate",
       "spec": {
@@ -323,7 +336,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/fc-barcelona-nou-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/fc-barcelona-nou-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -412,6 +428,7 @@
       "fontFamily": "\"Cinzel\", \"Georgia\", serif",
       "clockVariant": "giant-hero-serif",
       "badgeText": "Football · CR7",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/ronaldo-cr7-legacy.meniqtemplate",
       "spec": {
@@ -422,7 +439,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/ronaldo-cr7-legacy-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/ronaldo-cr7-legacy-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -511,6 +531,7 @@
       "fontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
       "clockVariant": "bottom-left-editorial",
       "badgeText": "Football · Joga 10",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/neymar-joga-10.meniqtemplate",
       "spec": {
@@ -521,7 +542,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/neymar-joga-10-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/neymar-joga-10-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -610,6 +634,7 @@
       "fontFamily": "\"Oswald\", \"Bahnschrift Condensed\", sans-serif",
       "clockVariant": "vertical-stacked-neon",
       "badgeText": "Hero · Midnight Rain",
+      "wallpaperType": "static",
       "featured": true,
       "templateUrl": "/templates/spiderman-neon-rain.meniqtemplate",
       "spec": {
@@ -620,7 +645,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/spiderman-neon-rain-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/spiderman-neon-rain-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -709,6 +737,7 @@
       "fontFamily": "\"JetBrains Mono\", \"Consolas\", monospace",
       "clockVariant": "pitwall-telemetry-hud",
       "badgeText": "Hero · Stark HUD",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/avengers-endgame-hud.meniqtemplate",
       "spec": {
@@ -719,7 +748,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/avengers-endgame-hud-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/avengers-endgame-hud-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -808,6 +840,7 @@
       "fontFamily": "\"Cinzel\", \"Georgia\", serif",
       "clockVariant": "bottom-left-editorial",
       "badgeText": "Hero · Noir",
+      "wallpaperType": "static",
       "featured": true,
       "templateUrl": "/templates/batman-gotham-noir.meniqtemplate",
       "spec": {
@@ -818,7 +851,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/batman-gotham-noir-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/batman-gotham-noir-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -907,6 +943,7 @@
       "fontFamily": "\"JetBrains Mono\", \"Consolas\", monospace",
       "clockVariant": "pitwall-telemetry-hud",
       "badgeText": "Motorsport · GT3 RS",
+      "wallpaperType": "static",
       "featured": true,
       "templateUrl": "/templates/porsche-gt3rs-carbon.meniqtemplate",
       "spec": {
@@ -917,7 +954,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/porsche-gt3rs-carbon-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/porsche-gt3rs-carbon-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -997,7 +1037,7 @@
       "category": "Sports & Speed",
       "tagline": "Test match concentration framed in deep pitch contrast with condensed azure-blue scoreboard & right-side focus.",
       "credit": "meniq Curated 4K",
-      "creditUrl": "https://wallhaven.cc",
+      "creditUrl": "https://meniq.app",
       "wallpaperPreview": "/wallpapers/virat-kohli-king-preview.webp",
       "wallpaper4k": "/wallpapers/virat-kohli-king-4k.jpg",
       "accentHex": "#38BDF8",
@@ -1006,6 +1046,7 @@
       "fontFamily": "\"Oswald\", \"Bahnschrift Condensed\", sans-serif",
       "clockVariant": "broadcast-scoreboard",
       "badgeText": "Cricket · King 18",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/virat-kohli-king.meniqtemplate",
       "spec": {
@@ -1016,7 +1057,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/virat-kohli-king-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/virat-kohli-king-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -1105,6 +1149,7 @@
       "fontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
       "clockVariant": "broadcast-scoreboard",
       "badgeText": "Cricket · Floodlit",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/cricket-king-night.meniqtemplate",
       "spec": {
@@ -1115,7 +1160,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/cricket-king-night-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/cricket-king-night-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -1204,6 +1252,7 @@
       "fontFamily": "\"JetBrains Mono\", \"Consolas\", monospace",
       "clockVariant": "pitwall-telemetry-hud",
       "badgeText": "Motorsport · F1",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/f1-apex-carbon.meniqtemplate",
       "spec": {
@@ -1214,7 +1263,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/f1-apex-carbon-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/f1-apex-carbon-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -1303,6 +1355,7 @@
       "fontFamily": "\"Oswald\", \"Bahnschrift Condensed\", sans-serif",
       "clockVariant": "split-poster-condensed",
       "badgeText": "Basketball · 4th Qtr",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/basketball-clutch-4k.meniqtemplate",
       "spec": {
@@ -1313,7 +1366,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/basketball-clutch-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/basketball-clutch-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -1402,6 +1458,7 @@
       "fontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
       "clockVariant": "orbital-ring-minimal",
       "badgeText": "Cosmos · Miller Planet",
+      "wallpaperType": "static",
       "featured": true,
       "templateUrl": "/templates/interstellar-beyond.meniqtemplate",
       "spec": {
@@ -1412,7 +1469,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/interstellar-beyond-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/interstellar-beyond-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -1501,6 +1561,7 @@
       "fontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
       "clockVariant": "orbital-ring-minimal",
       "badgeText": "NASA · Cassini",
+      "wallpaperType": "static",
       "featured": true,
       "templateUrl": "/templates/saturn-cassini-4k.meniqtemplate",
       "spec": {
@@ -1511,7 +1572,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/saturn-cassini-4k-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/saturn-cassini-4k-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -1600,6 +1664,7 @@
       "fontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
       "clockVariant": "minimal-bar-clock",
       "badgeText": "NASA · Singularity",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/gargantua-blackhole-4k.meniqtemplate",
       "spec": {
@@ -1610,7 +1675,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/gargantua-blackhole-4k-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/gargantua-blackhole-4k-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -1699,6 +1767,7 @@
       "fontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
       "clockVariant": "giant-hero-serif",
       "badgeText": "NASA · JWST 4K",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/carina-jwst-4k.meniqtemplate",
       "spec": {
@@ -1709,7 +1778,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/carina-jwst-4k-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/carina-jwst-4k-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -1798,6 +1870,7 @@
       "fontFamily": "\"Playfair Display\", \"Georgia\", serif",
       "clockVariant": "giant-hero-serif",
       "badgeText": "Heritage · Blue Hour",
+      "wallpaperType": "static",
       "featured": true,
       "templateUrl": "/templates/taj-mahal-bluehour-4k.meniqtemplate",
       "spec": {
@@ -1808,7 +1881,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/taj-mahal-bluehour-4k-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/taj-mahal-bluehour-4k-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -1897,6 +1973,7 @@
       "fontFamily": "\"Cinzel\", \"Georgia\", serif",
       "clockVariant": "giant-hero-serif",
       "badgeText": "Heritage · Amritsar",
+      "wallpaperType": "static",
       "featured": true,
       "templateUrl": "/templates/golden-temple-night-4k.meniqtemplate",
       "spec": {
@@ -1907,7 +1984,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/golden-temple-night-4k-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/golden-temple-night-4k-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -1996,6 +2076,7 @@
       "fontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
       "clockVariant": "vertical-stacked-neon",
       "badgeText": "Heritage · Kyoto",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/kyoto-torii-dusk-4k.meniqtemplate",
       "spec": {
@@ -2006,7 +2087,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/kyoto-torii-dusk-4k-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/kyoto-torii-dusk-4k-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -2095,6 +2179,7 @@
       "fontFamily": "\"JetBrains Mono\", \"Consolas\", monospace",
       "clockVariant": "vertical-stacked-neon",
       "badgeText": "Cyber · Neo-Tokyo",
+      "wallpaperType": "static",
       "featured": true,
       "templateUrl": "/templates/cyberpunk-tokyo-drift.meniqtemplate",
       "spec": {
@@ -2105,7 +2190,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/cyberpunk-tokyo-drift-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/cyberpunk-tokyo-drift-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -2194,6 +2282,7 @@
       "fontFamily": "\"Cinzel\", \"Georgia\", serif",
       "clockVariant": "vertical-stacked-neon",
       "badgeText": "Anime · Tsushima",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/samurai-ronin-eclipse.meniqtemplate",
       "spec": {
@@ -2204,7 +2293,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/samurai-ronin-eclipse-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/samurai-ronin-eclipse-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -2293,6 +2385,7 @@
       "fontFamily": "\"Playfair Display\", \"Georgia\", serif",
       "clockVariant": "giant-hero-serif",
       "badgeText": "Landscape · Alps",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/dolomites-alpenglow-4k.meniqtemplate",
       "spec": {
@@ -2303,7 +2396,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/dolomites-alpenglow-4k-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/dolomites-alpenglow-4k-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -2392,6 +2488,7 @@
       "fontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
       "clockVariant": "minimal-bar-clock",
       "badgeText": "Landscape · Aurora",
+      "wallpaperType": "static",
       "featured": true,
       "templateUrl": "/templates/iceland-aurora-4k.meniqtemplate",
       "spec": {
@@ -2402,7 +2499,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/iceland-aurora-4k-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/iceland-aurora-4k-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -2511,6 +2611,7 @@
       "fontFamily": "\"Inter\", \"Segoe UI\", sans-serif",
       "clockVariant": "bottom-left-editorial",
       "badgeText": "Landscape · Fuji",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/fuji-twilight-4k.meniqtemplate",
       "spec": {
@@ -2521,7 +2622,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/fuji-twilight-4k-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/fuji-twilight-4k-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -2610,6 +2714,7 @@
       "fontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
       "clockVariant": "minimal-bar-clock",
       "badgeText": "Minimal · Obsidian",
+      "wallpaperType": "static",
       "featured": true,
       "templateUrl": "/templates/meniq-obsidian-metal.meniqtemplate",
       "spec": {
@@ -2620,7 +2725,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/meniq-obsidian-metal-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/meniq-obsidian-metal-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -2734,6 +2842,7 @@
       "fontFamily": "\"Cinzel\", \"Georgia\", serif",
       "clockVariant": "giant-hero-serif",
       "badgeText": "Gaming · Dark Fantasy",
+      "wallpaperType": "static",
       "featured": false,
       "templateUrl": "/templates/elden-ashen-crown.meniqtemplate",
       "spec": {
@@ -2744,7 +2853,10 @@
         "Wallpaper": {
           "ProceduralTheme": 0,
           "BuiltInWallpaperName": "",
-          "CustomWallpaperPath": "/wallpapers/elden-ashen-crown-4k.jpg"
+          "CustomWallpaperPath": "/wallpapers/elden-ashen-crown-4k.jpg",
+          "WallpaperType": "static",
+          "ShaderId": "",
+          "LiveVideoUrl": ""
         },
         "Notch": {
           "Shape": 1,
@@ -2815,6 +2927,1210 @@
           "FontFamily": "Georgia",
           "AccentHex": "#F59E0B",
           "GlowColor": "#F59E0B"
+        }
+      }
+    },
+    {
+      "id": "live-gargantua-horizon",
+      "name": "Gargantua Event Horizon",
+      "category": "Live Wallpapers",
+      "tagline": "Raymarched relativistic black hole with swirling golden-amber accretion disk, orbital rings & parallax starfield.",
+      "credit": "meniq Live Shader Studio · Interactive SkSL",
+      "creditUrl": "https://meniq.app",
+      "wallpaperPreview": "/wallpapers/posters/gargantua-horizon-preview.webp",
+      "wallpaper4k": "/wallpapers/posters/gargantua-horizon-4k.jpg",
+      "accentHex": "#F59E0B",
+      "secondaryHex": "#FDE68A",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
+      "clockVariant": "orbital-ring-minimal",
+      "badgeText": "Live Shader · 60fps",
+      "wallpaperType": "shader",
+      "shaderId": "gargantua-horizon",
+      "shaderUniforms": {
+        "Speed": 1,
+        "AccentA": "#F59E0B",
+        "AccentB": "#FDE68A",
+        "Intensity": 1.05,
+        "MouseReactive": true,
+        "AudioReactive": true
+      },
+      "featured": true,
+      "templateUrl": "/templates/live-gargantua-horizon.meniqtemplate",
+      "spec": {
+        "Id": "live-gargantua-horizon",
+        "Name": "Gargantua Event Horizon",
+        "Description": "Raymarched relativistic black hole with swirling golden-amber accretion disk, orbital rings & parallax starfield.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/posters/gargantua-horizon-4k.jpg",
+          "WallpaperType": "shader",
+          "ShaderId": "gargantua-horizon",
+          "ShaderUniforms": {
+            "Speed": 1,
+            "AccentA": "#F59E0B",
+            "AccentB": "#FDE68A",
+            "Intensity": 1.05,
+            "MouseReactive": true,
+            "AudioReactive": true
+          },
+          "LiveVideoUrl": ""
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 22,
+          "AccentColorArgb": -680437,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.04,
+            "NormY": 0.08,
+            "NormW": 0.26,
+            "NormH": 0.24,
+            "ScalePercent": 100,
+            "StyleMode": 3,
+            "OpacityPercent": 96,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -680437,
+            "Archetype": "orbital-ring-minimal",
+            "Align": "left",
+            "FontFamily": "Space Grotesk",
+            "AccentHex": "#F59E0B",
+            "Label": "GARGANTUA · SINGULARITY",
+            "SizeClass": "medium",
+            "StackTypes": []
+          },
+          {
+            "Type": 24,
+            "NormX": 0.79,
+            "NormY": 0.08,
+            "NormW": 0.16,
+            "NormH": 0.17,
+            "ScalePercent": 100,
+            "StyleMode": 0,
+            "OpacityPercent": 92,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -680437,
+            "Archetype": "",
+            "Align": "left",
+            "FontFamily": "",
+            "AccentHex": "#F59E0B",
+            "Label": "",
+            "SizeClass": "small",
+            "StackTypes": []
+          }
+        ],
+        "Lyrics": {
+          "Preset": 4,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.26,
+          "NormY": 0.78,
+          "NormW": 0.48,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false,
+          "Align": "center",
+          "FontFamily": "Space Grotesk",
+          "AccentHex": "#F59E0B",
+          "GlowColor": "#F59E0B"
+        }
+      }
+    },
+    {
+      "id": "live-obsidian-meniscus",
+      "name": "Obsidian Liquid Meniscus",
+      "category": "Live Wallpapers",
+      "tagline": "Signature meniq dark liquid-metal waves with icy sapphire & violet chromatic caustics responding to cursor & bass.",
+      "credit": "meniq Signature Live Shader · Interactive SkSL",
+      "creditUrl": "https://meniq.app",
+      "wallpaperPreview": "/wallpapers/posters/obsidian-meniscus-preview.webp",
+      "wallpaper4k": "/wallpapers/posters/obsidian-meniscus-4k.jpg",
+      "accentHex": "#60A5FA",
+      "secondaryHex": "#818CF8",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Instrument Serif\", \"Georgia\", serif",
+      "clockVariant": "giant-hero-serif",
+      "badgeText": "Signature Live · Audio",
+      "wallpaperType": "shader",
+      "shaderId": "obsidian-meniscus",
+      "shaderUniforms": {
+        "Speed": 1,
+        "AccentA": "#60A5FA",
+        "AccentB": "#818CF8",
+        "Intensity": 1,
+        "MouseReactive": true,
+        "AudioReactive": true
+      },
+      "featured": true,
+      "templateUrl": "/templates/live-obsidian-meniscus.meniqtemplate",
+      "spec": {
+        "Id": "live-obsidian-meniscus",
+        "Name": "Obsidian Liquid Meniscus",
+        "Description": "Signature meniq dark liquid-metal waves with icy sapphire & violet chromatic caustics responding to cursor & bass.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/posters/obsidian-meniscus-4k.jpg",
+          "WallpaperType": "shader",
+          "ShaderId": "obsidian-meniscus",
+          "ShaderUniforms": {
+            "Speed": 1,
+            "AccentA": "#60A5FA",
+            "AccentB": "#818CF8",
+            "Intensity": 1,
+            "MouseReactive": true,
+            "AudioReactive": true
+          },
+          "LiveVideoUrl": ""
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 22,
+          "AccentColorArgb": -10443270,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.3,
+            "NormY": 0.31,
+            "NormW": 0.4,
+            "NormH": 0.22,
+            "ScalePercent": 100,
+            "StyleMode": 3,
+            "OpacityPercent": 96,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -10443270,
+            "Archetype": "giant-hero-serif",
+            "Align": "center",
+            "FontFamily": "Instrument Serif",
+            "AccentHex": "#60A5FA",
+            "Label": "OBSIDIAN · MENISCUS",
+            "SizeClass": "medium",
+            "StackTypes": []
+          },
+          {
+            "Type": 25,
+            "NormX": 0.67,
+            "NormY": 0.07,
+            "NormW": 0.28,
+            "NormH": 0.17,
+            "ScalePercent": 100,
+            "StyleMode": 0,
+            "OpacityPercent": 90,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -10443270,
+            "Archetype": "",
+            "Align": "left",
+            "FontFamily": "",
+            "AccentHex": "#60A5FA",
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": [
+              26,
+              27,
+              28
+            ]
+          }
+        ],
+        "Lyrics": {
+          "Preset": 0,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.25,
+          "NormY": 0.77,
+          "NormW": 0.5,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false,
+          "Align": "center",
+          "FontFamily": "Inter",
+          "AccentHex": "#60A5FA",
+          "GlowColor": "#60A5FA"
+        }
+      }
+    },
+    {
+      "id": "live-aurora-borealis",
+      "name": "Nordic Aurora Curtains",
+      "category": "Live Wallpapers",
+      "tagline": "Volumetric emerald, teal, and violet northern lights rippling smoothly over alpine ridgelines & starlit reflections.",
+      "credit": "meniq Live Shader Studio · Volumetric SkSL",
+      "creditUrl": "https://meniq.app",
+      "wallpaperPreview": "/wallpapers/posters/aurora-borealis-preview.webp",
+      "wallpaper4k": "/wallpapers/posters/aurora-borealis-4k.jpg",
+      "accentHex": "#10B981",
+      "secondaryHex": "#8B5CF6",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Fraunces\", \"Georgia\", serif",
+      "clockVariant": "bottom-left-editorial",
+      "badgeText": "Live Shader · Nordic",
+      "wallpaperType": "shader",
+      "shaderId": "aurora-borealis",
+      "shaderUniforms": {
+        "Speed": 0.95,
+        "AccentA": "#10B981",
+        "AccentB": "#8B5CF6",
+        "Intensity": 1.05,
+        "MouseReactive": true,
+        "AudioReactive": true
+      },
+      "featured": false,
+      "templateUrl": "/templates/live-aurora-borealis.meniqtemplate",
+      "spec": {
+        "Id": "live-aurora-borealis",
+        "Name": "Nordic Aurora Curtains",
+        "Description": "Volumetric emerald, teal, and violet northern lights rippling smoothly over alpine ridgelines & starlit reflections.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/posters/aurora-borealis-4k.jpg",
+          "WallpaperType": "shader",
+          "ShaderId": "aurora-borealis",
+          "ShaderUniforms": {
+            "Speed": 0.95,
+            "AccentA": "#10B981",
+            "AccentB": "#8B5CF6",
+            "Intensity": 1.05,
+            "MouseReactive": true,
+            "AudioReactive": true
+          },
+          "LiveVideoUrl": ""
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 22,
+          "AccentColorArgb": -15681151,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.05,
+            "NormY": 0.69,
+            "NormW": 0.33,
+            "NormH": 0.19,
+            "ScalePercent": 100,
+            "StyleMode": 3,
+            "OpacityPercent": 96,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -15681151,
+            "Archetype": "bottom-left-editorial",
+            "Align": "left",
+            "FontFamily": "Fraunces",
+            "AccentHex": "#10B981",
+            "Label": "68°N · TROMSØ SKY",
+            "SizeClass": "medium",
+            "StackTypes": []
+          },
+          {
+            "Type": 26,
+            "NormX": 0.67,
+            "NormY": 0.08,
+            "NormW": 0.28,
+            "NormH": 0.17,
+            "ScalePercent": 100,
+            "StyleMode": 0,
+            "OpacityPercent": 88,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -15681151,
+            "Archetype": "",
+            "Align": "left",
+            "FontFamily": "",
+            "AccentHex": "#10B981",
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
+          }
+        ],
+        "Lyrics": {
+          "Preset": 4,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.27,
+          "NormY": 0.77,
+          "NormW": 0.46,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false,
+          "Align": "center",
+          "FontFamily": "Fraunces",
+          "AccentHex": "#10B981",
+          "GlowColor": "#10B981"
+        }
+      }
+    },
+    {
+      "id": "live-cyber-rain-tokyo",
+      "name": "Neo-Tokyo Midnight Rain",
+      "category": "Live Wallpapers",
+      "tagline": "Diagonal neon rain streaks, volumetric magenta/cyan fog & wet asphalt bokeh shimmer with right-edge stacked time.",
+      "credit": "meniq Live Shader Studio · Atmospheric SkSL",
+      "creditUrl": "https://meniq.app",
+      "wallpaperPreview": "/wallpapers/posters/cyber-rain-tokyo-preview.webp",
+      "wallpaper4k": "/wallpapers/posters/cyber-rain-tokyo-4k.jpg",
+      "accentHex": "#06B6D4",
+      "secondaryHex": "#EC4899",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Bebas Neue\", \"Segoe UI\", sans-serif",
+      "clockVariant": "vertical-stacked-neon",
+      "badgeText": "Live Shader · Cyber",
+      "wallpaperType": "shader",
+      "shaderId": "cyber-rain-tokyo",
+      "shaderUniforms": {
+        "Speed": 1.15,
+        "AccentA": "#06B6D4",
+        "AccentB": "#EC4899",
+        "Intensity": 1.05,
+        "MouseReactive": true,
+        "AudioReactive": true
+      },
+      "featured": false,
+      "templateUrl": "/templates/live-cyber-rain-tokyo.meniqtemplate",
+      "spec": {
+        "Id": "live-cyber-rain-tokyo",
+        "Name": "Neo-Tokyo Midnight Rain",
+        "Description": "Diagonal neon rain streaks, volumetric magenta/cyan fog & wet asphalt bokeh shimmer with right-edge stacked time.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/posters/cyber-rain-tokyo-4k.jpg",
+          "WallpaperType": "shader",
+          "ShaderId": "cyber-rain-tokyo",
+          "ShaderUniforms": {
+            "Speed": 1.15,
+            "AccentA": "#06B6D4",
+            "AccentB": "#EC4899",
+            "Intensity": 1.05,
+            "MouseReactive": true,
+            "AudioReactive": true
+          },
+          "LiveVideoUrl": ""
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 22,
+          "AccentColorArgb": -16337196,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.76,
+            "NormY": 0.12,
+            "NormW": 0.2,
+            "NormH": 0.35,
+            "ScalePercent": 100,
+            "StyleMode": 3,
+            "OpacityPercent": 96,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -16337196,
+            "Archetype": "vertical-stacked-neon",
+            "Align": "right",
+            "FontFamily": "Bebas Neue",
+            "AccentHex": "#06B6D4",
+            "Label": "SHIBUYA · RAIN",
+            "SizeClass": "medium",
+            "StackTypes": []
+          },
+          {
+            "Type": 27,
+            "NormX": 0.05,
+            "NormY": 0.09,
+            "NormW": 0.16,
+            "NormH": 0.17,
+            "ScalePercent": 100,
+            "StyleMode": 0,
+            "OpacityPercent": 90,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -1292135,
+            "Archetype": "",
+            "Align": "left",
+            "FontFamily": "",
+            "AccentHex": "#EC4899",
+            "Label": "",
+            "SizeClass": "small",
+            "StackTypes": []
+          }
+        ],
+        "Lyrics": {
+          "Preset": 3,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.05,
+          "NormY": 0.77,
+          "NormW": 0.46,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false,
+          "Align": "left",
+          "FontFamily": "Consolas",
+          "AccentHex": "#06B6D4",
+          "GlowColor": "#06B6D4"
+        }
+      }
+    },
+    {
+      "id": "live-prism-audio-nebula",
+      "name": "Audio-Reactive Prism Nebula",
+      "category": "Live Wallpapers",
+      "tagline": "Obsidian plasma ribbons & iridescent caustics synced live to Windows WASAPI loopback bass & Now Playing stand-by card.",
+      "credit": "meniq Live Shader Studio · Audio Reactive",
+      "creditUrl": "https://meniq.app",
+      "wallpaperPreview": "/wallpapers/posters/prism-audio-nebula-preview.webp",
+      "wallpaper4k": "/wallpapers/posters/prism-audio-nebula-4k.jpg",
+      "accentHex": "#38BDF8",
+      "secondaryHex": "#C084FC",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Plus Jakarta Sans\", \"Segoe UI\", sans-serif",
+      "clockVariant": "minimal-bar-clock",
+      "badgeText": "Audio Reactive · 60fps",
+      "wallpaperType": "shader",
+      "shaderId": "prism-audio-nebula",
+      "shaderUniforms": {
+        "Speed": 1.05,
+        "AccentA": "#38BDF8",
+        "AccentB": "#C084FC",
+        "Intensity": 1.15,
+        "MouseReactive": true,
+        "AudioReactive": true
+      },
+      "featured": false,
+      "templateUrl": "/templates/live-prism-audio-nebula.meniqtemplate",
+      "spec": {
+        "Id": "live-prism-audio-nebula",
+        "Name": "Audio-Reactive Prism Nebula",
+        "Description": "Obsidian plasma ribbons & iridescent caustics synced live to Windows WASAPI loopback bass & Now Playing stand-by card.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/posters/prism-audio-nebula-4k.jpg",
+          "WallpaperType": "shader",
+          "ShaderId": "prism-audio-nebula",
+          "ShaderUniforms": {
+            "Speed": 1.05,
+            "AccentA": "#38BDF8",
+            "AccentB": "#C084FC",
+            "Intensity": 1.15,
+            "MouseReactive": true,
+            "AudioReactive": true
+          },
+          "LiveVideoUrl": ""
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 22,
+          "AccentColorArgb": -13058568,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.04,
+            "NormY": 0.08,
+            "NormW": 0.28,
+            "NormH": 0.13,
+            "ScalePercent": 100,
+            "StyleMode": 3,
+            "OpacityPercent": 96,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -13058568,
+            "Archetype": "minimal-bar-clock",
+            "Align": "left",
+            "FontFamily": "Plus Jakarta Sans",
+            "AccentHex": "#38BDF8",
+            "Label": "WASAPI · PRISM",
+            "SizeClass": "medium",
+            "StackTypes": []
+          },
+          {
+            "Type": 14,
+            "NormX": 0.67,
+            "NormY": 0.08,
+            "NormW": 0.28,
+            "NormH": 0.18,
+            "ScalePercent": 100,
+            "StyleMode": 0,
+            "OpacityPercent": 92,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -4160260,
+            "Archetype": "",
+            "Align": "left",
+            "FontFamily": "",
+            "AccentHex": "#C084FC",
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
+          }
+        ],
+        "Lyrics": {
+          "Preset": 1,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.23,
+          "NormY": 0.76,
+          "NormW": 0.54,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false,
+          "Align": "center",
+          "FontFamily": "Plus Jakarta Sans",
+          "AccentHex": "#38BDF8",
+          "GlowColor": "#38BDF8"
+        }
+      }
+    },
+    {
+      "id": "live-saturn-drift",
+      "name": "Saturn Orbital Dust Drift",
+      "category": "Live Wallpapers",
+      "tagline": "Slow celestial drift past backlit Cassini ring bands, icy dust motes & precision telemetry ring clock.",
+      "credit": "meniq Live Shader Studio · Cosmos SkSL",
+      "creditUrl": "https://meniq.app",
+      "wallpaperPreview": "/wallpapers/posters/saturn-drift-preview.webp",
+      "wallpaper4k": "/wallpapers/posters/saturn-drift-4k.jpg",
+      "accentHex": "#FACC15",
+      "secondaryHex": "#60A5FA",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Space Grotesk\", \"Segoe UI\", sans-serif",
+      "clockVariant": "orbital-ring-minimal",
+      "badgeText": "Live Shader · Space",
+      "wallpaperType": "shader",
+      "shaderId": "saturn-drift",
+      "shaderUniforms": {
+        "Speed": 0.85,
+        "AccentA": "#FACC15",
+        "AccentB": "#60A5FA",
+        "Intensity": 1,
+        "MouseReactive": true,
+        "AudioReactive": true
+      },
+      "featured": false,
+      "templateUrl": "/templates/live-saturn-drift.meniqtemplate",
+      "spec": {
+        "Id": "live-saturn-drift",
+        "Name": "Saturn Orbital Dust Drift",
+        "Description": "Slow celestial drift past backlit Cassini ring bands, icy dust motes & precision telemetry ring clock.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/posters/saturn-drift-4k.jpg",
+          "WallpaperType": "shader",
+          "ShaderId": "saturn-drift",
+          "ShaderUniforms": {
+            "Speed": 0.85,
+            "AccentA": "#FACC15",
+            "AccentB": "#60A5FA",
+            "Intensity": 1,
+            "MouseReactive": true,
+            "AudioReactive": true
+          },
+          "LiveVideoUrl": ""
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 22,
+          "AccentColorArgb": -340971,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.05,
+            "NormY": 0.09,
+            "NormW": 0.26,
+            "NormH": 0.23,
+            "ScalePercent": 100,
+            "StyleMode": 3,
+            "OpacityPercent": 96,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -340971,
+            "Archetype": "orbital-ring-minimal",
+            "Align": "left",
+            "FontFamily": "Space Grotesk",
+            "AccentHex": "#FACC15",
+            "Label": "CASSINI · ORBIT",
+            "SizeClass": "medium",
+            "StackTypes": []
+          },
+          {
+            "Type": 9,
+            "NormX": 0.71,
+            "NormY": 0.68,
+            "NormW": 0,
+            "NormH": 0,
+            "ScalePercent": 94,
+            "StyleMode": 0,
+            "OpacityPercent": 88,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -340971,
+            "Archetype": "telemetry-cluster",
+            "Align": "left",
+            "FontFamily": "",
+            "AccentHex": "#FACC15",
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
+          }
+        ],
+        "Lyrics": {
+          "Preset": 2,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.26,
+          "NormY": 0.78,
+          "NormW": 0.48,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false,
+          "Align": "center",
+          "FontFamily": "Space Grotesk",
+          "AccentHex": "#FACC15",
+          "GlowColor": "#FACC15"
+        }
+      }
+    },
+    {
+      "id": "live-matchday-floodlights",
+      "name": "Matchday Floodlight Mist",
+      "category": "Live Wallpapers",
+      "tagline": "Crisp UCL stadium floodlight beams slicing through drifting night mist & ember particles above clean turf.",
+      "credit": "meniq Live Shader Studio · Matchday",
+      "creditUrl": "https://meniq.app",
+      "wallpaperPreview": "/wallpapers/posters/matchday-floodlights-preview.webp",
+      "wallpaper4k": "/wallpapers/posters/matchday-floodlights-4k.jpg",
+      "accentHex": "#3B82F6",
+      "secondaryHex": "#EF4444",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Oswald\", \"Segoe UI\", sans-serif",
+      "clockVariant": "broadcast-scoreboard",
+      "badgeText": "Live Shader · Matchday",
+      "wallpaperType": "shader",
+      "shaderId": "matchday-floodlights",
+      "shaderUniforms": {
+        "Speed": 1,
+        "AccentA": "#3B82F6",
+        "AccentB": "#EF4444",
+        "Intensity": 1.05,
+        "MouseReactive": true,
+        "AudioReactive": true
+      },
+      "featured": false,
+      "templateUrl": "/templates/live-matchday-floodlights.meniqtemplate",
+      "spec": {
+        "Id": "live-matchday-floodlights",
+        "Name": "Matchday Floodlight Mist",
+        "Description": "Crisp UCL stadium floodlight beams slicing through drifting night mist & ember particles above clean turf.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/posters/matchday-floodlights-4k.jpg",
+          "WallpaperType": "shader",
+          "ShaderId": "matchday-floodlights",
+          "ShaderUniforms": {
+            "Speed": 1,
+            "AccentA": "#3B82F6",
+            "AccentB": "#EF4444",
+            "Intensity": 1.05,
+            "MouseReactive": true,
+            "AudioReactive": true
+          },
+          "LiveVideoUrl": ""
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 22,
+          "AccentColorArgb": -12877066,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.04,
+            "NormY": 0.08,
+            "NormW": 0.34,
+            "NormH": 0.18,
+            "ScalePercent": 100,
+            "StyleMode": 3,
+            "OpacityPercent": 96,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -12877066,
+            "Archetype": "broadcast-scoreboard",
+            "Align": "left",
+            "FontFamily": "Oswald",
+            "AccentHex": "#3B82F6",
+            "Label": "UCL · NIGHT KO",
+            "SizeClass": "medium",
+            "StackTypes": []
+          },
+          {
+            "Type": 27,
+            "NormX": 0.79,
+            "NormY": 0.08,
+            "NormW": 0.16,
+            "NormH": 0.17,
+            "ScalePercent": 100,
+            "StyleMode": 0,
+            "OpacityPercent": 92,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -1096636,
+            "Archetype": "",
+            "Align": "left",
+            "FontFamily": "",
+            "AccentHex": "#EF4444",
+            "Label": "",
+            "SizeClass": "small",
+            "StackTypes": []
+          }
+        ],
+        "Lyrics": {
+          "Preset": 5,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.26,
+          "NormY": 0.77,
+          "NormW": 0.48,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false,
+          "Align": "center",
+          "FontFamily": "Oswald",
+          "AccentHex": "#3B82F6",
+          "GlowColor": "#3B82F6"
+        }
+      }
+    },
+    {
+      "id": "live-spider-noir-rain",
+      "name": "Spider-Noir Halftone Storm",
+      "category": "Live Wallpapers",
+      "tagline": "Graphic comic halftone city silhouettes with crimson neon horizon, vertical downpour & sharp lightning flashes.",
+      "credit": "meniq Live Shader Studio · Spider-Verse",
+      "creditUrl": "https://meniq.app",
+      "wallpaperPreview": "/wallpapers/posters/spider-noir-rain-preview.webp",
+      "wallpaper4k": "/wallpapers/posters/spider-noir-rain-4k.jpg",
+      "accentHex": "#EF4444",
+      "secondaryHex": "#38BDF8",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Anton\", \"Impact\", sans-serif",
+      "clockVariant": "split-poster-condensed",
+      "badgeText": "Live Shader · Comic Noir",
+      "wallpaperType": "shader",
+      "shaderId": "spider-noir-rain",
+      "shaderUniforms": {
+        "Speed": 1.15,
+        "AccentA": "#EF4444",
+        "AccentB": "#38BDF8",
+        "Intensity": 1.1,
+        "MouseReactive": true,
+        "AudioReactive": true
+      },
+      "featured": false,
+      "templateUrl": "/templates/live-spider-noir-rain.meniqtemplate",
+      "spec": {
+        "Id": "live-spider-noir-rain",
+        "Name": "Spider-Noir Halftone Storm",
+        "Description": "Graphic comic halftone city silhouettes with crimson neon horizon, vertical downpour & sharp lightning flashes.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/posters/spider-noir-rain-4k.jpg",
+          "WallpaperType": "shader",
+          "ShaderId": "spider-noir-rain",
+          "ShaderUniforms": {
+            "Speed": 1.15,
+            "AccentA": "#EF4444",
+            "AccentB": "#38BDF8",
+            "Intensity": 1.1,
+            "MouseReactive": true,
+            "AudioReactive": true
+          },
+          "LiveVideoUrl": ""
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 22,
+          "AccentColorArgb": -1096636,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.04,
+            "NormY": 0.09,
+            "NormW": 0.34,
+            "NormH": 0.2,
+            "ScalePercent": 100,
+            "StyleMode": 3,
+            "OpacityPercent": 96,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -1096636,
+            "Archetype": "split-poster-condensed",
+            "Align": "left",
+            "FontFamily": "Anton",
+            "AccentHex": "#EF4444",
+            "Label": "EARTH-1610 · NOIR",
+            "SizeClass": "medium",
+            "StackTypes": []
+          },
+          {
+            "Type": 21,
+            "NormX": 0.77,
+            "NormY": 0.65,
+            "NormW": 0.18,
+            "NormH": 0.22,
+            "ScalePercent": 100,
+            "StyleMode": 0,
+            "OpacityPercent": 94,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -1096636,
+            "Archetype": "",
+            "Align": "left",
+            "FontFamily": "",
+            "AccentHex": "#EF4444",
+            "Label": "",
+            "SizeClass": "small",
+            "StackTypes": []
+          }
+        ],
+        "Lyrics": {
+          "Preset": 5,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.25,
+          "NormY": 0.78,
+          "NormW": 0.46,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false,
+          "Align": "center",
+          "FontFamily": "Anton",
+          "AccentHex": "#EF4444",
+          "GlowColor": "#EF4444"
+        }
+      }
+    },
+    {
+      "id": "live-lofi-rainy-window",
+      "name": "Lo-Fi Midnight Rainy Window",
+      "category": "Live Wallpapers",
+      "tagline": "Warm amber indoor lamp glow behind realistic sliding raindrops on dark glass with soft bokeh streetlights.",
+      "credit": "meniq Live Shader Studio · Lo-Fi Glass",
+      "creditUrl": "https://meniq.app",
+      "wallpaperPreview": "/wallpapers/posters/lofi-rainy-window-preview.webp",
+      "wallpaper4k": "/wallpapers/posters/lofi-rainy-window-4k.jpg",
+      "accentHex": "#FB923C",
+      "secondaryHex": "#38BDF8",
+      "surfaceMode": "dark",
+      "fontFamily": "\"Fraunces\", \"Georgia\", serif",
+      "clockVariant": "bottom-left-editorial",
+      "badgeText": "Live Shader · Lo-Fi",
+      "wallpaperType": "shader",
+      "shaderId": "lofi-rainy-window",
+      "shaderUniforms": {
+        "Speed": 0.9,
+        "AccentA": "#FB923C",
+        "AccentB": "#38BDF8",
+        "Intensity": 1,
+        "MouseReactive": true,
+        "AudioReactive": true
+      },
+      "featured": false,
+      "templateUrl": "/templates/live-lofi-rainy-window.meniqtemplate",
+      "spec": {
+        "Id": "live-lofi-rainy-window",
+        "Name": "Lo-Fi Midnight Rainy Window",
+        "Description": "Warm amber indoor lamp glow behind realistic sliding raindrops on dark glass with soft bokeh streetlights.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/posters/lofi-rainy-window-4k.jpg",
+          "WallpaperType": "shader",
+          "ShaderId": "lofi-rainy-window",
+          "ShaderUniforms": {
+            "Speed": 0.9,
+            "AccentA": "#FB923C",
+            "AccentB": "#38BDF8",
+            "Intensity": 1,
+            "MouseReactive": true,
+            "AudioReactive": true
+          },
+          "LiveVideoUrl": ""
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 22,
+          "AccentColorArgb": -290244,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.05,
+            "NormY": 0.68,
+            "NormW": 0.34,
+            "NormH": 0.2,
+            "ScalePercent": 100,
+            "StyleMode": 3,
+            "OpacityPercent": 96,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -290244,
+            "Archetype": "bottom-left-editorial",
+            "Align": "left",
+            "FontFamily": "Fraunces",
+            "AccentHex": "#FB923C",
+            "Label": "MIDNIGHT · LO-FI",
+            "SizeClass": "medium",
+            "StackTypes": []
+          },
+          {
+            "Type": 8,
+            "NormX": 0.71,
+            "NormY": 0.08,
+            "NormW": 0.24,
+            "NormH": 0.17,
+            "ScalePercent": 100,
+            "StyleMode": 0,
+            "OpacityPercent": 90,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -290244,
+            "Archetype": "",
+            "Align": "left",
+            "FontFamily": "",
+            "AccentHex": "#FB923C",
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
+          }
+        ],
+        "Lyrics": {
+          "Preset": 4,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.27,
+          "NormY": 0.77,
+          "NormW": 0.46,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false,
+          "Align": "center",
+          "FontFamily": "Fraunces",
+          "AccentHex": "#FB923C",
+          "GlowColor": "#FB923C"
+        }
+      }
+    },
+    {
+      "id": "live-apex-telemetry-grid",
+      "name": "Apex Telemetry Horizon",
+      "category": "Live Wallpapers",
+      "tagline": "Perspective racing circuit grid swept by emerald & silver laser waves, parallax horizon & pit-wall HUD clock.",
+      "credit": "meniq Live Shader Studio · Motorsport HUD",
+      "creditUrl": "https://meniq.app",
+      "wallpaperPreview": "/wallpapers/posters/apex-telemetry-grid-preview.webp",
+      "wallpaper4k": "/wallpapers/posters/apex-telemetry-grid-4k.jpg",
+      "accentHex": "#10B981",
+      "secondaryHex": "#E5E7EB",
+      "surfaceMode": "dark",
+      "fontFamily": "\"JetBrains Mono\", \"Consolas\", monospace",
+      "clockVariant": "pitwall-telemetry-hud",
+      "badgeText": "Live Shader · Telemetry",
+      "wallpaperType": "shader",
+      "shaderId": "apex-telemetry-grid",
+      "shaderUniforms": {
+        "Speed": 1.1,
+        "AccentA": "#10B981",
+        "AccentB": "#E5E7EB",
+        "Intensity": 1.05,
+        "MouseReactive": true,
+        "AudioReactive": true
+      },
+      "featured": false,
+      "templateUrl": "/templates/live-apex-telemetry-grid.meniqtemplate",
+      "spec": {
+        "Id": "live-apex-telemetry-grid",
+        "Name": "Apex Telemetry Horizon",
+        "Description": "Perspective racing circuit grid swept by emerald & silver laser waves, parallax horizon & pit-wall HUD clock.",
+        "IsBuiltIn": false,
+        "Wallpaper": {
+          "ProceduralTheme": 0,
+          "BuiltInWallpaperName": "",
+          "CustomWallpaperPath": "/wallpapers/posters/apex-telemetry-grid-4k.jpg",
+          "WallpaperType": "shader",
+          "ShaderId": "apex-telemetry-grid",
+          "ShaderUniforms": {
+            "Speed": 1.1,
+            "AccentA": "#10B981",
+            "AccentB": "#E5E7EB",
+            "Intensity": 1.05,
+            "MouseReactive": true,
+            "AudioReactive": true
+          },
+          "LiveVideoUrl": ""
+        },
+        "Notch": {
+          "Shape": 1,
+          "Theme": 0,
+          "GlassBlurRadius": 22,
+          "AccentColorArgb": -15681151,
+          "NotchAutoHide": true
+        },
+        "Taskbar": {
+          "Enabled": true,
+          "AutoHideMaximized": false,
+          "DockMagnification": true
+        },
+        "Widgets": [
+          {
+            "Type": 0,
+            "NormX": 0.04,
+            "NormY": 0.08,
+            "NormW": 0.34,
+            "NormH": 0.18,
+            "ScalePercent": 100,
+            "StyleMode": 3,
+            "OpacityPercent": 96,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -15681151,
+            "Archetype": "pitwall-telemetry-hud",
+            "Align": "left",
+            "FontFamily": "JetBrains Mono",
+            "AccentHex": "#10B981",
+            "Label": "SECTOR · TELEMETRY",
+            "SizeClass": "medium",
+            "StackTypes": []
+          },
+          {
+            "Type": 24,
+            "NormX": 0.79,
+            "NormY": 0.08,
+            "NormW": 0.16,
+            "NormH": 0.17,
+            "ScalePercent": 100,
+            "StyleMode": 0,
+            "OpacityPercent": 92,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 20,
+            "CustomAccentArgb": -15681151,
+            "Archetype": "",
+            "Align": "left",
+            "FontFamily": "",
+            "AccentHex": "#10B981",
+            "Label": "",
+            "SizeClass": "small",
+            "StackTypes": []
+          }
+        ],
+        "Lyrics": {
+          "Preset": 3,
+          "FloatingEnabled": true,
+          "DesktopLayerEnabled": false,
+          "FloatingLayout": 0,
+          "NormX": 0.26,
+          "NormY": 0.77,
+          "NormW": 0.48,
+          "NormH": 0.12,
+          "ShowTranslation": false,
+          "ShowRomanization": false,
+          "Align": "center",
+          "FontFamily": "JetBrains Mono",
+          "AccentHex": "#10B981",
+          "GlowColor": "#10B981"
         }
       }
     }
