@@ -1361,6 +1361,20 @@ namespace OpenPixel.UI
                 r.AddHitRegion("pill-mic-mute", new RectangleF(left, top, width, height), () => WindowsSystemHooks.ToggleGlobalMicMute(state));
                 return;
             }
+            if (state.PowerTimerRemainingSec > 0)
+            {
+                string modePrefix = string.Equals(state.PowerTimerMode, "shutdown", StringComparison.OrdinalIgnoreCase) ? "Shut" : "Sleep";
+                string remStr = FormatTimeSec(state.PowerTimerRemainingSec);
+                Color amCol = Color.FromArgb(255, 255, 190, 40);
+                r.FillCircle(left + 18.0f, cy, 4.0f, amCol);
+                r.DrawTextStr($"{modePrefix} {remStr}", new RectangleF(left + 28.0f, top, width - 92.0f, height), 11.4f, true, theme.TextPrimary, mono: true);
+                var clrTimerBtn = new RectangleF(left + width - 64.0f, top + 7.0f, 52.0f, height - 14.0f);
+                float cHov = EaseHover(state, "pill-pwr-cancel", r.IsHovered(clrTimerBtn, state.PointerDipX, state.PointerDipY));
+                r.FillRoundedRect(clrTimerBtn, 9.0f, Color.FromArgb((int)(28 + 20 * cHov), 255, 190, 40));
+                r.DrawTextStr("Cancel", clrTimerBtn, 9.8f, true, amCol, hAlign: StringAlignment.Center);
+                r.AddHitRegion("pill-pwr-cancel", clrTimerBtn, () => LocalNetworkServers.SetPowerTimer(state, 0, ""));
+                return;
+            }
             if (state.FocusTimerRunning && !state.Media.IsPlaying)
             {
                 int total = Math.Max(60, state.FocusTimerTotalMin * 60);

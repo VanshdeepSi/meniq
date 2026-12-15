@@ -422,6 +422,10 @@ namespace OpenPixel.Services
             var mem = MemoryOptimizerService.GetSnapshot(refreshTopApps: false);
             try { WindowsSystemHooks.RefreshAudioEndpoints(state); } catch { }
             try { WindowsSystemHooks.RefreshAppAudioSessions(state); } catch { }
+            bool brightSupported = false;
+            float curBright = 80.0f;
+            try { brightSupported = WindowsSystemHooks.ReadMonitorBrightnessLevel(state, out curBright); } catch { }
+            var (fgTitle, fgMax) = LocalNetworkServers.GetForegroundWindowSummary();
 
             var apps = new List<object>();
             var shelf = MeniqLinkProtocol.BuildShelfListObjects(state);
@@ -543,6 +547,20 @@ namespace OpenPixel.Services
                     micMuted = state.GlobalMicMuted,
                     volume = (int)MathF.Round(state.MasterVolume),
                     muted = state.MasterOutputMuted,
+                    brightness = (int)MathF.Round(curBright),
+                    brightnessSupported = brightSupported,
+                    dndOn = state.DoNotDisturbEnabled,
+                    powerTimer = new
+                    {
+                        active = state.PowerTimerRemainingSec > 0,
+                        mode = state.PowerTimerMode ?? "",
+                        remainingSec = state.PowerTimerRemainingSec
+                    },
+                    activeWindow = new
+                    {
+                        title = fgTitle,
+                        isMaximized = fgMax
+                    },
                     focusOn = state.FocusModeEnabled,
                     nightOn = state.NightLightEnabled,
                     gameOn = state.Settings.GameOverlayMasterEnabled,
@@ -846,6 +864,7 @@ namespace OpenPixel.Services
     <img id="shotImg" src="" alt="PC Screenshot">
     <div style="display:flex;gap:8px;justify-content:center;margin-top:12px;">
       <a id="shotDl" class="btn-solid" download="meniq-screen.jpg" href="#">Save Photo</a>
+      <button class="btn-accent" onclick="copyShotImg()">Copy Image</button>
     </div>
   </div>
 </div>
@@ -908,9 +927,9 @@ namespace OpenPixel.Services
         <div class="macro-grid">
           <button class="macro-btn" onclick="captureShot()"><span>&#128247; Screen</span><span class="sub">Save to phone</span></button>
           <button class="macro-btn" onclick="act('mute_mic')"><span id="micBtnLbl">&#127908; Mic</span><span class="sub">Mute toggle</span></button>
-          <button class="macro-btn" onclick="cycleTemplate()"><span>&#10022; Template</span><span class="sub">Next layout</span></button>
+          <button class="macro-btn" onclick="pwrCmd('display_off')"><span>&#128421; Screen Off</span><span class="sub">Display only</span></button>
           <button class="macro-btn" onclick="act('power_lock')"><span>&#128274; Lock</span><span class="sub">Lock screen</span></button>
-          <button class="macro-btn" onclick="act('power_sleep')"><span>&#9790; Sleep</span><span class="sub">Display off</span></button>
+          <button class="macro-btn" onclick="switchTab('ctrl',document.querySelectorAll('.dock-btn')[3])"><span>&#9881; Controls</span><span class="sub">Power &amp; media</span></button>
           <button class="macro-btn" onclick="act('clean_ram')"><span>&#9889; Trim</span><span class="sub">Free RAM</span></button>
         </div>
         <div class="stat-row">
@@ -995,15 +1014,77 @@ namespace OpenPixel.Services
     </div>
   </section>
 
-  <section id="tab-mix" class="tab-pane">
+  <section id="tab-ctrl" class="tab-pane">
     <div class="bento-grid two">
       <div class="card">
-        <div class="card-hd"><span class="card-title">App Volume Mixer</span><span class="brand-sub">Per-App Live</span></div>
+        <div class="card-hd">
+          <span class="card-title">Power &amp; Session Guard</span>
+          <span id="pwrTimerBadge" class="brand-sub">Timer Off</span>
+        </div>
+        <div class="macro-grid" style="margin-bottom:12px;">
+          <button class="macro-btn" onclick="pwrCmd('lock')"><span>&#128274; Lock PC</span><span class="sub">1-tap lock</span></button>
+          <button class="macro-btn" onclick="pwrCmd('display_off')"><span>&#128421; Screen Off</span><span class="sub">Keep audio/DL</span></button>
+          <button id="btnSleepGuard" class="macro-btn" onclick="armedPower('sleep',this,'Sleep PC?')"><span>&#9790; Sleep</span><span class="sub">Tap twice</span></button>
+          <button id="btnRestartGuard" class="macro-btn" onclick="armedPower('restart',this,'Confirm Restart?')"><span>&#10227; Restart</span><span class="sub">Tap twice</span></button>
+          <button id="btnShutGuard" class="macro-btn" style="border-color:rgba(255,89,89,0.28);" onclick="armedPower('shutdown',this,'Shut Down Now?')"><span>&#9211; Shut Down</span><span class="sub">Tap twice</span></button>
+          <button class="macro-btn" onclick="captureShot()"><span>&#128247; Screen</span><span class="sub">Save to phone</span></button>
+        </div>
+        <div class="card-hd" style="margin-top:4px;margin-bottom:6px;">
+          <span class="card-title" style="font-size:12px;">Sleep / Shutdown Timer</span>
+          <button id="timerModeBtn" class="chip active" onclick="toggleTimerMode()">Action: Sleep</button>
+        </div>
+        <div class="chip-strip">
+          <button class="chip" onclick="setPwrTimer(15)">15m</button>
+          <button class="chip" onclick="setPwrTimer(30)">30m</button>
+          <button class="chip" onclick="setPwrTimer(60)">1h</button>
+          <button class="chip" onclick="setPwrTimer(120)">2h</button>
+          <button class="chip" onclick="setPwrTimer(0)">Cancel</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd">
+          <span class="card-title">Display, Audio &amp; Focus</span>
+          <button id="dndToggleBtn" class="chip" onclick="toggleDnd()">DND: OFF</button>
+        </div>
+        <div class="slider-row" style="margin-top:4px;">
+          <span style="width:46px;">Bright</span>
+          <input id="brightSlider" type="range" min="0" max="100" value="80" oninput="setBrightness(this.value)">
+          <span id="brightNum" style="width:36px;text-align:right">80%</span>
+        </div>
+        <div id="brightNote" class="brand-sub" style="margin:4px 0 8px;">Laptop panel WMI brightness</div>
+        <div class="slider-row">
+          <span style="width:46px;">Master</span>
+          <input id="ctrlVolSlider" type="range" min="0" max="100" value="50" oninput="setVol(this.value)">
+          <span id="ctrlVolNum" style="width:36px;text-align:right">50%</span>
+        </div>
+        <div class="chip-strip" style="margin-top:10px;margin-bottom:10px;">
+          <button id="ctrlMuteBtn" class="chip" onclick="act('mute_out')">Speaker Mute</button>
+          <button id="ctrlMicBtn" class="chip" onclick="act('mute_mic')">Mic Live</button>
+        </div>
+        <div id="ctrlAudioDevs" class="chip-strip" style="margin-bottom:10px;"></div>
         <div id="mixerList" class="list-col"></div>
       </div>
-      <div class="card">
-        <div class="card-hd"><span class="card-title">Desktop Templates</span><span class="brand-sub">1-Tap Style</span></div>
-        <div id="tplList" class="list-col"></div>
+
+      <div class="card" style="grid-column:1 / -1;">
+        <div class="card-hd">
+          <span class="card-title">Couch Media &amp; Active Window</span>
+          <span id="fgWinTitle" class="brand-sub">Desktop</span>
+        </div>
+        <div class="chip-strip" style="margin-bottom:10px;">
+          <button class="kbtn" onclick="mediaRemote('back10')">-10s</button>
+          <button class="kbtn" onclick="mediaRemote('playpause')">Play / Pause</button>
+          <button class="kbtn" onclick="mediaRemote('fwd10')">+10s</button>
+          <button class="kbtn" onclick="mediaRemote('fullscreen')">Fullscreen (F)</button>
+          <button class="kbtn" onclick="mediaRemote('mute')">Mute (M)</button>
+          <button class="kbtn" onclick="mediaRemote('next')">Next &#9197;</button>
+        </div>
+        <div class="chip-strip">
+          <button class="mini-act" onclick="winAct('minimize')">Minimize</button>
+          <button class="mini-act" onclick="winAct('maximize')">Max / Restore</button>
+          <button class="mini-act" onclick="winAct('switch')">Switch (Alt+Tab)</button>
+          <button id="btnCloseWinGuard" class="mini-act" style="color:#FF8B8B;" onclick="armedCloseWin(this)">Close App</button>
+        </div>
       </div>
     </div>
   </section>
@@ -1014,7 +1095,7 @@ namespace OpenPixel.Services
     <button class="dock-btn active" onclick="switchTab('deck',this)"><span class="dock-ico">&#8962;</span><span>Deck</span></button>
     <button class="dock-btn" onclick="switchTab('pad',this)"><span class="dock-ico">&#9635;</span><span>Trackpad</span></button>
     <button class="dock-btn" onclick="switchTab('clip',this)"><span class="dock-ico">&#9094;</span><span>Clip &amp; Files</span></button>
-    <button class="dock-btn" onclick="switchTab('mix',this)"><span class="dock-ico">&#9776;</span><span>Mixer</span></button>
+    <button class="dock-btn" onclick="switchTab('ctrl',this)"><span class="dock-ico">&#9881;</span><span>Controls</span></button>
   </div>
 </nav>
 
@@ -1317,10 +1398,23 @@ async function uploadPickedFiles(files) {
 
 async function captureShot() {
   toast('Capturing PC screen...');
-  const url = '/api/shot?' + tokQS() + '&t=' + Date.now();
+  const url = '/api/screenshot?' + tokQS() + '&t=' + Date.now();
   document.getElementById('shotImg').src = url;
   document.getElementById('shotDl').href = url;
   document.getElementById('shotModal').style.display = 'flex';
+}
+async function copyShotImg() {
+  try {
+    const img = document.getElementById('shotImg');
+    const r = await fetch(img.src);
+    const blob = await r.blob();
+    if (navigator.clipboard && window.ClipboardItem) {
+      await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
+      toast('Screenshot copied to iPhone');
+      return;
+    }
+  } catch {}
+  toast('Long-press photo to copy or tap Save');
 }
 async function selectAudioDev(id) {
   await api('/api/audio/select?id=' + encodeURIComponent(id));
@@ -1334,16 +1428,76 @@ async function muteMixer(pid, proc) {
   await api('/api/mixer/set?pid=' + pid + '&proc=' + encodeURIComponent(proc) + '&act=mute');
   pollState();
 }
-async function applyTemplate(id) {
-  await api('/api/template/apply?id=' + encodeURIComponent(id));
-  toast('Desktop template applied');
+let timerMode = 'sleep';
+const _armedBtns = new WeakMap();
+function toggleTimerMode() {
+  timerMode = timerMode === 'sleep' ? 'shutdown' : 'sleep';
+  document.getElementById('timerModeBtn').textContent = 'Action: ' + (timerMode === 'shutdown' ? 'Shut Down' : 'Sleep');
+}
+async function pwrCmd(cmd) {
+  await api('/api/power/action?cmd=' + encodeURIComponent(cmd), { method: 'POST' });
+  toast('Sent: ' + cmd.replace('_', ' '));
+  setTimeout(pollState, 350);
+}
+function armedPower(cmd, btn, promptTxt) {
+  const prev = _armedBtns.get(btn);
+  if (prev && Date.now() < prev.until) {
+    clearTimeout(prev.t);
+    _armedBtns.delete(btn);
+    btn.innerHTML = prev.orig;
+    btn.style.background = '';
+    pwrCmd(cmd);
+    return;
+  }
+  const orig = btn.innerHTML;
+  const t = setTimeout(() => {
+    _armedBtns.delete(btn);
+    btn.innerHTML = orig;
+    btn.style.background = '';
+  }, 3200);
+  _armedBtns.set(btn, { orig, until: Date.now() + 3200, t });
+  btn.innerHTML = `<span style="color:#FFBE28;">${promptTxt}</span><span class="sub">Tap again to run</span>`;
+  btn.style.background = 'rgba(255,190,40,0.16)';
+}
+async function setPwrTimer(minutes) {
+  await api(`/api/power/timer?minutes=${minutes}&mode=${encodeURIComponent(timerMode)}`, { method: 'POST' });
+  toast(minutes > 0 ? `${timerMode === 'shutdown' ? 'Shutdown' : 'Sleep'} timer set: ${minutes}m` : 'Power timer cancelled');
   pollState();
 }
-async function cycleTemplate() {
-  if (!st || !st.templates || !st.templates.length) return;
-  const cur = st.templates.findIndex(t => t.id === st.activeTemplateId);
-  const next = st.templates[(cur + 1) % st.templates.length];
-  await applyTemplate(next.id);
+function setBrightness(v) {
+  document.getElementById('brightNum').textContent = v + '%';
+  clearTimeout(window._bt);
+  window._bt = setTimeout(() => api('/api/system/brightness?level=' + v, { method: 'POST' }), 55);
+}
+async function toggleDnd() {
+  await api('/api/system/dnd', { method: 'POST' });
+  pollState();
+}
+async function mediaRemote(cmd) {
+  await api('/api/media/remote?cmd=' + encodeURIComponent(cmd), { method: 'POST' });
+}
+async function winAct(cmd) {
+  await api('/api/window/action?cmd=' + encodeURIComponent(cmd), { method: 'POST' });
+  setTimeout(pollState, 240);
+}
+function armedCloseWin(btn) {
+  const prev = _armedBtns.get(btn);
+  if (prev && Date.now() < prev.until) {
+    clearTimeout(prev.t);
+    _armedBtns.delete(btn);
+    btn.textContent = prev.orig;
+    winAct('close');
+    return;
+  }
+  const orig = btn.textContent;
+  const t = setTimeout(() => { _armedBtns.delete(btn); btn.textContent = orig; }, 3000);
+  _armedBtns.set(btn, { orig, until: Date.now() + 3000, t });
+  btn.textContent = 'Confirm Close?';
+}
+function fmtClockSec(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h > 0 ? `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}` : `${m}:${String(s).padStart(2,'0')}`;
 }
 
 function renderState(data) {
@@ -1358,6 +1512,8 @@ function renderState(data) {
   document.getElementById('muteOutBtn').innerHTML = data.muted ? '&#128263;' : '&#128266;';
   document.getElementById('volSlider').value = data.volume || 0;
   document.getElementById('volNum').textContent = (data.volume || 0) + '%';
+  document.getElementById('ctrlVolSlider').value = data.volume || 0;
+  document.getElementById('ctrlVolNum').textContent = (data.volume || 0) + '%';
   document.getElementById('npArt').innerHTML = m.albumArtB64 ? `<img src="data:image/jpeg;base64,${m.albumArtB64}">` : '&#9835;';
   document.getElementById('micBadge').textContent = data.micMuted ? 'Mic Muted' : 'Mic Live';
   document.getElementById('micBtnLbl').innerHTML = data.micMuted ? '&#128263; Unmute' : '&#127908; Mic';
@@ -1365,9 +1521,35 @@ function renderState(data) {
   document.getElementById('stGpu').textContent = (data.gpu || 0) + '%';
   document.getElementById('stRam').textContent = (data.ram || 0) + '%';
 
-  document.getElementById('audioDevChips').innerHTML = (data.audioDevices || []).map(d =>
+  const bs = document.getElementById('brightSlider');
+  bs.value = data.brightness ?? 80;
+  bs.disabled = data.brightnessSupported === false;
+  document.getElementById('brightNum').textContent = data.brightnessSupported === false ? '--' : ((data.brightness ?? 80) + '%');
+  document.getElementById('brightNote').textContent = data.brightnessSupported === false ? 'External monitor (WMI brightness unavailable)' : 'Laptop panel WMI brightness';
+
+  const dndBtn = document.getElementById('dndToggleBtn');
+  dndBtn.textContent = 'DND: ' + (data.dndOn ? 'ON' : 'OFF');
+  dndBtn.classList.toggle('active', !!data.dndOn);
+  const cmBtn = document.getElementById('ctrlMuteBtn');
+  cmBtn.textContent = data.muted ? 'Speaker Muted' : 'Speaker On';
+  cmBtn.classList.toggle('active', !!data.muted);
+  const cmicBtn = document.getElementById('ctrlMicBtn');
+  cmicBtn.textContent = data.micMuted ? 'Mic Muted' : 'Mic Live';
+  cmicBtn.classList.toggle('active', !!data.micMuted);
+
+  const pt = data.powerTimer || {};
+  const ptBadge = document.getElementById('pwrTimerBadge');
+  ptBadge.textContent = pt.active ? `${pt.mode === 'shutdown' ? 'Shut Down' : 'Sleep'} in ${fmtClockSec(pt.remainingSec)}` : 'Timer Off';
+  ptBadge.style.color = pt.active ? '#FFBE28' : '';
+
+  const aw = data.activeWindow || {};
+  document.getElementById('fgWinTitle').textContent = aw.title || 'Desktop';
+
+  const devHtml = (data.audioDevices || []).map(d =>
     `<button class="chip ${d.active ? 'active' : ''}" onclick="selectAudioDev('${esc(d.id)}')">${esc(d.name)}</button>`
   ).join('');
+  document.getElementById('audioDevChips').innerHTML = devHtml;
+  document.getElementById('ctrlAudioDevs').innerHTML = devHtml;
 
   document.getElementById('appSlots').innerHTML = (data.apps || []).filter(a => a.configured).map(a =>
     `<button class="chip" onclick="act('launch_app','${a.index}')">${esc(a.label || 'App')}</button>`
@@ -1398,13 +1580,6 @@ function renderState(data) {
       <div class="slider-row"><input type="range" min="0" max="100" value="${a.vol}" oninput="setMixer(${a.pid},'${esc(a.proc)}',this.value)"><span style="width:34px;text-align:right">${a.vol}%</span></div>
     </div>`
   ).join('') || `<div class="brand-sub">No active audio apps</div>`;
-
-  document.getElementById('tplList').innerHTML = (data.templates || []).map(t =>
-    `<div class="item-row">
-      <div class="item-main"><div class="item-txt">${esc(t.name)}</div><div class="item-sub">${esc(t.tag)}</div></div>
-      <button class="chip ${t.id === data.activeTemplateId ? 'active' : ''}" onclick="applyTemplate('${esc(t.id)}')">${t.id === data.activeTemplateId ? 'Active' : 'Apply'}</button>
-    </div>`
-  ).join('');
 }
 
 function showRelinkCard(msg) {

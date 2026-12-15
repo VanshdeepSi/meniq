@@ -316,12 +316,22 @@ namespace OpenPixel.Services
             bool isAudioSel = path.Equals("/api/audio/select", StringComparison.OrdinalIgnoreCase);
             bool isMixerSet = path.Equals("/api/mixer/set", StringComparison.OrdinalIgnoreCase);
             bool isTplApply = path.Equals("/api/template/apply", StringComparison.OrdinalIgnoreCase);
-            bool isShot = path.Equals("/api/shot", StringComparison.OrdinalIgnoreCase);
+            bool isShot = path.Equals("/api/shot", StringComparison.OrdinalIgnoreCase) ||
+                          path.Equals("/api/screenshot", StringComparison.OrdinalIgnoreCase);
             bool isDisconnect = path.Equals("/api/disconnect", StringComparison.OrdinalIgnoreCase);
             bool isShelfMutate = path.Equals("/api/shelf/delete", StringComparison.OrdinalIgnoreCase) ||
                                  path.Equals("/api/shelf/clear", StringComparison.OrdinalIgnoreCase);
+            bool isPowerAct = path.Equals("/api/power/action", StringComparison.OrdinalIgnoreCase) ||
+                              path.Equals("/api/power/display-off", StringComparison.OrdinalIgnoreCase);
+            bool isPowerTimer = path.Equals("/api/power/timer", StringComparison.OrdinalIgnoreCase);
+            bool isBrightness = path.Equals("/api/system/brightness", StringComparison.OrdinalIgnoreCase);
+            bool isDnd = path.Equals("/api/system/dnd", StringComparison.OrdinalIgnoreCase);
+            bool isMediaRemote = path.Equals("/api/media/remote", StringComparison.OrdinalIgnoreCase);
+            bool isWinAct = path.Equals("/api/window/action", StringComparison.OrdinalIgnoreCase);
 
-            if (!isClipboard && !isShelfDl && !isShelfList && !isAudioSel && !isMixerSet && !isTplApply && !isShot && !isDisconnect && !isShelfMutate)
+            if (!isClipboard && !isShelfDl && !isShelfList && !isAudioSel && !isMixerSet && !isTplApply &&
+                !isShot && !isDisconnect && !isShelfMutate && !isPowerAct && !isPowerTimer && !isBrightness &&
+                !isDnd && !isMediaRemote && !isWinAct)
                 return false;
 
             if (!IsTokenValid(state, qParams, bearer, xTok, remoteIp))
@@ -375,6 +385,85 @@ namespace OpenPixel.Services
                 }
                 BroadcastSnapshot(state, "mixer");
                 resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes("{\"ok\":true}"), "Cache-Control: no-store\r\n");
+                return true;
+            }
+
+            if (isPowerAct)
+            {
+                string cmd = path.EndsWith("display-off", StringComparison.OrdinalIgnoreCase)
+                    ? "display_off"
+                    : ExtractJsonString(qParams, bodyUtf8, "cmd");
+                if (string.IsNullOrWhiteSpace(cmd)) cmd = "lock";
+                LocalNetworkServers.ExecutePowerCommand(state, cmd);
+                BroadcastSnapshot(state, "power");
+                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { ok = true, cmd })), "Cache-Control: no-store\r\n");
+                return true;
+            }
+
+            if (isPowerTimer)
+            {
+                int minutes = ExtractJsonInt(qParams, bodyUtf8, "minutes");
+                string mode = ExtractJsonString(qParams, bodyUtf8, "mode");
+                if (string.Equals(mode, "cancel", StringComparison.OrdinalIgnoreCase)) minutes = 0;
+                LocalNetworkServers.SetPowerTimer(state, minutes, mode);
+                string json = JsonSerializer.Serialize(new
+                {
+                    ok = true,
+                    active = state.PowerTimerRemainingSec > 0,
+                    mode = state.PowerTimerMode ?? "",
+                    remainingSec = state.PowerTimerRemainingSec
+                });
+                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes(json), "Cache-Control: no-store\r\n");
+                return true;
+            }
+
+            if (isBrightness)
+            {
+                if (qParams.TryGetValue("level", out string lvlStr) || !string.IsNullOrEmpty(ExtractJsonString(qParams, bodyUtf8, "level")))
+                {
+                    string rawLvl = !string.IsNullOrEmpty(lvlStr) ? lvlStr : ExtractJsonString(qParams, bodyUtf8, "level");
+                    if (float.TryParse(rawLvl, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float lvl))
+                    {
+                        WindowsSystemHooks.SetMonitorBrightnessLevel(state, Math.Clamp(lvl, 0.0f, 100.0f), showPopup: true);
+                    }
+                }
+                bool supported = WindowsSystemHooks.ReadMonitorBrightnessLevel(state, out float curB);
+                BroadcastSnapshot(state, "brightness");
+                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { ok = true, brightness = (int)MathF.Round(curB), supported })), "Cache-Control: no-store\r\n");
+                return true;
+            }
+
+            if (isDnd)
+            {
+                bool nextDnd;
+                string onVal = ExtractJsonString(qParams, bodyUtf8, "on");
+                lock (state.SyncRoot)
+                {
+                    if (onVal == "1" || onVal.Equals("true", StringComparison.OrdinalIgnoreCase)) state.DoNotDisturbEnabled = true;
+                    else if (onVal == "0" || onVal.Equals("false", StringComparison.OrdinalIgnoreCase)) state.DoNotDisturbEnabled = false;
+                    else state.DoNotDisturbEnabled = !state.DoNotDisturbEnabled;
+                    nextDnd = state.DoNotDisturbEnabled;
+                }
+                BroadcastSnapshot(state, "dnd");
+                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { ok = true, dndOn = nextDnd })), "Cache-Control: no-store\r\n");
+                return true;
+            }
+
+            if (isMediaRemote)
+            {
+                string cmd = ExtractJsonString(qParams, bodyUtf8, "cmd");
+                LocalNetworkServers.ExecuteMediaRemoteCommand(state, cmd);
+                BroadcastSnapshot(state, "media");
+                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { ok = true, cmd })), "Cache-Control: no-store\r\n");
+                return true;
+            }
+
+            if (isWinAct)
+            {
+                string cmd = ExtractJsonString(qParams, bodyUtf8, "cmd");
+                bool ok = LocalNetworkServers.ExecuteActiveWindowCommand(cmd);
+                BroadcastSnapshot(state, "window");
+                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { ok, cmd })), "Cache-Control: no-store\r\n");
                 return true;
             }
 

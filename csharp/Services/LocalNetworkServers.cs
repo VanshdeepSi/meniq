@@ -1934,18 +1934,202 @@ namespace OpenPixel.Services
             }
         }
 
+        private static System.Threading.Timer _powerTimer;
+        private static long _powerTimerEndUtcMs;
+        private static string _powerTimerAction = "";
+        private static readonly object _powerTimerLock = new();
+
+        [DllImport("powrprof.dll", SetLastError = true)]
+        private static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowTextW(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
         internal static void ExecutePowerCommand(GlobalAppState state, string act)
         {
             if (PowerActionHandlerForTest != null) { PowerActionHandlerForTest(act); return; }
-            if (act == "lock") Win32Layered.LockWorkStation();
-            else if (act == "sleep")
+            string k = (act ?? "").Trim().ToLowerInvariant().Replace('-', '_');
+            if (k == "lock")
             {
                 Win32Layered.LockWorkStation();
+            }
+            else if (k == "display_off" || k == "screen_off")
+            {
                 SendMessageW((IntPtr)0xFFFF, 0x0112, (IntPtr)0xF170, (IntPtr)2);
             }
-            else if (act == "restart") Process.Start(new ProcessStartInfo("shutdown", "/r /t 30") { CreateNoWindow = true, UseShellExecute = false });
-            else if (act == "shutdown") Process.Start(new ProcessStartInfo("shutdown", "/s /t 30") { CreateNoWindow = true, UseShellExecute = false });
-            else if (act == "abort") Process.Start(new ProcessStartInfo("shutdown", "/a") { CreateNoWindow = true, UseShellExecute = false });
+            else if (k == "sleep")
+            {
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    Thread.Sleep(120);
+                    try
+                    {
+                        if (!SetSuspendState(false, false, false))
+                            SendMessageW((IntPtr)0xFFFF, 0x0112, (IntPtr)0xF170, (IntPtr)2);
+                    }
+                    catch { }
+                });
+            }
+            else if (k == "restart")
+            {
+                Process.Start(new ProcessStartInfo("shutdown", "/r /t 0") { CreateNoWindow = true, UseShellExecute = false });
+            }
+            else if (k == "shutdown")
+            {
+                Process.Start(new ProcessStartInfo("shutdown", "/s /t 0") { CreateNoWindow = true, UseShellExecute = false });
+            }
+            else if (k == "abort" || k == "cancel_timer")
+            {
+                SetPowerTimer(state, 0, "");
+                try { Process.Start(new ProcessStartInfo("shutdown", "/a") { CreateNoWindow = true, UseShellExecute = false }); } catch { }
+            }
+        }
+
+        public static void SetPowerTimer(GlobalAppState state, int minutes, string mode)
+        {
+            lock (_powerTimerLock)
+            {
+                _powerTimer?.Dispose();
+                _powerTimer = null;
+                if (minutes <= 0)
+                {
+                    _powerTimerEndUtcMs = 0;
+                    _powerTimerAction = "";
+                    if (state != null)
+                    {
+                        lock (state.SyncRoot)
+                        {
+                            state.PowerTimerMode = "";
+                            state.PowerTimerRemainingSec = 0;
+                        }
+                        MeniqLinkProtocol.BroadcastSnapshot(state, "power_timer");
+                        WindowsSystemHooks.RequestUiWake();
+                    }
+                    return;
+                }
+
+                string normMode = string.Equals(mode, "shutdown", StringComparison.OrdinalIgnoreCase) ? "shutdown" : "sleep";
+                long durMs = Math.Clamp(minutes, 1, 720) * 60_000L;
+                _powerTimerAction = normMode;
+                _powerTimerEndUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + durMs;
+                if (state != null)
+                {
+                    lock (state.SyncRoot)
+                    {
+                        state.PowerTimerMode = normMode;
+                        state.PowerTimerRemainingSec = (int)Math.Ceiling(durMs / 1000.0);
+                    }
+                }
+
+                _powerTimer = new System.Threading.Timer(_ =>
+                {
+                    string actionToRun = "";
+                    lock (_powerTimerLock)
+                    {
+                        if (_powerTimerEndUtcMs <= 0) return;
+                        long remMs = _powerTimerEndUtcMs - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                        if (remMs <= 0)
+                        {
+                            actionToRun = _powerTimerAction;
+                            _powerTimerEndUtcMs = 0;
+                            _powerTimerAction = "";
+                            _powerTimer?.Dispose();
+                            _powerTimer = null;
+                            if (state != null)
+                            {
+                                lock (state.SyncRoot)
+                                {
+                                    state.PowerTimerMode = "";
+                                    state.PowerTimerRemainingSec = 0;
+                                }
+                            }
+                        }
+                        else if (state != null)
+                        {
+                            int remSec = (int)Math.Ceiling(remMs / 1000.0);
+                            lock (state.SyncRoot)
+                            {
+                                state.PowerTimerMode = _powerTimerAction;
+                                state.PowerTimerRemainingSec = remSec;
+                            }
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(actionToRun))
+                    {
+                        ExecutePowerCommand(state, actionToRun);
+                    }
+                    else if (state != null)
+                    {
+                        MeniqLinkProtocol.BroadcastSnapshot(state, "tick");
+                        WindowsSystemHooks.RequestUiWake();
+                    }
+                }, null, 1000, 1000);
+            }
+
+            if (state != null)
+            {
+                MeniqLinkProtocol.BroadcastSnapshot(state, "power_timer");
+                WindowsSystemHooks.RequestUiWake();
+            }
+        }
+
+        public static (string Title, bool IsMaximized) GetForegroundWindowSummary()
+        {
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg == IntPtr.Zero) return ("Desktop", false);
+                var sb = new StringBuilder(160);
+                int len = GetWindowTextW(fg, sb, sb.Capacity);
+                string title = len > 0 ? sb.ToString().Trim() : "Active Window";
+                if (title.Length > 72) title = title.Substring(0, 72) + "\u2026";
+                return (title, IsZoomed(fg));
+            }
+            catch { return ("Desktop", false); }
+        }
+
+        public static bool ExecuteActiveWindowCommand(string cmd)
+        {
+            string k = (cmd ?? "").Trim().ToLowerInvariant();
+            if (k == "switch")
+            {
+                SendKeyChord(new byte[] { 0x12, 0x09 });
+                return true;
+            }
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            if (k == "minimize") return ShowWindow(fg, 6);
+            if (k == "maximize" || k == "restore") return ShowWindow(fg, IsZoomed(fg) ? 9 : 3);
+            if (k == "close") return PostMessageW(fg, 0x0010, IntPtr.Zero, IntPtr.Zero);
+            return false;
+        }
+
+        public static void ExecuteMediaRemoteCommand(GlobalAppState state, string cmd)
+        {
+            string k = (cmd ?? "").Trim().ToLowerInvariant();
+            switch (k)
+            {
+                case "back10": TapExtendedKey(0x25); break; // Left arrow (-5/-10s across YouTube/Netflix/VLC)
+                case "fwd10": TapExtendedKey(0x27); break;  // Right arrow (+5/+10s across YouTube/Netflix/VLC)
+                case "playpause": TapKey(0x20); break;      // Space in active browser/player
+                case "fullscreen": TapKey((byte)'F'); break;
+                case "mute": TapKey((byte)'M'); break;
+                case "next": WindowsSystemHooks.MediaNextTrack(state); break;
+                case "prev": WindowsSystemHooks.MediaPreviousTrack(state); break;
+            }
         }
 
         private static GlobalAppState _activeState;

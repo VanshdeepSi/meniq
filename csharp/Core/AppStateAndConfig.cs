@@ -751,6 +751,9 @@ namespace OpenPixel.Core
         public bool TunnelConnecting = false;
         public int FirewallBlockedPort = 0;
         public int ConnectedWsClients = 0;
+        public string PowerTimerMode = "";
+        public int PowerTimerRemainingSec = 0;
+        public bool DoNotDisturbEnabled = false;
         public string PcCertFingerprint = "";
         public string ActivePairingCode = "";
         public long PairingCodeExpireMs = 0;
