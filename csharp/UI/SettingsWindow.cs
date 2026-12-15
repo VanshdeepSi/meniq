@@ -88,7 +88,6 @@ namespace OpenPixel.UI
 
         private bool _draggingTitlebar = false;
         private int _dragOffX, _dragOffY;
-        private long _lastDiscordJoinMs = 0;
         private string _iosGallerySize = "medium";
 
         private readonly System.Windows.Forms.Timer _saveTimer = new() { Interval = 350 };
@@ -1146,44 +1145,6 @@ namespace OpenPixel.UI
                 if (_visibleCats.Count == 0)
                 {
                     _renderer.DrawTextStr("No matches", new RectangleF(20, navTop, RailWidth - 32, 24), 10.5f, false, Color.FromArgb(255, 120, 120, 126));
-                }
-
-                // Bottom-left Discord "Join" pill button (cleanly spaced below About)
-                {
-                    float pillW = 92.0f;
-                    float pillH = 26.0f;
-                    var joinPill = new RectangleF((RailWidth - pillW) * 0.5f, LH - pillH - 10.0f, pillW, pillH);
-                    float jHov = GetHover("set-join-discord", _renderer.IsHovered(joinPill, _mouseX, _mouseY));
-                    Color dcBg = Color.FromArgb(Math.Clamp((int)(225 + 30 * jHov), 0, 255), 88, 101, 242);
-                    _renderer.FillRoundedRect(joinPill, pillH * 0.5f, dcBg);
-                    _renderer.DrawRoundedRect(joinPill, pillH * 0.5f, Color.FromArgb(Math.Clamp((int)(70 + 80 * jHov), 0, 255), 255, 255, 255), 1.0f);
-                    _renderer.DrawLucideIcon("discord", joinPill.X + 24.0f, joinPill.Y + pillH * 0.5f, 13.5f, Color.White, 1.6f);
-                    _renderer.DrawTextStr("Join", new RectangleF(joinPill.X + 35.0f, joinPill.Y, pillW - 44.0f, pillH),
-                        10.6f, true, Color.White, hAlign: StringAlignment.Center);
-                    _renderer.AddHitRegion("set-join-discord", joinPill, () =>
-                    {
-                        long nowMs = Environment.TickCount64;
-                        if (nowMs - _lastDiscordJoinMs < 1200) return;
-                        _lastDiscordJoinMs = nowMs;
-                        _draggingTitlebar = false;
-                        _draggingWheel = false;
-                        _draggingValBar = false;
-                        _renderer.ClearActiveDrag();
-                        if (Capture) Capture = false;
-                        // Offload ShellExecuteEx off the WinForms STA UI thread so opening the
-                        // browser/Discord never blocks, re-enters message loops, or freezes Settings.
-                        System.Threading.Tasks.Task.Run(() =>
-                        {
-                            try
-                            {
-                                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://discord.gg/wtTcA6WaaK")
-                                {
-                                    UseShellExecute = true
-                                });
-                            }
-                            catch { }
-                        });
-                    });
                 }
 
                 // Subtle vertical border between left rail and content

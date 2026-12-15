@@ -1217,6 +1217,7 @@ namespace OpenPixel.UI
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOZORDER = 0x0004;
+        private const uint SWP_NOREDRAW = 0x0008;
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint SWP_SHOWWINDOW = 0x0040;
         private static readonly IntPtr HWND_TOPMOST = new(-1);
@@ -1324,7 +1325,7 @@ namespace OpenPixel.UI
         private readonly System.Windows.Forms.Timer _safetyTimer = new() { Interval = 500 };
         private readonly System.Windows.Forms.Timer _edgeCheckTimer = new() { Interval = 80 };
         private readonly System.Windows.Forms.Timer _dragHoverTimer = new() { Interval = 450 };
-        private readonly System.Windows.Forms.Timer _reconcileDebounceTimer = new() { Interval = 40 };
+        private readonly System.Windows.Forms.Timer _reconcileDebounceTimer = new() { Interval = 18 };
 
         private List<TaskbarApp> _cachedDockApps = new();
         private IReadOnlyList<TrayEntry> _cachedTray = Array.Empty<TrayEntry>();
@@ -1516,6 +1517,29 @@ namespace OpenPixel.UI
                             _edgeRevealed = true;
                             _edgeLeaveStartMs = 0;
                         }
+                        else
+                        {
+                            try
+                            {
+                                BeginInvoke(new Action(() =>
+                                {
+                                    if (IsDisposed || IsOwnTaskbarWindow(hwnd)) return;
+                                    DismissAllTaskbarPopups();
+                                }));
+                            }
+                            catch { }
+                        }
+                    }
+                    else if (eventType == 0x0016) // EVENT_SYSTEM_MINIMIZESTART
+                    {
+                        try
+                        {
+                            BeginInvoke(new Action(() =>
+                            {
+                                if (!IsDisposed) DismissAllTaskbarPopups();
+                            }));
+                        }
+                        catch { }
                     }
 
                     SkiaLiquidGlass.NotifySceneChanged();
@@ -1657,7 +1681,7 @@ namespace OpenPixel.UI
             }
 
             bool slideMoved = false;
-            float slideAlpha = 1.0f - MathF.Exp(-dt * 18.0f);
+            float slideAlpha = 1.0f - MathF.Exp(-dt * 24.0f);
             float slideNext = _hideSlide01 + (_hideSlideTarget - _hideSlide01) * slideAlpha;
             if (MathF.Abs(slideNext - _hideSlideTarget) < 0.004f)
             {
@@ -1711,9 +1735,10 @@ namespace OpenPixel.UI
                     int slideOffset = (int)MathF.Round(_hideSlide01 * (_surfH + 2));
                     int ny = mon.Bottom - _surfH - BottomMargin + slideOffset;
                     _lastWinY = ny;
-                    if (!Visible) Show();
-                    Win32Layered.SetWindowPos(Handle, HWND_TOPMOST, _lastWinX, ny, 0, 0,
-                        SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    bool wasVis = Visible;
+                    if (!wasVis) Show();
+                    Win32Layered.SetWindowPos(Handle, wasVis ? IntPtr.Zero : HWND_TOPMOST, _lastWinX, ny, 0, 0,
+                        SWP_NOSIZE | SWP_NOACTIVATE | (wasVis ? SWP_NOZORDER : 0) | SWP_NOREDRAW);
                 }
             }
 
@@ -2008,7 +2033,9 @@ namespace OpenPixel.UI
             bool modeChanged = hideMode != _lastHideMode;
             _lastHideMode = hideMode;
 
-            SyncAppBarReservation(!hideMode);
+            // Only reserve work area ONCE when AlwaysVisible is chosen; NEVER mutate work area
+            // in Smart/AutoHide or on fullscreen/focus changes so Electron/Chrome apps never reflow or ghost.
+            SyncAppBarReservation(autoMode == TaskbarAutoHideMode.AlwaysVisible);
 
             if (!hideMode)
             {
@@ -3277,6 +3304,17 @@ namespace OpenPixel.UI
             return 30.0f + MathF.Ceiling(tw);
         }
 
+        private void DismissAllTaskbarPopups()
+        {
+            _hoverDwellTimer?.Stop();
+            _hoverHideGraceTimer?.Stop();
+            _hoverPopup?.HidePopup();
+            _glassContextMenu?.DismissMenu();
+            _trayOverflowPopup?.HidePopup();
+            _lastHoverKey = "";
+            _pendingHoverKey = "";
+        }
+
         private void EnsureHoverPopupCreated()
         {
             if (_hoverPopup != null && !_hoverPopup.IsDisposed) return;
@@ -3369,7 +3407,7 @@ namespace OpenPixel.UI
 
             if (_hoverHideGraceTimer == null)
             {
-                _hoverHideGraceTimer = new System.Windows.Forms.Timer { Interval = 250 };
+                _hoverHideGraceTimer = new System.Windows.Forms.Timer { Interval = 180 };
                 _hoverHideGraceTimer.Tick += (_, _) =>
                 {
                     if (IsDisposed || _hoverPopup == null || !_hoverPopup.Visible)
@@ -3654,6 +3692,7 @@ namespace OpenPixel.UI
             _hoverDwellTimer?.Stop();
             _hoverHideGraceTimer?.Stop();
             _hoverPopup?.HidePopup();
+            _trayOverflowPopup?.HidePopup();
             _lastHoverKey = "";
             _pendingHoverKey = "";
             TaskbarApp hitApp = null;
@@ -4053,6 +4092,9 @@ namespace OpenPixel.UI
         private readonly GlobalAppState _state;
         private readonly LiquidGlassRenderer _renderer = new();
         private readonly List<WindowCard> _cards = new();
+        private readonly System.Windows.Forms.Timer _outsideDismissTimer = new() { Interval = 32 };
+        private bool _wasMouseBtnDown;
+        private long _popupShownAtMs;
         private PopupMode _mode = PopupMode.Label;
         private string _label = "";
         private TaskbarApp _app;
@@ -4086,7 +4128,24 @@ namespace OpenPixel.UI
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
             Bounds = new Rectangle(-32000, -32000, 1, 1);
+            _outsideDismissTimer.Tick += (_, _) =>
+            {
+                if (IsDisposed || !Visible) { _outsideDismissTimer.Stop(); return; }
+                bool down = (GetAsyncKeyState(0x01) & 0x8000) != 0 || (GetAsyncKeyState(0x02) & 0x8000) != 0;
+                if (down && !_wasMouseBtnDown && Environment.TickCount64 - _popupShownAtMs > 120)
+                {
+                    Point cur = Cursor.Position;
+                    if (!Bounds.Contains(cur) && !ContainsBridgeZone(cur, _anchorBottomY))
+                    {
+                        HidePopup();
+                        AllCardsDismissed?.Invoke();
+                    }
+                }
+                _wasMouseBtnDown = down;
+            };
         }
+
+        [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vKey);
 
         protected override CreateParams CreateParams
         {
@@ -4157,6 +4216,9 @@ namespace OpenPixel.UI
                 ApplyPopupBounds(textW, 30.0f);
                 if (!Visible) Show();
             }
+            _popupShownAtMs = Environment.TickCount64;
+            _wasMouseBtnDown = false;
+            if (!_outsideDismissTimer.Enabled) _outsideDismissTimer.Start();
 
             RenderNow();
         }
@@ -4190,11 +4252,15 @@ namespace OpenPixel.UI
 
             ApplyPopupBounds(logicalW, logicalH);
             if (!Visible) Show();
+            _popupShownAtMs = Environment.TickCount64;
+            _wasMouseBtnDown = false;
+            if (!_outsideDismissTimer.Enabled) _outsideDismissTimer.Start();
             RenderNow();
         }
 
         public void HidePopup()
         {
+            _outsideDismissTimer.Stop();
             UnregisterAllThumbnails();
             _cards.Clear();
             _app = null;
@@ -4607,6 +4673,7 @@ namespace OpenPixel.UI
         {
             if (disposing)
             {
+                _outsideDismissTimer.Dispose();
                 UnregisterAllThumbnails();
                 _cards.Clear();
                 _renderer.Dispose();
