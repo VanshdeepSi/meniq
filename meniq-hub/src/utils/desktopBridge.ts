@@ -47,7 +47,7 @@ export async function applyTemplateToDesktop(
 
   try {
     const ctrl = new AbortController();
-    const tid = window.setTimeout(() => ctrl.abort(), 2200);
+    const tid = window.setTimeout(() => ctrl.abort(), 14000);
     const res = await fetch(`http://127.0.0.1:${port}/api/templates/apply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -385,10 +385,10 @@ export const App: React.FC = () => {
         )}
 
         {/* Spring Category Navigation Bar + Sort / Cloud Status */}
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-8 space-y-3">
           <nav
             aria-label="Template Categories"
-            className="flex max-w-full flex-1 items-center gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-white/[0.025] p-1.5 backdrop-blur-xl"
+            className="flex flex-wrap items-center gap-1 rounded-2xl border border-white/10 bg-white/[0.025] p-1.5 backdrop-blur-xl"
           >
             {TABS.map((tab) => {
               const active = activeTab === tab;
@@ -397,7 +397,7 @@ export const App: React.FC = () => {
                   key={tab}
                   type="button"
                   onClick={() => setActiveTab(tab)}
-                  className={`relative whitespace-nowrap rounded-xl px-4 py-2 text-xs font-medium transition-colors ${
+                  className={`relative whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-medium transition-colors ${
                     active ? 'text-[#06070A]' : 'text-zinc-400 hover:text-zinc-100'
                   }`}
                 >
@@ -415,28 +415,33 @@ export const App: React.FC = () => {
           </nav>
 
           {activeTab !== 'Template Builder' && activeTab !== 'How to Install' && (
-            <div className="flex items-center gap-2">
-              <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.03] p-1 text-[11px]">
-                {(['featured', 'applies', 'newest'] as const).map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => setSortBy(s)}
-                    className={`rounded-lg px-2.5 py-1 capitalize transition ${
-                      sortBy === s ? 'bg-white/14 font-semibold text-white' : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    {s === 'applies' ? 'Most Applied' : s}
-                  </button>
-                ))}
-              </div>
-              <span
-                title={catalogSource === 'supabase' ? 'Synced live from Supabase Cloud' : 'Serving bundled UHD 4K catalog'}
-                className="hidden items-center gap-1 rounded-xl border border-white/10 bg-white/[0.02] px-2.5 py-1.5 text-[11px] text-zinc-400 xl:inline-flex"
-              >
-                <Cloud className={`h-3 w-3 ${catalogSource === 'supabase' ? 'text-[#2BE4EA]' : 'text-zinc-500'}`} />
-                <span>{catalogSource === 'supabase' ? 'Supabase CDN' : `${templates.length} 4K`}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+              <span>
+                Showing <strong className="text-zinc-200">{filteredTemplates.length}</strong> curated 4K setups
               </span>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.03] p-1">
+                  {(['featured', 'applies', 'newest'] as const).map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => setSortBy(s)}
+                      className={`rounded-lg px-2.5 py-1 capitalize transition ${
+                        sortBy === s ? 'bg-white/14 font-semibold text-white' : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {s === 'applies' ? 'Most Applied' : s}
+                    </button>
+                  ))}
+                </div>
+                <span
+                  title={catalogSource === 'supabase' ? 'Synced live from Supabase Cloud' : 'Serving bundled UHD 4K catalog'}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.02] px-2.5 py-1.5"
+                >
+                  <Cloud className={`h-3 w-3 ${catalogSource === 'supabase' ? 'text-[#2BE4EA]' : 'text-zinc-500'}`} />
+                  <span>{catalogSource === 'supabase' ? 'Supabase CDN' : `${templates.length} UHD 4K`}</span>
+                </span>
+              </div>
             </div>
           )}
         </div>

@@ -103,7 +103,7 @@ namespace OpenPixel.Services
             ("vision_frosted.webp", "Vision Frosted")
         };
 
-        private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
+        private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
 
         public static string GetBuiltInWallpaperPath(string fileName)
         {
@@ -279,12 +279,19 @@ namespace OpenPixel.Services
                         Type = w.Type,
                         NormX = Math.Clamp((w.X - wa.Left) / Math.Max(1.0, wa.Width), 0.0, 0.92),
                         NormY = Math.Clamp((w.Y - wa.Top) / Math.Max(1.0, wa.Height), 0.0, 0.90),
+                        NormW = w.NormW,
+                        NormH = w.NormH,
                         ScalePercent = w.ScalePercent > 0 ? w.ScalePercent : 100,
                         StyleMode = w.StyleMode,
                         OpacityPercent = w.OpacityPercent > 0 ? w.OpacityPercent : 100,
                         GlassBlurOverride = w.GlassBlurOverride,
                         CornerRadiusDip = w.CornerRadiusDip > 1.0f ? w.CornerRadiusDip : 22.0f,
-                        CustomAccentArgb = w.CustomAccentArgb
+                        CustomAccentArgb = w.CustomAccentArgb,
+                        Archetype = w.Archetype ?? "",
+                        Align = w.Align ?? "left",
+                        FontFamily = w.FontFamily ?? "",
+                        AccentHex = w.AccentHex ?? "",
+                        Label = w.Label ?? ""
                     });
                 }
             }
@@ -500,9 +507,12 @@ namespace OpenPixel.Services
                     }
 
                     s.ActiveDesktopTemplateId = spec.Id;
+                    AuxiliaryWindows.MarkTemplateAppliedWallpaperStamp(state);
                     AuxiliaryWindows.UpdateBottomTaskbar(state);
                     LyricsWindowManager.SyncAll(state);
                     ConfigManager.SaveAtomic(state);
+                    if (s.PinnedWidgets.Count > 0)
+                        LogTemplateApply($"Persisted PinnedWidgets[0]: type={s.PinnedWidgets[0].Type}, arch={s.PinnedWidgets[0].Archetype}, align={s.PinnedWidgets[0].Align}, font={s.PinnedWidgets[0].FontFamily}, norm={s.PinnedWidgets[0].NormW:0.00}x{s.PinnedWidgets[0].NormH:0.00}");
 
                     long nowMs = ConfigManager.GetTickMs();
                     lock (state.SyncRoot)

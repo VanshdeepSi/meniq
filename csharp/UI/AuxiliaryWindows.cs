@@ -253,6 +253,26 @@ namespace OpenPixel.UI
             return (key, path + "#" + ticks);
         }
 
+        private static WidgetPinRecord ClonePinRecord(WidgetPinRecord p) => new()
+        {
+            Type = p.Type,
+            X = p.X,
+            Y = p.Y,
+            ScalePercent = p.ScalePercent,
+            StyleMode = p.StyleMode,
+            CustomAccentArgb = p.CustomAccentArgb,
+            OpacityPercent = p.OpacityPercent > 0 ? p.OpacityPercent : 100,
+            GlassBlurOverride = p.GlassBlurOverride,
+            CornerRadiusDip = p.CornerRadiusDip > 1.0f ? p.CornerRadiusDip : 22.0f,
+            Archetype = p.Archetype ?? "",
+            FontFamily = p.FontFamily ?? "",
+            Align = string.IsNullOrWhiteSpace(p.Align) ? "left" : p.Align,
+            AccentHex = p.AccentHex ?? "",
+            Label = p.Label ?? "",
+            NormW = p.NormW,
+            NormH = p.NormH
+        };
+
         private static void SaveCurrentWallpaperLayout(GlobalAppState state)
         {
             if (state == null || !state.Settings.PerWallpaperWidgetLayouts) return;
@@ -263,21 +283,24 @@ namespace OpenPixel.UI
             foreach (var p in state.Settings.PinnedWidgets)
             {
                 if (p == null) continue;
-                copy.Add(new WidgetPinRecord
-                {
-                    Type = p.Type,
-                    X = p.X,
-                    Y = p.Y,
-                    ScalePercent = p.ScalePercent,
-                    StyleMode = p.StyleMode,
-                    CustomAccentArgb = p.CustomAccentArgb
-                });
+                copy.Add(ClonePinRecord(p));
             }
             state.Settings.WallpaperLayouts[key] = new WallpaperLayoutProfile
             {
                 Theme = state.Settings.Theme,
                 PinnedWidgets = copy
             };
+        }
+
+        public static void MarkTemplateAppliedWallpaperStamp(GlobalAppState state)
+        {
+            var (key, stamp) = GetCurrentWallpaperIdentity(state);
+            if (!string.IsNullOrEmpty(stamp))
+            {
+                _lastWallpaperKey = key;
+                _lastWallpaperStamp = stamp;
+            }
+            SaveCurrentWallpaperLayout(state);
         }
 
         public static void SyncWallpaperChangeIfNeeded(GlobalAppState state, bool force = false)
@@ -314,15 +337,7 @@ namespace OpenPixel.UI
                 foreach (var p in state.Settings.PinnedWidgets)
                 {
                     if (p == null) continue;
-                    outCopy.Add(new WidgetPinRecord
-                    {
-                        Type = p.Type,
-                        X = p.X,
-                        Y = p.Y,
-                        ScalePercent = p.ScalePercent,
-                        StyleMode = p.StyleMode,
-                        CustomAccentArgb = p.CustomAccentArgb
-                    });
+                    outCopy.Add(ClonePinRecord(p));
                 }
                 state.Settings.WallpaperLayouts[prevKey] = new WallpaperLayoutProfile
                 {
@@ -611,17 +626,28 @@ namespace OpenPixel.UI
             }
         }
 
-        public static void HideWindowsNativeTaskbar()
+        private static void SetExplorerTaskbarsVisible(bool show)
         {
-            IntPtr hTray = Win32Layered.FindWindowW("Shell_TrayWnd", null);
-            if (hTray != IntPtr.Zero && Win32Layered.IsWindowVisible(hTray)) Win32Layered.ShowWindow(hTray, 0); // SW_HIDE
-            IntPtr hSec = Win32Layered.FindWindowW("Shell_SecondaryTrayWnd", null);
-            while (hSec != IntPtr.Zero)
+            uint selfPid = (uint)Environment.ProcessId;
+            int cmd = show ? 5 : 0; // SW_SHOW : SW_HIDE
+            foreach (string cls in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd" })
             {
-                if (Win32Layered.IsWindowVisible(hSec)) Win32Layered.ShowWindow(hSec, 0);
-                hSec = Win32Layered.FindWindowExW(IntPtr.Zero, hSec, "Shell_SecondaryTrayWnd", null);
+                IntPtr cur = IntPtr.Zero;
+                while ((cur = Win32Layered.FindWindowExW(IntPtr.Zero, cur, cls, null)) != IntPtr.Zero)
+                {
+                    Win32Layered.GetWindowThreadProcessId(cur, out uint pid);
+                    // Skip meniq's own dummy Shell_TrayWnd tray-notification listener window
+                    if (pid == selfPid) continue;
+                    bool vis = Win32Layered.IsWindowVisible(cur);
+                    if (show ? !vis : vis)
+                    {
+                        Win32Layered.ShowWindow(cur, cmd);
+                    }
+                }
             }
         }
+
+        public static void HideWindowsNativeTaskbar() => SetExplorerTaskbarsVisible(false);
 
         public static void NotifyTaskbarAutoHideChanged()
         {
@@ -659,17 +685,7 @@ namespace OpenPixel.UI
             }
         }
 
-        public static void RestoreWindowsNativeTaskbar()
-        {
-            IntPtr hTray = Win32Layered.FindWindowW("Shell_TrayWnd", null);
-            if (hTray != IntPtr.Zero) Win32Layered.ShowWindow(hTray, 5); // SW_SHOW
-            IntPtr hSec = Win32Layered.FindWindowW("Shell_SecondaryTrayWnd", null);
-            while (hSec != IntPtr.Zero)
-            {
-                Win32Layered.ShowWindow(hSec, 5);
-                hSec = Win32Layered.FindWindowExW(IntPtr.Zero, hSec, "Shell_SecondaryTrayWnd", null);
-            }
-        }
+        public static void RestoreWindowsNativeTaskbar() => SetExplorerTaskbarsVisible(true);
 
         private static bool _watchdogSpawned;
 
