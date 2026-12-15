@@ -78,6 +78,24 @@ namespace OpenPixel
         private WinEventDelegate _winEventDelegate;
         private IntPtr _fgHook = IntPtr.Zero;
         private IntPtr _minHook = IntPtr.Zero;
+        private IntPtr _objHook = IntPtr.Zero;
+        private int _sceneSyncQueued;
+
+        public void RequestGlassRefresh()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            if (Interlocked.Exchange(ref _sceneSyncQueued, 1) == 1) return;
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    Interlocked.Exchange(ref _sceneSyncQueued, 0);
+                    if (!IsDisposed && Visible && !_state.IslandHidden)
+                        RenderIslandNow();
+                }));
+            }
+            catch { Interlocked.Exchange(ref _sceneSyncQueued, 0); }
+        }
         private long _lastAnimTimestamp;
         private static readonly long AnimClockStart = Stopwatch.GetTimestamp();
 
@@ -170,14 +188,14 @@ namespace OpenPixel
                 bool changed = prevFs != _state.IsFullscreenGameActive ||
                                prevMax != _state.IsForegroundMaximized ||
                                prevDesk != _state.IsDesktopForeground;
+                bool gameHide = (_state.IsFullscreenGameActive &&
+                                 (_state.Settings.HideNotchWhileGaming ||
+                                  !_state.Settings.GameOverlayMasterEnabled ||
+                                  _state.Settings.GameOverlayMode == GameOverlayMode.OffHideCompletely)) ||
+                                (_state.IsAnyFullscreenApp && _state.Settings.HideNotchInAllFullscreenApps);
+                bool hiddenForFs = gameHide && !_state.IslandOpen && !_state.ToastActive;
                 if (changed)
                 {
-                    bool gameHide = (_state.IsFullscreenGameActive &&
-                                     (_state.Settings.HideNotchWhileGaming ||
-                                      !_state.Settings.GameOverlayMasterEnabled ||
-                                      _state.Settings.GameOverlayMode == GameOverlayMode.OffHideCompletely)) ||
-                                    (_state.IsAnyFullscreenApp && _state.Settings.HideNotchInAllFullscreenApps);
-                    bool hiddenForFs = gameHide && !_state.IslandOpen && !_state.ToastActive;
                     if (!hiddenForFs && !_state.IslandHidden)
                     {
                         if (!Visible) Show();
@@ -190,32 +208,51 @@ namespace OpenPixel
                         Hide();
                     }
                 }
+                else if (!hiddenForFs && !_state.IslandHidden && Visible)
+                {
+                    RenderIslandNow();
+                }
             };
             var postWinEventTimer = new System.Windows.Forms.Timer { Interval = 130 };
             postWinEventTimer.Tick += (_, _) =>
             {
                 postWinEventTimer.Stop();
+                SkiaLiquidGlass.NotifySceneChanged();
                 syncWindowStateNow();
             };
-            _winEventDelegate = (_, _, _, _, _, _, _) =>
+            _winEventDelegate = (_, eventType, hwnd, idObject, idChild, _, _) =>
             {
                 if (IsDisposed || !IsHandleCreated) return;
+                if (hwnd == IntPtr.Zero || idObject != 0 || idChild != 0) return;
+                Win32Layered.GetWindowThreadProcessId(hwnd, out uint evPid);
+                if (evPid == 0 || evPid == (uint)Environment.ProcessId) return;
+                if (eventType >= 0x8001 && eventType <= 0x8003)
+                {
+                    if (eventType == 0x8002 && !Win32Layered.IsWindowVisible(hwnd)) return;
+                    long ex = Win32Layered.GetWindowLongPtr(hwnd, -20).ToInt64();
+                    if ((ex & 0x08000080L) != 0) return; // skip tool windows & no-activate overlays
+                }
+                SkiaLiquidGlass.NotifySceneChanged();
+                if (Interlocked.Exchange(ref _sceneSyncQueued, 1) == 1) return;
                 try
                 {
                     BeginInvoke(new Action(() =>
                     {
+                        Interlocked.Exchange(ref _sceneSyncQueued, 0);
+                        if (IsDisposed) return;
                         syncWindowStateNow();
                         // Follow-up check 130ms later catches Win+D / Show Desktop & minimize animations once finished
                         postWinEventTimer.Stop();
                         postWinEventTimer.Start();
                     }));
                 }
-                catch { }
+                catch { Interlocked.Exchange(ref _sceneSyncQueued, 0); }
             };
             try
             {
                 _fgHook = SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, _winEventDelegate, 0, 0, 0x0000); // EVENT_SYSTEM_FOREGROUND
                 _minHook = SetWinEventHook(0x0016, 0x0017, IntPtr.Zero, _winEventDelegate, 0, 0, 0x0000); // EVENT_SYSTEM_MINIMIZESTART..END
+                _objHook = SetWinEventHook(0x8001, 0x8003, IntPtr.Zero, _winEventDelegate, 0, 0, 0x0000); // DESTROY / SHOW / HIDE
             }
             catch { }
             // Keep SettingsWindow lazy-loaded via EnsureSettingsWindow() so idle RAM & startup timers stay minimal.
@@ -2174,6 +2211,7 @@ namespace OpenPixel
             _wallpaperPicker?.Dispose();
             if (_fgHook != IntPtr.Zero) { try { UnhookWinEvent(_fgHook); } catch { } _fgHook = IntPtr.Zero; }
             if (_minHook != IntPtr.Zero) { try { UnhookWinEvent(_minHook); } catch { } _minHook = IntPtr.Zero; }
+            if (_objHook != IntPtr.Zero) { try { UnhookWinEvent(_objHook); } catch { } _objHook = IntPtr.Zero; }
             _winEventDelegate = null;
             WindowsSystemHooks.Shutdown(_state);
             _trayIcon.Visible = false;
@@ -4072,6 +4110,19 @@ namespace OpenPixel
                 double glassVariance40 = glassProbe.BackdropVariance;
                 Check("Liquid Glass samples the live desktop (backdrop variance > 0, blur radius changes the pixels)",
                       glassSharp && glassBlurred && glassVariance40 > 0.05 && glassProbe.BackdropOutputHash != glassHash0);
+
+                long epBefore = SkiaLiquidGlass.SceneEpoch;
+                SkiaLiquidGlass.NotifySceneChanged();
+                long epAfter = SkiaLiquidGlass.SceneEpoch;
+                using var tbCacheProbe = new TaskbarBackdropCache();
+                bool dirtyBefore = tbCacheProbe.IsDirty;
+                var tbImg1 = tbCacheProbe.GetBackdropImage(new Rectangle(0, 0, 600, 64), 600, 64, 600, 64, 1.0f, 18.0f, 12.0f, SurfaceTheme.LiquidGlass, 18.0f, false, false, false, out bool live1);
+                bool cleanAfter = !tbCacheProbe.IsDirty;
+                SkiaLiquidGlass.NotifySceneChanged();
+                bool dirtyAfterScene = tbCacheProbe.IsDirty;
+                var tbImg2 = tbCacheProbe.GetBackdropImage(new Rectangle(0, 0, 600, 64), 600, 64, 600, 64, 1.0f, 18.0f, 12.0f, SurfaceTheme.LiquidGlass, 18.0f, false, true, false, out bool live2);
+                Check("Seamless Glass Scene Epoch: Taskbar & Notch immediately invalidate & recapture across scene transitions",
+                      epAfter > epBefore && dirtyBefore && cleanAfter && dirtyAfterScene && tbImg1 != null && tbImg2 != null && !tbCacheProbe.IsDirty);
                 Emit($"[METRIC] Glass backdrop luma variance: r0={glassVariance0:F2}, r40={glassVariance40:F2}");
             }
             finally

@@ -133,6 +133,15 @@ half4 main(float2 fragCoord) {
         [DllImport("dwmapi.dll")]
         private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out Win32Layered.RECT pvAttribute, int cbAttribute);
+
+        private static long _sceneEpoch = 1;
+        public static long SceneEpoch => Volatile.Read(ref _sceneEpoch);
+        public static void NotifySceneChanged() => Interlocked.Increment(ref _sceneEpoch);
+        private long _renderedSceneEpoch = -1;
+        private IntPtr _lastCaptureTopHwnd = IntPtr.Zero;
+
         private static bool IsWindowCloaked(IntPtr hwnd)
         {
             try
@@ -390,6 +399,81 @@ half4 main(float2 fragCoord) {
             finally { compact?.Dispose(); }
         }
 
+        private static bool IsIgnoredGlassClass(string cName)
+        {
+            return cName.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
+                   cName.Equals("WorkerW", StringComparison.OrdinalIgnoreCase) ||
+                   cName.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
+                   cName.Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase) ||
+                   cName.Equals("Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase) ||
+                   cName.Equals("SysShadow", StringComparison.OrdinalIgnoreCase) ||
+                   cName.Equals("tooltips_class32", StringComparison.OrdinalIgnoreCase) ||
+                   cName.Equals("ForegroundStaging", StringComparison.OrdinalIgnoreCase) ||
+                   cName.Equals("ApplicationManager_DesktopShellWindow", StringComparison.OrdinalIgnoreCase) ||
+                   cName.Equals("Shell_Input_Sink", StringComparison.OrdinalIgnoreCase) ||
+                   cName.Equals("MSCTFIME UI", StringComparison.OrdinalIgnoreCase) ||
+                   cName.Equals("IME", StringComparison.OrdinalIgnoreCase) ||
+                   cName.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) ||
+                   cName.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool TryGetExtendedWindowBounds(IntPtr hwnd, out Rectangle bounds)
+        {
+            if (DwmGetWindowAttribute(hwnd, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out Win32Layered.RECT dwmRc, Marshal.SizeOf<Win32Layered.RECT>()) == 0)
+            {
+                bounds = Rectangle.FromLTRB(dwmRc.left, dwmRc.top, dwmRc.right, dwmRc.bottom);
+                if (bounds.Width > 0 && bounds.Height > 0) return true;
+            }
+            if (Win32Layered.GetWindowRect(hwnd, out var wr))
+            {
+                bounds = Rectangle.FromLTRB(wr.left, wr.top, wr.right, wr.bottom);
+                return bounds.Width > 0 && bounds.Height > 0;
+            }
+            bounds = Rectangle.Empty;
+            return false;
+        }
+
+        private bool EnsureWinCapBuffer(IntPtr screenDc, int w, int h)
+        {
+            if (_winCapDc != IntPtr.Zero && _winCapBmp != IntPtr.Zero && _winCapBits != IntPtr.Zero && _winCapBufW == w && _winCapBufH == h)
+                return true;
+
+            ReleaseWinCapBuffer();
+            _winCapDc = Win32Layered.CreateCompatibleDC(screenDc);
+            if (_winCapDc == IntPtr.Zero) return false;
+
+            var bmi = new Win32Layered.BITMAPINFO();
+            bmi.bmiHeader.biSize = Marshal.SizeOf<Win32Layered.BITMAPINFOHEADER>();
+            bmi.bmiHeader.biWidth = w;
+            bmi.bmiHeader.biHeight = -h;
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+
+            _winCapBmp = Win32Layered.CreateDIBSection(screenDc, ref bmi, 0, out _winCapBits, IntPtr.Zero, 0);
+            if (_winCapBmp == IntPtr.Zero || _winCapBits == IntPtr.Zero)
+            {
+                ReleaseWinCapBuffer();
+                return false;
+            }
+            _winCapOldBmp = Win32Layered.SelectObject(_winCapDc, _winCapBmp);
+            _winCapBufW = w;
+            _winCapBufH = h;
+            return true;
+        }
+
+        private static bool BufferHasNonEmptyPixels(IntPtr bits, int w, int h)
+        {
+            if (bits == IntPtr.Zero || w <= 0 || h <= 0) return false;
+            int total = w * h;
+            int step = Math.Max(1, total / 24);
+            for (int i = 0; i < total; i += step)
+            {
+                if ((Marshal.ReadInt32(bits, i * 4) & 0x00FFFFFF) != 0 || ((uint)Marshal.ReadInt32(bits, i * 4) >> 24) > 8)
+                    return true;
+            }
+            return false;
+        }
+
         private bool TryCaptureLiveBehindToCapBits(Rectangle targetRect, int capW, int capH, bool isCandy, Rectangle? hitCheckRect = null)
         {
             if (_capDc == IntPtr.Zero || targetRect.Width <= 0 || targetRect.Height <= 0) return false;
@@ -397,17 +481,10 @@ half4 main(float2 fragCoord) {
             try
             {
                 uint ownPid = (uint)Environment.ProcessId;
-                IntPtr behindHwnd = IntPtr.Zero;
-                Rectangle behindRect = Rectangle.Empty;
-                bool fullyCoveredByWindow = false;
-                // Match against the ACTUAL notch/window rect (e.g. 154x20 when idling), NOT the giant 960x560 pre-blur zone,
-                // so a smaller floating app (like Files or Task Manager) in the middle of the screen never hijacks the backdrop
-                // away from a maximized browser sitting behind the top notch!
                 Rectangle probeRect = hitCheckRect ?? targetRect;
+                bool sceneChanged = SceneEpoch != _renderedSceneEpoch;
 
-                // Fast native Rust multi-window Z-order scanner & back-to-front compositor:
-                // Captures ALL overlapping visible windows behind targetRect (e.g. Task Manager over Opera over Desktop)
-                // in exact Z-order so audio animations, hovers, and collapse-to-idle NEVER flash the desktop wallpaper!
+                // Always seed clean Desktop wallpaper first so transparent regions & desktop background are exact 1:1.
                 if (!TryCropWallpaperToCapBits(targetRect, capW, capH))
                     FillAmbientFallbackToCapBits(capW, capH, isCandy);
 
@@ -417,51 +494,49 @@ half4 main(float2 fragCoord) {
                 {
                     if (rustFound > 0)
                     {
-                        // Real app window(s) are behind the notch: if capture failed momentarily,
-                        // return false so the caller keeps its previous valid blurred frame instead of flashing wallpaper!
-                        return rustDrawn > 0;
+                        if (rustDrawn > 0) return true;
+                        if (!sceneChanged) return false;
                     }
-                    // No normal app window behind probeRect: fall through to check live wallpaper (Wallpaper Engine / Lively)
                     IntPtr liveHwnd = FindLiveWallpaperHwnd(targetRect, out Rectangle liveRect);
                     if (liveHwnd == IntPtr.Zero) return true;
-                    behindHwnd = liveHwnd;
-                    behindRect = liveRect;
-                    goto CompositeSingleFallback;
+                    if (CaptureWindowSync(liveHwnd, liveRect))
+                    {
+                        BlitPrintWinBmpToCap(targetRect, capW, capH, liveRect);
+                    }
+                    return true;
                 }
 
-                // Pure-C# fallback if openpixel_native.dll is unavailable
+                // Pure-C# Z-order multi-window back-to-front compositor (captures up to 6 overlapping windows).
+                var found = new System.Collections.Generic.List<(IntPtr Hwnd, Rectangle Rect)>(6);
+                bool probeHit = false;
                 IntPtr cur = GetTopWindow(IntPtr.Zero);
                 int guard = 0;
-                while (cur != IntPtr.Zero && ++guard < 600)
+                while (cur != IntPtr.Zero && ++guard < 600 && found.Count < 6)
                 {
                     if (Win32Layered.IsWindowVisible(cur) && !IsIconic(cur) && !IsWindowCloaked(cur))
                     {
                         Win32Layered.GetWindowThreadProcessId(cur, out uint pid);
                         if (pid != ownPid && pid != 0)
                         {
-                            // Skip transient floating tooltips, drop shadows, and tool-window popups
                             long exSt = Win32Layered.GetWindowLongPtr(cur, -20).ToInt64();
-                            if ((exSt & 0x00000080L) == 0) // not WS_EX_TOOLWINDOW
+                            // Skip tool windows and pass-through transparent overlay hosts
+                            if ((exSt & 0x00000080L) == 0 && (exSt & 0x00000020L) == 0)
                             {
                                 var cls = new StringBuilder(64);
                                 Win32Layered.GetClassNameW(cur, cls, cls.Capacity);
                                 string cName = cls.ToString();
-                                if (!cName.Equals("Progman", StringComparison.OrdinalIgnoreCase) &&
-                                    !cName.Equals("WorkerW", StringComparison.OrdinalIgnoreCase) &&
-                                    !cName.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) &&
-                                    !cName.Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase) &&
-                                    !cName.Equals("Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase) &&
-                                    !cName.Equals("SysShadow", StringComparison.OrdinalIgnoreCase) &&
-                                    !cName.Equals("tooltips_class32", StringComparison.OrdinalIgnoreCase))
+                                if (!IsIgnoredGlassClass(cName) && TryGetExtendedWindowBounds(cur, out var r))
                                 {
-                                    if (Win32Layered.GetWindowRect(cur, out var wr))
+                                    if (r.Width >= 140 && r.Height >= 80 && r.IntersectsWith(targetRect))
                                     {
-                                        var r = Rectangle.FromLTRB(wr.left, wr.top, wr.right, wr.bottom);
-                                        if (r.Width >= 200 && r.Height >= 120 && r.IntersectsWith(probeRect))
+                                        // Skip OpenPlayer live-wallpaper process window
+                                        var titleSb = new StringBuilder(24);
+                                        Win32Layered.GetWindowTextW(cur, titleSb, titleSb.Capacity);
+                                        if (!string.Equals(titleSb.ToString(), "OpenPlayer", StringComparison.Ordinal))
                                         {
-                                            behindHwnd = cur;
-                                            behindRect = r;
-                                            break;
+                                            if (r.IntersectsWith(probeRect)) probeHit = true;
+                                            found.Add((cur, r));
+                                            if (r.Contains(targetRect)) break;
                                         }
                                     }
                                 }
@@ -471,89 +546,106 @@ half4 main(float2 fragCoord) {
                     cur = Win32Layered.GetWindow(cur, 2); // GW_HWNDNEXT
                 }
 
-                // If desktop is visible behind the notch, check for Wallpaper Engine / Lively Wallpaper
-                if (behindHwnd == IntPtr.Zero)
+                if (found.Count == 0)
                 {
-                    behindHwnd = FindLiveWallpaperHwnd(targetRect, out behindRect);
-                }
-
-                // Only paint desktop wallpaper underneath if no opaque window completely covers targetRect
-                fullyCoveredByWindow = behindHwnd != IntPtr.Zero && behindRect.Contains(targetRect);
-                if (!fullyCoveredByWindow)
-                {
-                    if (!TryCropWallpaperToCapBits(targetRect, capW, capH))
-                        FillAmbientFallbackToCapBits(capW, capH, isCandy);
-                }
-
-                if (behindHwnd == IntPtr.Zero) return true;
-
-                CompositeSingleFallback:
-                long now = Environment.TickCount64;
-                bool missingOrNewWindow;
-                bool stale;
-                lock (_printLock)
-                {
-                    missingOrNewWindow = _printWinBmp == null || _lastPrintHwnd != behindHwnd;
-                    stale = Math.Abs(_printWinRect.Width - behindRect.Width) > 2 ||
-                            Math.Abs(_printWinRect.Height - behindRect.Height) > 2 ||
-                            (now - _lastPrintMs) >= 240;
-                }
-
-                // Critical anti-flicker & Settings-click-1 fix: on a brand-new window behind the notch OR Settings,
-                // capture synchronously ONCE so frame 1 ALWAYS shows the real browser/app behind it instead of flashing
-                // the desktop wallpaper! All subsequent 240ms refreshes run 100% asynchronously on the background thread.
-                if (missingOrNewWindow)
-                {
-                    if (!CaptureWindowSync(behindHwnd, behindRect) && fullyCoveredByWindow)
+                    // On empty Desktop: clear any previous app window cache so ghosts never linger!
+                    _lastCaptureTopHwnd = IntPtr.Zero;
+                    lock (_printLock)
                     {
-                        if (!TryCropWallpaperToCapBits(targetRect, capW, capH))
-                            FillAmbientFallbackToCapBits(capW, capH, isCandy);
+                        _printWinBmp?.Dispose();
+                        _printWinBmp = null;
+                        _lastPrintHwnd = IntPtr.Zero;
                     }
-                }
-                else if (stale)
-                {
-                    KickAsyncPrintWindow(behindHwnd, behindRect);
-                }
-
-                lock (_printLock)
-                {
-                    if (_printWinBmp == null || _lastPrintHwnd != behindHwnd)
+                    IntPtr liveWall = FindLiveWallpaperHwnd(targetRect, out Rectangle liveRect);
+                    if (liveWall != IntPtr.Zero && CaptureWindowSync(liveWall, liveRect))
                     {
-                        if (fullyCoveredByWindow)
-                        {
-                            if (!TryCropWallpaperToCapBits(targetRect, capW, capH))
-                                FillAmbientFallbackToCapBits(capW, capH, isCandy);
-                        }
-                        return true;
+                        BlitPrintWinBmpToCap(targetRect, capW, capH, liveRect);
                     }
-
-                    Rectangle useRect = _printWinRect.IsEmpty ? behindRect : _printWinRect;
-                    Rectangle inter = Rectangle.Intersect(targetRect, useRect);
-                    if (inter.Width <= 0 || inter.Height <= 0) return true;
-
-                    float bx = (float)_printWinBmp.Width / Math.Max(1, useRect.Width);
-                    float by = (float)_printWinBmp.Height / Math.Max(1, useRect.Height);
-                    int srcX = Math.Clamp((int)MathF.Round((inter.Left - useRect.Left) * bx), 0, Math.Max(0, _printWinBmp.Width - 1));
-                    int srcY = Math.Clamp((int)MathF.Round((inter.Top - useRect.Top) * by), 0, Math.Max(0, _printWinBmp.Height - 1));
-                    int srcW = Math.Clamp((int)MathF.Ceiling(inter.Width * bx), 1, Math.Max(1, _printWinBmp.Width - srcX));
-                    int srcH = Math.Clamp((int)MathF.Ceiling(inter.Height * by), 1, Math.Max(1, _printWinBmp.Height - srcY));
-
-                    float sx = (float)capW / Math.Max(1, targetRect.Width);
-                    float sy = (float)capH / Math.Max(1, targetRect.Height);
-                    int dstX = (int)MathF.Round((inter.Left - targetRect.Left) * sx);
-                    int dstY = (int)MathF.Round((inter.Top - targetRect.Top) * sy);
-                    int dstW = Math.Max(1, (int)MathF.Ceiling(inter.Width * sx));
-                    int dstH = Math.Max(1, (int)MathF.Ceiling(inter.Height * sy));
-
-                    using var cg = Graphics.FromHdc(_capDc);
-                    cg.InterpolationMode = InterpolationMode.Bilinear;
-                    cg.DrawImage(_printWinBmp, new Rectangle(dstX, dstY, dstW, dstH), new Rectangle(srcX, srcY, srcW, srcH), GraphicsUnit.Pixel);
                     return true;
                 }
+
+                IntPtr topHwnd = found[0].Hwnd;
+                bool topWindowChanged = topHwnd != _lastCaptureTopHwnd;
+                _lastCaptureTopHwnd = topHwnd;
+
+                IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
+                if (screenDc == IntPtr.Zero) return true;
+                int drawn = 0;
+                try
+                {
+                    float sx = (float)capW / Math.Max(1, targetRect.Width);
+                    float sy = (float)capH / Math.Max(1, targetRect.Height);
+                    // Composite back-to-front cleanly using a single reusable zero-allocation DIB buffer
+                    for (int i = found.Count - 1; i >= 0; --i)
+                    {
+                        var (hwnd, wr) = found[i];
+                        int ww = Math.Clamp(wr.Width, 16, 3840);
+                        int wh = Math.Clamp(wr.Height, 16, 2160);
+                        if (!EnsureWinCapBuffer(screenDc, ww, wh)) continue;
+
+                        bool printed = PrintWindow(hwnd, _winCapDc, 0x00000002 /* PW_RENDERFULLCONTENT */);
+                        if (!printed) printed = PrintWindow(hwnd, _winCapDc, 0);
+                        if (!printed || !BufferHasNonEmptyPixels(_winCapBits, ww, wh)) continue;
+
+                        Rectangle inter = Rectangle.Intersect(targetRect, wr);
+                        if (inter.Width <= 0 || inter.Height <= 0) continue;
+
+                        int srcX = Math.Clamp(inter.Left - wr.Left, 0, Math.Max(0, ww - 1));
+                        int srcY = Math.Clamp(inter.Top - wr.Top, 0, Math.Max(0, wh - 1));
+                        int srcW = Math.Clamp(inter.Width, 1, ww - srcX);
+                        int srcH = Math.Clamp(inter.Height, 1, wh - srcY);
+
+                        int dstX = (int)MathF.Round((inter.Left - targetRect.Left) * sx);
+                        int dstY = (int)MathF.Round((inter.Top - targetRect.Top) * sy);
+                        int dstW = Math.Max(1, (int)MathF.Ceiling(inter.Width * sx));
+                        int dstH = Math.Max(1, (int)MathF.Ceiling(inter.Height * sy));
+
+                        Win32Layered.StretchBlt(_capDc, dstX, dstY, dstW, dstH, _winCapDc, srcX, srcY, srcW, srcH, 0x00CC0020);
+                        drawn++;
+                    }
+                }
+                finally
+                {
+                    Win32Layered.ReleaseDC(IntPtr.Zero, screenDc);
+                }
+
+                // Only reuse cached _zoneBitmap on momentary PrintWindow miss when the SAME window is still on top!
+                if (probeHit && drawn == 0 && !topWindowChanged && !sceneChanged)
+                    return false;
+
+                return true;
             }
             catch
             {
                 return true;
+            }
+        }
+
+        private void BlitPrintWinBmpToCap(Rectangle targetRect, int capW, int capH, Rectangle useRect)
+        {
+            lock (_printLock)
+            {
+                if (_printWinBmp == null) return;
+                Rectangle inter = Rectangle.Intersect(targetRect, useRect);
+                if (inter.Width <= 0 || inter.Height <= 0) return;
+
+                float bx = (float)_printWinBmp.Width / Math.Max(1, useRect.Width);
+                float by = (float)_printWinBmp.Height / Math.Max(1, useRect.Height);
+                int srcX = Math.Clamp((int)MathF.Round((inter.Left - useRect.Left) * bx), 0, Math.Max(0, _printWinBmp.Width - 1));
+                int srcY = Math.Clamp((int)MathF.Round((inter.Top - useRect.Top) * by), 0, Math.Max(0, _printWinBmp.Height - 1));
+                int srcW = Math.Clamp((int)MathF.Ceiling(inter.Width * bx), 1, Math.Max(1, _printWinBmp.Width - srcX));
+                int srcH = Math.Clamp((int)MathF.Ceiling(inter.Height * by), 1, Math.Max(1, _printWinBmp.Height - srcY));
+
+                float sx = (float)capW / Math.Max(1, targetRect.Width);
+                float sy = (float)capH / Math.Max(1, targetRect.Height);
+                int dstX = (int)MathF.Round((inter.Left - targetRect.Left) * sx);
+                int dstY = (int)MathF.Round((inter.Top - targetRect.Top) * sy);
+                int dstW = Math.Max(1, (int)MathF.Ceiling(inter.Width * sx));
+                int dstH = Math.Max(1, (int)MathF.Ceiling(inter.Height * sy));
+
+                using var cg = Graphics.FromHdc(_capDc);
+                cg.InterpolationMode = InterpolationMode.Bilinear;
+                cg.DrawImage(_printWinBmp, new Rectangle(dstX, dstY, dstW, dstH), new Rectangle(srcX, srcY, srcW, srcH), GraphicsUnit.Pixel);
             }
         }
 
@@ -564,6 +656,13 @@ half4 main(float2 fragCoord) {
         private IntPtr _capBits;
         private int _capBufW;
         private int _capBufH;
+
+        private IntPtr _winCapDc;
+        private IntPtr _winCapBmp;
+        private IntPtr _winCapOldBmp;
+        private IntPtr _winCapBits;
+        private int _winCapBufW;
+        private int _winCapBufH;
 
         // Gaussian pre-blur target, kept across frames: allocating and clearing a
         // surface per frame was pure overhead while the glass animates.
@@ -690,8 +789,25 @@ half4 main(float2 fragCoord) {
             return _blurSurface;
         }
 
+        private void ReleaseWinCapBuffer()
+        {
+            if (_winCapDc != IntPtr.Zero)
+            {
+                if (_winCapOldBmp != IntPtr.Zero) Win32Layered.SelectObject(_winCapDc, _winCapOldBmp);
+                if (_winCapBmp != IntPtr.Zero) Win32Layered.DeleteObject(_winCapBmp);
+                Win32Layered.DeleteDC(_winCapDc);
+            }
+            _winCapDc = IntPtr.Zero;
+            _winCapBmp = IntPtr.Zero;
+            _winCapOldBmp = IntPtr.Zero;
+            _winCapBits = IntPtr.Zero;
+            _winCapBufW = 0;
+            _winCapBufH = 0;
+        }
+
         private void ReleaseCaptureBuffer()
         {
+            ReleaseWinCapBuffer();
             if (_capDc != IntPtr.Zero)
             {
                 if (_capOldBmp != IntPtr.Zero) Win32Layered.SelectObject(_capDc, _capOldBmp);
@@ -1005,9 +1121,12 @@ half4 main(float2 fragCoord) {
                 // When the panel hasn't moved or resized, hold the cached frosted backdrop
                 // for 1.2s so hovering/scrolling in Settings runs at zero blur CPU cost.
                 int curPrintVer = Volatile.Read(ref _printVersion);
+                long curSceneEpoch = SceneEpoch;
+                bool sceneChanged = curSceneEpoch != _renderedSceneEpoch;
                 bool moved = screenRect != _lastScreenRect;
                 long reuseMs = 1200;
                 if (!moved &&
+                    !sceneChanged &&
                     _outputBitmap != null &&
                     curPrintVer == _lastRenderedPrintVersion &&
                     tintKey == _lastTintKey &&
@@ -1019,6 +1138,7 @@ half4 main(float2 fragCoord) {
                     return true;
                 }
                 _lastRenderedPrintVersion = curPrintVer;
+                if (sceneChanged) _lastHash = 0;
 
                 bool selfCapturable = !OpenPixel.Services.WindowsSystemHooks.ShouldExcludeFromCapture(OpenPixel.Core.GlobalAppState.Instance);
                 ulong hash;
@@ -1060,6 +1180,7 @@ half4 main(float2 fragCoord) {
                     _lastScreenRect = screenRect;
                     _lastTintKey = tintKey;
                     _lastRecomputeMs = now;
+                    _renderedSceneEpoch = curSceneEpoch;
 
                     if (_outputBitmap == null || _outputBitmap.Width != capW || _outputBitmap.Height != capH)
                     {
@@ -1194,7 +1315,10 @@ half4 main(float2 fragCoord) {
                 // Zero-cooldown fast path: slice directly from the persistent pre-blurred
                 // full-zone backdrop during hover-on / hover-off / spring motion!
                 int curZonePrintVer = Volatile.Read(ref _printVersion);
+                long curSceneEpoch = SceneEpoch;
+                bool sceneChanged = curSceneEpoch != _renderedSceneEpoch;
                 if (zoneCovers &&
+                    !sceneChanged &&
                     curZonePrintVer == _lastRenderedPrintVersion &&
                     surfaceTheme == _lastTheme &&
                     MathF.Abs(safeBlur - _lastBlur) < 0.4f &&
@@ -1205,6 +1329,7 @@ half4 main(float2 fragCoord) {
                     return true;
                 }
                 _lastRenderedPrintVersion = curZonePrintVer;
+                if (sceneChanged) _lastHash = 0;
 
                 // Compute a persistent full-zone capture rect covering both collapsed pill and ALL expanded notch panels
                 // (including wide/tall panels like Terminal 640x390, GitHub 680x296, AI Chat 456x344 even at 125-140% DPI)
@@ -1291,6 +1416,7 @@ half4 main(float2 fragCoord) {
                     _lastTheme = surfaceTheme;
                     _lastTintKey = 0;
                     _lastRecomputeMs = now;
+                    _renderedSceneEpoch = curSceneEpoch;
 
                     var rawInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Opaque);
                     var premulInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Premul);
@@ -1388,6 +1514,7 @@ half4 main(float2 fragCoord) {
                 else
                 {
                     _lastRecomputeMs = now;
+                    _renderedSceneEpoch = curSceneEpoch;
                 }
 
                 DrawZoneSlice(targetGraphics, screenRect, dipX, dipY, dipW, dipH);
@@ -1621,8 +1748,14 @@ half4 main(float2 fragCoord) {
             _outputBitmap = null;
             _zoneBitmap?.Dispose();
             _zoneBitmap = null;
-            // Keep compact <=960x540 (~2 MB) _printWinBmp warm across idle trims so hovering
-            // over the idling notch NEVER flashes the desktop wallpaper before re-capturing!
+            _renderedSceneEpoch = -1;
+            _lastCaptureTopHwnd = IntPtr.Zero;
+            lock (_printLock)
+            {
+                _printWinBmp?.Dispose();
+                _printWinBmp = null;
+                _lastPrintHwnd = IntPtr.Zero;
+            }
             lock (WallpaperSync)
             {
                 _wallpaperFullCache?.Dispose();

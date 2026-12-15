@@ -1461,12 +1461,17 @@ namespace OpenPixel.UI
                         if (root != hwnd) return;
                         if (hwnd != _lastFullscreenHwnd && !IsWindowVisible(hwnd)) return;
                         _lastLocEventMs = now;
+                        SkiaLiquidGlass.NotifySceneChanged();
+                        _backdropCache.Invalidate();
+                        IslandMainForm.ActiveInstance?.RequestGlassRefresh();
                         RequestReconcileState();
                         return;
                     }
 
                     if (eventType == 0x8001 || eventType == 0x8003) // DESTROY / HIDE
                     {
+                        SkiaLiquidGlass.NotifySceneChanged();
+                        _backdropCache.Invalidate();
                         TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: true);
                         RequestReconcileState();
                         return;
@@ -1477,6 +1482,8 @@ namespace OpenPixel.UI
                         if (eventType == 0x8002 && !IsWindowVisible(hwnd)) return;
                         long ex = Win32Layered.GetWindowLongPtr(hwnd, -20).ToInt64();
                         if ((ex & 0x08000080L) != 0) return; // skip tool windows & no-activate overlays
+                        SkiaLiquidGlass.NotifySceneChanged();
+                        _backdropCache.Invalidate();
                         TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: false);
                         RequestReconcileState();
                         return;
@@ -1496,6 +1503,8 @@ namespace OpenPixel.UI
                         }
                     }
 
+                    SkiaLiquidGlass.NotifySceneChanged();
+                    _backdropCache.Invalidate();
                     TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: true);
                     RequestReconcileState();
                 };
@@ -1961,6 +1970,12 @@ namespace OpenPixel.UI
             bool isFs = EvaluateLiveFullscreenState(mon);
             _tbIsFullscreen = isFs;
 
+            if (wasFs != isFs)
+            {
+                SkiaLiquidGlass.NotifySceneChanged();
+                _backdropCache.Invalidate();
+                _paintPending = true;
+            }
             if (wasFs && !isFs)
             {
                 _edgeRevealed = false;
@@ -2000,7 +2015,11 @@ namespace OpenPixel.UI
                     Win32Layered.SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     WakeTaskbarAnimation();
                 }
-                if ((modeChanged || neededShow || wasFs) && Visible) RenderNow();
+                if ((modeChanged || neededShow || wasFs || _backdropCache.IsDirty) && Visible)
+                {
+                    _paintPending = true;
+                    RenderNow();
+                }
                 return;
             }
 
@@ -2060,7 +2079,18 @@ namespace OpenPixel.UI
                 _edgeCheckTimer.Stop();
             }
 
+            bool prevRevealed = _hideSlideTarget < 0.5f;
             _hideSlideTarget = _edgeRevealed ? 0.0f : 1.0f;
+            if (!prevRevealed && _edgeRevealed)
+            {
+                _backdropCache.Invalidate();
+                _paintPending = true;
+            }
+            else if (_edgeRevealed && Visible && _backdropCache.IsDirty)
+            {
+                _paintPending = true;
+                WakeTaskbarAnimation();
+            }
             bool blockEdgeInGame = isFs && _state.IsFullscreenGameActive && _state.Settings.HideNotchWhileGaming;
             if (!_edgeRevealed && !popupBlockingHide && !blockEdgeInGame)
             {
@@ -2516,15 +2546,13 @@ namespace OpenPixel.UI
             canvas.Save();
             canvas.ClipPath(skPath, SKClipOperation.Intersect, true);
 
-            bool isAnimating = MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f ||
-                               MathF.Abs(_waveAmp - _waveTargetAmp) >= 0.02f ||
-                               _draggingPinActive;
+            bool isSlidingOrReordering = MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f || _draggingPinActive;
             var settledCaptureRect = new Rectangle(x, monitor.Bottom - physH - BottomMargin, physW, physH);
             bool onBattery = PowerAndDisplayProfile.IsBatteryLowPowerActive(_state);
             SKImage backdropImg = _backdropCache.GetBackdropImage(
                 settledCaptureRect, physW, physH, logicalW, logicalH, tbScale, notchR, FlarePad,
                 _state.Settings.Theme, MathF.Max(8.0f, _state.Settings.GlassBlurRadius),
-                _tbIsFullscreen, isAnimating || dockHovered, onBattery, out bool usedLiveGlass);
+                _tbIsFullscreen, isSlidingOrReordering, onBattery, out bool usedLiveGlass);
 
             if (backdropImg != null)
             {

@@ -376,7 +376,7 @@ namespace OpenPixel.UI
                                          !state.ToastSpring.IsSettled() || !state.SlimIdleSpring.IsSettled();
                     // Keep blur & sheen parameters invariant across collapse-to-idle and audio animations so
                     // SkiaLiquidGlass slices smoothly from its persistent blurred zone without mid-animation recapture flashes!
-                    float glassRefreshMs = springsMoving ? 900.0f : (liveGlass ? 65.0f : 180.0f);
+                    float glassRefreshMs = springsMoving ? 140.0f : (liveGlass ? 50.0f : 120.0f);
                     drewGlass = r.RenderLiquidGlassBackdrop(
                         subScreen, glassL, top, glassW, collapsedShape ? Math.Max(height, 6.0f) : height,
                         s.GlassBlurRadius,

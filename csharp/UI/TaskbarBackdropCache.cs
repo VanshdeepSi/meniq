@@ -27,6 +27,15 @@ namespace OpenPixel.UI
         private float _liveBlur = -1.0f;
         private Rectangle _liveScreenRect = Rectangle.Empty;
         private long _lastCaptureMs = 0;
+        private long _lastSceneEpoch = -1;
+
+        public void Invalidate()
+        {
+            _lastCaptureMs = 0;
+            _lastSceneEpoch = -1;
+        }
+
+        public bool IsDirty => _lastSceneEpoch != SkiaLiquidGlass.SceneEpoch;
 
         private int _smokedW, _smokedH;
         private SurfaceTheme _smokedTheme = (SurfaceTheme)(-1);
@@ -70,24 +79,23 @@ namespace OpenPixel.UI
             }
 
             // Over fullscreen apps or on battery power: strictly 0 Hz readback — return pre-baked smoked Liquid Glass immediately.
+            long curEpoch = SkiaLiquidGlass.SceneEpoch;
+            bool sceneChanged = curEpoch != _lastSceneEpoch;
             if (isFullscreenActive || isOnBattery)
             {
                 LastLuminance = 0.12f;
+                _lastSceneEpoch = curEpoch;
                 return smoked;
             }
 
-            // During slide animations, dock magnification, or drag-reorder: freeze existing texture cleanly.
-            if (isAnimatingOrInteracting)
+            // During slide animations or drag-reorder: freeze existing texture ONLY if scene behind has NOT changed!
+            if (isAnimatingOrInteracting && !sceneChanged && _liveGlassImg != null && _liveW == physW && _liveH == physH && _liveTheme == theme)
             {
-                if (_liveGlassImg != null && _liveW == physW && _liveH == physH && _liveTheme == theme)
-                {
-                    usedLiveGlass = true;
-                    return _liveGlassImg;
-                }
-                return smoked;
+                usedLiveGlass = true;
+                return _liveGlassImg;
             }
 
-            // Settled & idle on desktop/window: cap desktop sampling at <= 4 Hz (>= 280ms).
+            // Settled or scene changed: refresh cleanly (rate-limited <= ~5 Hz unless sceneChanged).
             long nowMs = Environment.TickCount64;
             bool sizeOrThemeChanged = _liveGlassImg == null ||
                                       _liveW != physW || _liveH != physH ||
@@ -95,11 +103,12 @@ namespace OpenPixel.UI
                                       MathF.Abs(_liveBlur - blurRadiusPx) >= 0.8f ||
                                       _liveScreenRect != screenBounds;
 
-            if (sizeOrThemeChanged || (nowMs - _lastCaptureMs) >= 280)
+            if (sceneChanged || sizeOrThemeChanged || (nowMs - _lastCaptureMs) >= 180)
             {
                 _lastCaptureMs = nowMs;
                 if (RefreshLiveBackdrop(screenBounds, physW, physH, dipW, dipH, dpiScale, cornerRadiusDip, flarePadDip, theme, blurRadiusPx))
                 {
+                    _lastSceneEpoch = curEpoch;
                     usedLiveGlass = true;
                     return _liveGlassImg;
                 }
@@ -149,8 +158,8 @@ namespace OpenPixel.UI
                     cornerRadiusDip,
                     flarePadDip,
                     cornerSheen: 1.0f,
-                    reuseWithoutCaptureMs: 260.0f,
-                    minRefreshIntervalMs: 260.0f);
+                    reuseWithoutCaptureMs: 0.0f,
+                    minRefreshIntervalMs: 0.0f);
 
                 if (!ok) return false;
                 _scratchG.Flush(FlushIntention.Flush);
