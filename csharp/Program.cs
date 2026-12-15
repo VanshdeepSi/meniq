@@ -3155,33 +3155,47 @@ namespace OpenPixel
             {
                 while (!cts.IsCancellationRequested)
                 {
+                    NamedPipeServerStream server = null;
                     try
                     {
-                        using var server = new NamedPipeServerStream(IpcPipeName, PipeDirection.In, 4,
+                        server = new NamedPipeServerStream(IpcPipeName, PipeDirection.In,
+                            NamedPipeServerStream.MaxAllowedServerInstances,
                             PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
                         server.WaitForConnectionAsync(cts.Token).GetAwaiter().GetResult();
-                        using var sr = new StreamReader(server, Encoding.UTF8);
-                        string line = sr.ReadLine() ?? "";
-                        if (!string.IsNullOrWhiteSpace(line))
+                        var accepted = server;
+                        server = null; // hand ownership off cleanly so loop stays responsive
+                        _ = Task.Run(() =>
                         {
-                            if (line.StartsWith("URI:", StringComparison.Ordinal))
+                            try
                             {
-                                string uri = line.Substring(4);
-                                DesktopTemplateService.InstallTemplateFromUriAsync(state, uri);
+                                using (accepted)
+                                using (var sr = new StreamReader(accepted, Encoding.UTF8))
+                                {
+                                    string line = sr.ReadLine() ?? "";
+                                    if (!string.IsNullOrWhiteSpace(line))
+                                    {
+                                        if (line.StartsWith("URI:", StringComparison.Ordinal))
+                                        {
+                                            string uri = line.Substring(4);
+                                            DesktopTemplateService.InstallTemplateFromUriAsync(state, uri);
+                                        }
+                                        else if (line.StartsWith("CONVERT:", StringComparison.Ordinal))
+                                        {
+                                            string p = line.Substring(8);
+                                            IslandMainForm.InvokeOnUiThread(() => IslandMainForm.ShowConverterForPath(p));
+                                        }
+                                        else if (line == "SHOW")
+                                        {
+                                            IslandMainForm.InvokeOnUiThread(() => IslandMainForm.ActiveInstance?.OpenIslandNow());
+                                        }
+                                    }
+                                }
                             }
-                            else if (line.StartsWith("CONVERT:", StringComparison.Ordinal))
-                            {
-                                string p = line.Substring(8);
-                                IslandMainForm.InvokeOnUiThread(() => IslandMainForm.ShowConverterForPath(p));
-                            }
-                            else if (line == "SHOW")
-                            {
-                                IslandMainForm.InvokeOnUiThread(() => IslandMainForm.ActiveInstance?.OpenIslandNow());
-                            }
-                        }
+                            catch { }
+                        });
                     }
                     catch (OperationCanceledException) { break; }
-                    catch { Thread.Sleep(80); }
+                    catch { try { server?.Dispose(); } catch { } Thread.Sleep(50); }
                 }
             })
             { IsBackground = true, Name = "meniq-ipc-pipe" };

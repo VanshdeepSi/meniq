@@ -338,19 +338,30 @@ namespace OpenPixel.UI
             WindowsSystemHooks.RequestUiWake();
         }
 
-        internal static void ApplySavedWidgetRecords(GlobalAppState state, List<WidgetPinRecord> records)
+        internal static void ApplySavedWidgetRecords(GlobalAppState state, List<WidgetPinRecord> records, bool recreateAll = false)
         {
-            var wantedTypes = new HashSet<int>();
-            foreach (var r in records) if (r != null) wantedTypes.Add(r.Type);
-
-            // Remove widgets not in the saved layout
-            for (int i = _widgets.Count - 1; i >= 0; --i)
+            if (recreateAll)
             {
-                var w = _widgets[i];
-                if (w.IsDisposed || !wantedTypes.Contains((int)w.WidgetType))
+                for (int i = _widgets.Count - 1; i >= 0; --i)
                 {
+                    var w = _widgets[i];
                     _widgets.RemoveAt(i);
                     try { w.Close(); w.Dispose(); } catch { }
+                }
+            }
+            else
+            {
+                var wantedTypes = new HashSet<int>();
+                foreach (var r in records) if (r != null) wantedTypes.Add(r.Type);
+
+                for (int i = _widgets.Count - 1; i >= 0; --i)
+                {
+                    var w = _widgets[i];
+                    if (w.IsDisposed || !wantedTypes.Contains((int)w.WidgetType))
+                    {
+                        _widgets.RemoveAt(i);
+                        try { w.Close(); w.Dispose(); } catch { }
+                    }
                 }
             }
 

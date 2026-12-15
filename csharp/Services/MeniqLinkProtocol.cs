@@ -483,9 +483,14 @@ namespace OpenPixel.Services
             if (isTplApply)
             {
                 string tplId = ExtractJsonString(qParams, bodyUtf8, "id");
-                DesktopTemplateService.ApplyTemplateFromHubPayloadAsync(state, tplId, bodyUtf8);
-                BroadcastSnapshot(state, "template");
-                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes("{\"ok\":true,\"queued\":true}"), "Cache-Control: no-store\r\n");
+                bool ok = DesktopTemplateService.ApplyTemplateFromHubPayloadAwaitableAsync(state, tplId, bodyUtf8).GetAwaiter().GetResult();
+                string resJson = JsonSerializer.Serialize(new
+                {
+                    ok,
+                    id = state.Settings.ActiveDesktopTemplateId,
+                    applied = ok
+                });
+                resp = (ok ? "200 OK" : "500 Internal Server Error", "application/json", Encoding.UTF8.GetBytes(resJson), "Cache-Control: no-store\r\n");
                 return true;
             }
 

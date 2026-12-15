@@ -235,6 +235,69 @@ namespace OpenPixel.Services
             catch { return imagePath; }
         }
 
+        public static string GetTempWallpaperDir() => Path.Combine(Path.GetTempPath(), "meniq");
+
+        public static string SaveAsRotatingTempWallpaperJpg(byte[] rawBytes, string templateId)
+        {
+            if (rawBytes == null || rawBytes.Length < 256) return "";
+            try
+            {
+                string dir = GetTempWallpaperDir();
+                Directory.CreateDirectory(dir);
+                var cleanSlugSb = new System.Text.StringBuilder();
+                foreach (char c in (templateId ?? "wall").ToLowerInvariant())
+                    cleanSlugSb.Append(char.IsLetterOrDigit(c) ? c : '-');
+                string slug = cleanSlugSb.ToString().Trim('-');
+                if (string.IsNullOrEmpty(slug)) slug = "wall";
+
+                string outPath = Path.Combine(dir, $"active_wall_{slug}_{DateTime.UtcNow.Ticks}.jpg");
+                bool encoded = false;
+                try
+                {
+                    using var img = SKImage.FromEncodedData(rawBytes);
+                    if (img != null)
+                    {
+                        using SKData jpg = img.Encode(SKEncodedImageFormat.Jpeg, 96);
+                        if (jpg != null)
+                        {
+                            using var fs = File.Create(outPath);
+                            jpg.SaveTo(fs);
+                            fs.Flush(true);
+                            encoded = true;
+                        }
+                    }
+                }
+                catch { encoded = false; }
+
+                if (!encoded)
+                {
+                    File.WriteAllBytes(outPath, rawBytes);
+                }
+                return File.Exists(outPath) ? outPath : "";
+            }
+            catch { return ""; }
+        }
+
+        public static void CleanupOldTempWallpapers(string keepFilePath)
+        {
+            try
+            {
+                string dir = GetTempWallpaperDir();
+                if (!Directory.Exists(dir)) return;
+                string keepNorm = string.IsNullOrWhiteSpace(keepFilePath) ? "" : Path.GetFullPath(keepFilePath);
+                foreach (string f in Directory.GetFiles(dir, "active_wall_*.*"))
+                {
+                    try
+                    {
+                        if (!string.Equals(Path.GetFullPath(f), keepNorm, StringComparison.OrdinalIgnoreCase))
+                            File.Delete(f);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
         public static bool ApplyImageFile(GlobalAppState state, string imagePath, int targetMonitor = -1)
         {
             if (state == null || string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath)) return false;
@@ -268,6 +331,9 @@ namespace OpenPixel.Services
                 }
                 if (!appliedCom)
                     SystemParametersInfo(0x0014, 0, resolved, 0x01 | 0x02);
+
+                // Delete all prior temp active_wall_* files so local disk stays spotless (zero buildup!)
+                CleanupOldTempWallpapers(resolved);
 
                 lock (state.SyncRoot)
                 {

@@ -375,18 +375,21 @@ namespace OpenPixel.Services
                         state.NotchSpring.Snap(s.Shape == IslandShape.Notch ? 100.0f : 0.0f);
                     }
 
-                    // 2. Apply Taskbar Preferences
+                    // 2. Apply Taskbar Preferences (preserve AlwaysAutoHide if user enabled it)
                     if (spec.Taskbar != null)
                     {
                         s.BottomTaskbarEnabled = spec.Taskbar.Enabled;
-                        s.TaskbarAutoHideMaximized = spec.Taskbar.AutoHideMaximized;
+                        if (spec.Taskbar.AutoHideMaximized && s.TaskbarAutoHideMode == TaskbarAutoHideMode.AlwaysVisible)
+                        {
+                            s.TaskbarAutoHideMode = TaskbarAutoHideMode.SmartIntellihide;
+                            s.TaskbarAutoHideMaximized = true;
+                        }
                         s.TaskbarDockMagnification = spec.Taskbar.DockMagnification;
                     }
 
-                    // 3. Apply Wallpaper (Procedural OR Built-In WebP/JPG OR Custom converted natively to JPG/PNG)
+                    // 3. Apply Wallpaper (Procedural OR Built-In WebP OR Rotating Temp 4K JPG)
                     if (spec.Wallpaper != null)
                     {
-                        string wpDestDir = Path.Combine(ConfigManager.GetTemplatesDirectory(s), SanitizeSlug(spec.Id));
                         if (spec.Wallpaper.ProceduralTheme > 0)
                         {
                             s.LiveVideoWallpaperEnabled = false;
@@ -405,19 +408,19 @@ namespace OpenPixel.Services
                                 s.ActiveBuiltInWallpaper = spec.Wallpaper.BuiltInWallpaperName;
                                 if (File.Exists(wpPath))
                                 {
-                                    string nativeWp = WallpaperService.EnsureNativeWallpaperFormat(wpPath, wpDestDir);
-                                    WallpaperService.ApplyImageFile(state, nativeWp);
+                                    byte[] raw = File.ReadAllBytes(wpPath);
+                                    string tempJpg = WallpaperService.SaveAsRotatingTempWallpaperJpg(raw, spec.Id);
+                                    WallpaperService.ApplyImageFile(state, string.IsNullOrEmpty(tempJpg) ? wpPath : tempJpg);
                                 }
                             }
                             else if (!string.IsNullOrWhiteSpace(spec.Wallpaper.CustomWallpaperPath) && File.Exists(spec.Wallpaper.CustomWallpaperPath))
                             {
-                                string nativeWp = WallpaperService.EnsureNativeWallpaperFormat(spec.Wallpaper.CustomWallpaperPath, wpDestDir);
-                                WallpaperService.ApplyImageFile(state, nativeWp);
+                                WallpaperService.ApplyImageFile(state, spec.Wallpaper.CustomWallpaperPath);
                             }
                         }
                     }
 
-                    // 4. Apply Normalized Multi-Resolution Widgets (Zero overlap clamping)
+                    // 4. Recreate ALL Desktop Widgets from scratch (zero stale layouts or ghost handles)
                     var pinList = new List<WidgetPinRecord>();
                     if (spec.Widgets != null)
                     {
@@ -440,7 +443,7 @@ namespace OpenPixel.Services
                             });
                         }
                     }
-                    AuxiliaryWindows.ApplySavedWidgetRecords(state, pinList);
+                    AuxiliaryWindows.ApplySavedWidgetRecords(state, pinList, recreateAll: true);
 
                     // 5. Apply Lyrics Studio Preset & Canvas Placement (always behind open windows by default)
                     s.LyricsStudio ??= new LyricsStudioSettings();
@@ -499,54 +502,105 @@ namespace OpenPixel.Services
             }
         }
 
-        public static void ApplyTemplateFromHubPayloadAsync(GlobalAppState state, string idHint, string jsonBody)
+        private static readonly System.Threading.SemaphoreSlim ApplyQueueGate = new(1, 1);
+        private static readonly object ApplyCancelLock = new();
+        private static System.Threading.CancellationTokenSource _inFlightApplyCts;
+
+        private static void LogTemplateApply(string msg)
         {
-            if (state == null) return;
-            System.Threading.Tasks.Task.Run(async () =>
+            try
             {
-                try
-                {
-                    DesktopTemplateSpec chosen = null;
-                    if (!string.IsNullOrWhiteSpace(jsonBody) && jsonBody.TrimStart().StartsWith("{"))
-                    {
-                        try
-                        {
-                            using var doc = JsonDocument.Parse(jsonBody);
-                            if (doc.RootElement.TryGetProperty("template", out var tplEl) && tplEl.ValueKind == JsonValueKind.Object)
-                                chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(tplEl.GetRawText(), JsonOpts);
-                            else
-                                chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(jsonBody, JsonOpts);
-                        }
-                        catch { }
-                    }
-                    if (chosen == null && !string.IsNullOrWhiteSpace(idHint))
-                    {
-                        foreach (var bt in GetBuiltInTemplates())
-                        {
-                            if (string.Equals(bt.Id, idHint, StringComparison.OrdinalIgnoreCase))
-                            {
-                                chosen = bt;
-                                break;
-                            }
-                        }
-                    }
-                    if (chosen == null && !string.IsNullOrWhiteSpace(idHint))
-                    {
-                        await FetchFromHubAndApplyAsync(state, idHint).ConfigureAwait(false);
-                        return;
-                    }
-                    if (chosen == null) return;
-                    if (string.IsNullOrWhiteSpace(chosen.Id)) chosen.Id = SanitizeSlug(chosen.Name);
-                    await ResolveRemoteWallpaperAndApplyAsync(state, chosen).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    ConfigManager.LogCrash("DesktopTemplateService.ApplyTemplateFromHubPayloadAsync", ex);
-                }
-            });
+                string logPath = Path.Combine(ConfigManager.GetAppDataDirectory(), "template_apply.log");
+                File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {msg}{Environment.NewLine}");
+            }
+            catch { }
         }
 
-        private static async System.Threading.Tasks.Task FetchFromHubAndApplyAsync(GlobalAppState state, string tplId)
+        public static void ApplyTemplateFromHubPayloadAsync(GlobalAppState state, string idHint, string jsonBody)
+        {
+            _ = ApplyTemplateFromHubPayloadAwaitableAsync(state, idHint, jsonBody);
+        }
+
+        public static async System.Threading.Tasks.Task<bool> ApplyTemplateFromHubPayloadAwaitableAsync(GlobalAppState state, string idHint, string jsonBody)
+        {
+            if (state == null) return false;
+            System.Threading.CancellationTokenSource myCts;
+            lock (ApplyCancelLock)
+            {
+                try { _inFlightApplyCts?.Cancel(); } catch { }
+                myCts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(15));
+                _inFlightApplyCts = myCts;
+            }
+
+            await ApplyQueueGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (myCts.IsCancellationRequested)
+                {
+                    LogTemplateApply($"Superseded before start: id={idHint}");
+                    return false;
+                }
+
+                LogTemplateApply($"Starting apply id={idHint}");
+                DesktopTemplateSpec chosen = null;
+                if (!string.IsNullOrWhiteSpace(jsonBody) && jsonBody.TrimStart().StartsWith("{"))
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(jsonBody);
+                        if (doc.RootElement.TryGetProperty("template", out var tplEl) && tplEl.ValueKind == JsonValueKind.Object)
+                            chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(tplEl.GetRawText(), JsonOpts);
+                        else
+                            chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(jsonBody, JsonOpts);
+                    }
+                    catch (Exception ex) { LogTemplateApply("JSON parse error: " + ex.Message); }
+                }
+                if (chosen == null && !string.IsNullOrWhiteSpace(idHint))
+                {
+                    foreach (var bt in GetBuiltInTemplates())
+                    {
+                        if (string.Equals(bt.Id, idHint, StringComparison.OrdinalIgnoreCase))
+                        {
+                            chosen = bt;
+                            break;
+                        }
+                    }
+                }
+                if (chosen == null && !string.IsNullOrWhiteSpace(idHint))
+                {
+                    return await FetchFromHubAndApplyAsync(state, idHint, myCts.Token).ConfigureAwait(false);
+                }
+                if (chosen == null)
+                {
+                    LogTemplateApply($"No matching template found for id={idHint}");
+                    return false;
+                }
+                if (string.IsNullOrWhiteSpace(chosen.Id)) chosen.Id = SanitizeSlug(chosen.Name);
+                return await ResolveRemoteWallpaperAndApplyAsync(state, chosen, myCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                LogTemplateApply($"Canceled/Timed out apply id={idHint}");
+                return false;
+            }
+            catch (Exception ex)
+            {
+                LogTemplateApply($"Failed apply id={idHint}: {ex.Message}");
+                ConfigManager.LogCrash("DesktopTemplateService.ApplyTemplateFromHubPayloadAwaitableAsync", ex);
+                return false;
+            }
+            finally
+            {
+                ApplyQueueGate.Release();
+                lock (ApplyCancelLock)
+                {
+                    if (ReferenceEquals(_inFlightApplyCts, myCts)) _inFlightApplyCts = null;
+                }
+                try { myCts.Dispose(); } catch { }
+            }
+        }
+
+        private static async System.Threading.Tasks.Task<bool> FetchFromHubAndApplyAsync(GlobalAppState state, string tplId, System.Threading.CancellationToken ct)
         {
             DesktopTemplateSpec chosen = null;
             string hubBase = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
@@ -557,23 +611,20 @@ namespace OpenPixel.Services
             {
                 try
                 {
-                    using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-                    string json = await http.GetStringAsync($"{b}/templates/{Uri.EscapeDataString(tplId)}.meniqtemplate").ConfigureAwait(false);
+                    using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+                    string json = await http.GetStringAsync($"{b}/templates/{Uri.EscapeDataString(tplId)}.meniqtemplate", ct).ConfigureAwait(false);
                     chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(json, JsonOpts);
                     if (chosen != null) { state.Settings.MeniqHubUrl = b; break; }
                 }
                 catch { }
             }
-            if (chosen != null)
-            {
-                if (string.IsNullOrWhiteSpace(chosen.Id)) chosen.Id = SanitizeSlug(chosen.Name);
-                await ResolveRemoteWallpaperAndApplyAsync(state, chosen).ConfigureAwait(false);
-            }
+            if (chosen == null) return false;
+            if (string.IsNullOrWhiteSpace(chosen.Id)) chosen.Id = SanitizeSlug(chosen.Name);
+            return await ResolveRemoteWallpaperAndApplyAsync(state, chosen, ct).ConfigureAwait(false);
         }
 
-        private static async System.Threading.Tasks.Task ResolveRemoteWallpaperAndApplyAsync(GlobalAppState state, DesktopTemplateSpec chosen)
+        private static async System.Threading.Tasks.Task<bool> ResolveRemoteWallpaperAndApplyAsync(GlobalAppState state, DesktopTemplateSpec chosen, System.Threading.CancellationToken ct = default)
         {
-            string safeDir = Path.Combine(ConfigManager.GetTemplatesDirectory(state.Settings), SanitizeSlug(chosen.Id));
             string hubRoot = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
             if (chosen.Wallpaper != null && chosen.Wallpaper.ProceduralTheme <= 0 && !string.IsNullOrWhiteSpace(chosen.Wallpaper.CustomWallpaperPath))
             {
@@ -583,45 +634,41 @@ namespace OpenPixel.Services
                     : (wpRef.StartsWith("/", StringComparison.Ordinal) ? hubRoot + wpRef : "");
                 if (!string.IsNullOrWhiteSpace(resolvedUrl))
                 {
-                    try
+                    string[] wpUrls = resolvedUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase)
+                        ? new[] { resolvedUrl, resolvedUrl.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase) }
+                        : new[] { resolvedUrl };
+                    byte[] downloadedBytes = null;
+                    foreach (string wu in wpUrls)
                     {
-                        Directory.CreateDirectory(safeDir);
-                        string ext = Path.GetExtension(new Uri(resolvedUrl).AbsolutePath);
-                        if (string.IsNullOrWhiteSpace(ext) || ext.Length > 5) ext = ".jpg";
-                        string rawLocalWp = Path.Combine(safeDir, SanitizeSlug(chosen.Id) + ext);
-                        if (!File.Exists(rawLocalWp))
+                        try
                         {
-                            string[] wpUrls = resolvedUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase)
-                                ? new[] { resolvedUrl, resolvedUrl.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase) }
-                                : new[] { resolvedUrl };
-                            foreach (string wu in wpUrls)
+                            using var wpHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(14) };
+                            wpHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "meniq/1.0");
+                            byte[] imgBytes = await wpHttp.GetByteArrayAsync(wu, ct).ConfigureAwait(false);
+                            if (imgBytes != null && imgBytes.Length > 1024)
                             {
-                                try
-                                {
-                                    using var wpHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(18) };
-                                    wpHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "meniq/1.0");
-                                    byte[] imgBytes = await wpHttp.GetByteArrayAsync(wu).ConfigureAwait(false);
-                                    if (imgBytes != null && imgBytes.Length > 1024)
-                                    {
-                                        File.WriteAllBytes(rawLocalWp, imgBytes);
-                                        break;
-                                    }
-                                }
-                                catch { }
+                                downloadedBytes = imgBytes;
+                                LogTemplateApply($"Downloaded {imgBytes.Length} bytes from {wu}");
+                                break;
                             }
                         }
-                        if (File.Exists(rawLocalWp))
+                        catch (Exception ex) { LogTemplateApply($"Download attempt failed ({wu}): {ex.Message}"); }
+                    }
+                    if (downloadedBytes != null)
+                    {
+                        string tempWall = WallpaperService.SaveAsRotatingTempWallpaperJpg(downloadedBytes, chosen.Id);
+                        if (!string.IsNullOrEmpty(tempWall))
                         {
-                            chosen.Wallpaper.CustomWallpaperPath = WallpaperService.EnsureNativeWallpaperFormat(rawLocalWp, safeDir);
+                            chosen.Wallpaper.CustomWallpaperPath = tempWall;
+                            LogTemplateApply($"Prepared unique rotating temp wallpaper: {tempWall}");
                         }
                     }
-                    catch { }
                 }
             }
-            string savedFile = Path.Combine(safeDir, SanitizeSlug(chosen.Name) + ".meniqtemplate");
-            try { File.WriteAllText(savedFile, JsonSerializer.Serialize(chosen, JsonOpts), Encoding.UTF8); } catch { }
             ApplyTemplate(state, chosen, recordUndo: true);
             MeniqLinkProtocol.BroadcastSnapshot(state, "template");
+            LogTemplateApply($"Completed apply id={chosen.Id}");
+            return true;
         }
 
         public static bool UndoLastTemplate(GlobalAppState state)
