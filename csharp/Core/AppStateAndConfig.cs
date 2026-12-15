@@ -30,6 +30,9 @@ namespace OpenPixel.Core
         public string Label { get; set; } = "";
         public double NormW { get; set; } = 0.0;
         public double NormH { get; set; } = 0.0;
+        public string SizeClass { get; set; } = "medium";
+        public List<int> StackTypes { get; set; } = new();
+        public int ActiveStackIndex { get; set; } = 0;
     }
 
     public sealed class AppAudioSession
@@ -162,6 +165,19 @@ namespace OpenPixel.Core
         public int WeatherLowC { get; set; } = 14;
         public string WorldClockCity { get; set; } = "Tokyo";
         public int WorldClockOffsetHours { get; set; } = 9;
+        public List<CountdownEventRecord> CustomCountdowns { get; set; } = new()
+        {
+            new CountdownEventRecord { Id = "weekend", Title = "Weekend", TargetIso = "", ColorHex = "#30D158" },
+            new CountdownEventRecord { Id = "launch", Title = "Next Milestone", TargetIso = "", ColorHex = "#0A84FF" }
+        };
+        public List<WorldClockZoneRecord> IosWorldClockZones { get; set; } = new()
+        {
+            new WorldClockZoneRecord { Code = "DEL", City = "New Delhi", TimeZoneId = "India Standard Time", FallbackOffsetHours = 5.5 },
+            new WorldClockZoneRecord { Code = "LON", City = "London", TimeZoneId = "GMT Standard Time", FallbackOffsetHours = 0.0 },
+            new WorldClockZoneRecord { Code = "NYC", City = "New York", TimeZoneId = "Eastern Standard Time", FallbackOffsetHours = -5.0 },
+            new WorldClockZoneRecord { Code = "TYO", City = "Tokyo", TimeZoneId = "Tokyo Standard Time", FallbackOffsetHours = 9.0 }
+        };
+        public List<int> DefaultSmartStackTypes { get; set; } = new() { 26, 27, 28, 29 };
         public bool LockDesktopWidgets { get; set; } = false;
         public int DayClockScalePercent { get; set; } = 100;
         public int DayClockAccentColorArgb { get; set; } = Color.White.ToArgb();
@@ -776,6 +792,17 @@ namespace OpenPixel.Core
         public string PcCertFingerprint = "";
         public string ActivePairingCode = "";
         public long PairingCodeExpireMs = 0;
+
+        // iOS Widget Live Telemetry (Synced iPhone Battery, BT Accessories, Extended Weather)
+        public int PhoneBatteryPercent = -1;
+        public bool PhoneBatteryCharging = false;
+        public string PhoneDeviceName = "iPhone";
+        public long PhoneBatteryUpdatedMs = 0;
+        public readonly WeatherHourlySlot[] WeatherHourly = new WeatherHourlySlot[5];
+        public int WeatherUvIndex = 0;
+        public bool WeatherIsNight = false;
+        public readonly List<BluetoothBatteryDevice> BluetoothBatteries = new();
+        public long LastBluetoothBatteryScanMs = 0;
     }
 
     public sealed class NetworkAdapterOption

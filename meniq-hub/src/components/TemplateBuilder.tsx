@@ -118,6 +118,17 @@ export const TemplateBuilder: React.FC<{ onPublished?: () => void }> = ({ onPubl
   };
 
   const handleAddWidget = (kind: WidgetKindId) => {
+    const iosArchetype: Partial<Record<WidgetKindId, string>> = {
+      24: 'ios-battery-rings',
+      25: 'ios-smart-stack',
+      26: 'ios-weather-sky',
+      27: 'ios-activity-rings',
+      28: 'ios-calendar-countdown',
+      29: 'ios-world-clock',
+      30: 'ios-photos-memory',
+      31: 'ios-now-playing',
+    };
+    const isSmallDefault = kind === 24 || kind === 27 || kind === 28 || kind === 30;
     const next: TemplateWidgetSpec = {
       Type: kind,
       NormX: Number((0.06 + (widgets.length % 4) * 0.18).toFixed(2)),
@@ -126,8 +137,11 @@ export const TemplateBuilder: React.FC<{ onPublished?: () => void }> = ({ onPubl
       StyleMode: surfaceMode === 'light' ? 2 : 0,
       OpacityPercent: 95,
       GlassBlurOverride: -1,
-      CornerRadiusDip: 20,
+      CornerRadiusDip: kind >= 24 ? 26 : 20,
       CustomAccentArgb: 0,
+      Archetype: iosArchetype[kind] || '',
+      SizeClass: kind >= 24 ? (isSmallDefault ? 'small' : 'medium') : undefined,
+      StackTypes: kind === 25 ? [26, 27, 28, 29] : undefined,
     };
     setWidgets((prev) => [...prev, next]);
     setSelectedIdx(widgets.length);
@@ -339,6 +353,31 @@ export const TemplateBuilder: React.FC<{ onPublished?: () => void }> = ({ onPubl
               </div>
             ))}
           </div>
+          {selectedIdx !== null && widgets[selectedIdx] && widgets[selectedIdx].Type >= 24 && (
+            <div className="mt-2.5 flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-2.5 py-2 text-xs">
+              <span className="text-zinc-300">iOS Size</span>
+              <div className="flex gap-1.5">
+                {(['small', 'medium'] as const).map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() =>
+                      setWidgets((prev) =>
+                        prev.map((item, i) => (i === selectedIdx ? { ...item, SizeClass: sz } : item)),
+                      )
+                    }
+                    className={`rounded-lg px-2 py-0.5 text-[11px] font-medium capitalize ${
+                      (widgets[selectedIdx].SizeClass || 'medium') === sz
+                        ? 'bg-[#2BE4EA] text-[#06070A]'
+                        : 'bg-white/10 text-zinc-300'
+                    }`}
+                  >
+                    {sz === 'small' ? '2x2 Small' : '4x2 Medium'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="space-y-2 border-t border-white/10 pt-3">

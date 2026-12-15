@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#EDBB00",
-      "Label": "MÉS QUE UN CLUB"
+      "Label": "MÉS QUE UN CLUB",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 14,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#004D98",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

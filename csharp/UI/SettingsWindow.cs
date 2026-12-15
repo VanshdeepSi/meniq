@@ -89,6 +89,7 @@ namespace OpenPixel.UI
         private bool _draggingTitlebar = false;
         private int _dragOffX, _dragOffY;
         private long _lastDiscordJoinMs = 0;
+        private string _iosGallerySize = "medium";
 
         private readonly System.Windows.Forms.Timer _saveTimer = new() { Interval = 350 };
         private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 16 };
@@ -2178,6 +2179,9 @@ namespace OpenPixel.UI
 
                         RenderIslandWidgetCardsGrid(paneX, ref py, paneW, s, contentTheme);
 
+                        py += 12.0f;
+                        RenderIosWidgetGallerySection(paneX, ref py, paneW, s, contentTheme);
+
                         py += 14.0f;
                         Section("WIDGET STYLE", paneX, ref py, contentTheme);
                         int dcScale = Math.Clamp(s.DayClockScalePercent, 50, 200);
@@ -3399,6 +3403,133 @@ namespace OpenPixel.UI
 
             int totalRows = (cards.Length + 1) / 2;
             y += totalRows * (cardH + gap) + 10.0f;
+        }
+
+        private void RenderIosWidgetGallerySection(float x, ref float y, float w, AppSettings s, ThemeSpec theme)
+        {
+            Section("iOS WIDGET GALLERY", x, ref y, theme);
+
+            // Size toggle pills + Create Smart Stack CTA
+            float pillY = y;
+            var smBtn = new RectangleF(x, pillY, 96, 26);
+            var mdBtn = new RectangleF(x + 102, pillY, 108, 26);
+            bool isSm = _iosGallerySize == "small";
+            _renderer.FillRoundedRect(smBtn, 13, isSm ? theme.Accent : Color.FromArgb(255, 22, 23, 27));
+            _renderer.DrawTextStr("Small (2x2)", smBtn, 9.2f, true, isSm ? ThemeSpec.AdaptiveInkForBackground(theme.Accent) : theme.TextPrimary, hAlign: StringAlignment.Center);
+            _renderer.FillRoundedRect(mdBtn, 13, !isSm ? theme.Accent : Color.FromArgb(255, 22, 23, 27));
+            _renderer.DrawTextStr("Medium (4x2)", mdBtn, 9.2f, true, !isSm ? ThemeSpec.AdaptiveInkForBackground(theme.Accent) : theme.TextPrimary, hAlign: StringAlignment.Center);
+            if (ControlVisible(smBtn)) _renderer.AddHitRegion("ios-sz-sm", smBtn, () => { _iosGallerySize = "small"; Invalidate(); });
+            if (ControlVisible(mdBtn)) _renderer.AddHitRegion("ios-sz-md", mdBtn, () => { _iosGallerySize = "medium"; Invalidate(); });
+
+            AccentButton("+ Create Smart Stack", x + w - 156, pillY, 156, theme, () =>
+            {
+                AuxiliaryWindows.PinOrToggleIosWidget(_state, WidgetType.IosSmartStack, _iosGallerySize,
+                    new List<int>(s.DefaultSmartStackTypes ?? new List<int> { 26, 27, 28, 29 }));
+                NotifyChanged();
+            });
+            y += 34.0f;
+
+            (WidgetType Type, string Title, string Sub, Color Accent)[] iosCards =
+            {
+                (WidgetType.IosBatteryRings, "Batteries Rings", "PC, synced iPhone & Bluetooth gear", Color.FromArgb(255, 48, 209, 88)),
+                (WidgetType.IosSmartStack, "Smart Stack", "Scrollable stack with side dots", Color.FromArgb(255, 10, 132, 255)),
+                (WidgetType.IosWeatherSky, "Weather Sky", "Live sky gradient, UV & 5h strip", Color.FromArgb(255, 90, 200, 250)),
+                (WidgetType.IosActivityRings, "Activity Rings", "Coral CPU, Lime RAM, Cyan GPU/Net", Color.FromArgb(255, 255, 45, 85)),
+                (WidgetType.IosCalendarCountdown, "Calendar & Tasks", "Date grid, countdown & checklist", Color.FromArgb(255, 255, 59, 48)),
+                (WidgetType.IosWorldClock, "World Clock", "Live dials with day/night faces", Color.FromArgb(255, 255, 159, 10)),
+                (WidgetType.IosPhotosMemory, "Photos Memory", "Edge-to-edge cycling squircle frame", Color.FromArgb(255, 191, 90, 242)),
+                (WidgetType.IosNowPlaying, "StandBy Music", "Album wash, equalizer & scrubber", Color.FromArgb(255, 255, 55, 95))
+            };
+
+            const float gap = 10.0f;
+            float cardW = (w - gap) * 0.5f;
+            float cardH = 66.0f + (UiScale - 1.0f) * 20.0f;
+            for (int i = 0; i < iosCards.Length; ++i)
+            {
+                int col = i % 2, row = i / 2;
+                float cx = x + col * (cardW + gap);
+                float cy = y + row * (cardH + gap);
+                var rc = new RectangleF(cx, cy, cardW, cardH);
+                var item = iosCards[i];
+                bool pinned = AuxiliaryWindows.IsDesktopWidgetPinned(_state, item.Type);
+                float hov = GetHover($"iosgal-{i}", _renderer.IsHovered(rc, _mouseX, _mouseY));
+
+                _renderer.FillRoundedRect(rc, 14, Color.FromArgb(255, 15, 16, 20));
+                _renderer.DrawRoundedRect(rc, 14, pinned ? item.Accent : Mix(Color.FromArgb(255, 40, 42, 48), Color.FromArgb(255, 86, 88, 98), hov), pinned ? 1.5f : 1.0f);
+
+                // Mini iOS Squircle preview badge on the left
+                var icoBox = new RectangleF(rc.X + 10, rc.Y + (rc.Height - 44) * 0.5f, 44, 44);
+                _renderer.FillRoundedRect(icoBox, 12, Color.FromArgb(46, item.Accent.R, item.Accent.G, item.Accent.B));
+                _renderer.DrawRoundedRect(icoBox, 12, Color.FromArgb(110, item.Accent.R, item.Accent.G, item.Accent.B), 1.0f);
+                string icoName = item.Type switch
+                {
+                    WidgetType.IosBatteryRings => "battery-charging",
+                    WidgetType.IosSmartStack => "layers",
+                    WidgetType.IosWeatherSky => "cloud-sun",
+                    WidgetType.IosActivityRings => "activity",
+                    WidgetType.IosCalendarCountdown => "calendar",
+                    WidgetType.IosWorldClock => "clock",
+                    WidgetType.IosPhotosMemory => "image",
+                    _ => "music"
+                };
+                _renderer.DrawLucideIcon(icoName, icoBox.X + 22, icoBox.Y + 22, 19.0f, item.Accent, 1.8f);
+
+                _renderer.DrawTextStr(item.Title, new RectangleF(icoBox.Right + 10, rc.Y + 12, rc.Width - 134, 18), 10.2f, true, theme.TextPrimary);
+                _renderer.DrawTextStr(item.Sub, new RectangleF(icoBox.Right + 10, rc.Y + 32, rc.Width - 134, 24), 8.2f, false, theme.TextMuted, noWrap: false);
+
+                var actBtn = new RectangleF(rc.Right - 64, rc.Y + (rc.Height - 24) * 0.5f, 54, 24);
+                _renderer.FillRoundedRect(actBtn, 12, pinned ? item.Accent : Color.FromArgb(255, 32, 34, 40));
+                _renderer.DrawTextStr(pinned ? "Pinned" : "+ Add", actBtn, 8.6f, true,
+                    pinned ? ThemeSpec.AdaptiveInkForBackground(item.Accent) : Color.White, hAlign: StringAlignment.Center);
+
+                if (ControlVisible(rc))
+                {
+                    WidgetType capType = item.Type;
+                    _renderer.AddHitRegion($"iosgal-{i}", rc, () =>
+                    {
+                        AuxiliaryWindows.PinOrToggleIosWidget(_state, capType, _iosGallerySize);
+                        NotifyChanged();
+                    });
+                }
+            }
+            y += ((iosCards.Length + 1) / 2) * (cardH + gap) + 8.0f;
+
+            // Quick City & Countdown config strip
+            var cfgBar = new RectangleF(x, y, w, 34.0f);
+            _renderer.DrawTextStr($"City: {(string.IsNullOrWhiteSpace(s.WeatherCity) ? "Local" : s.WeatherCity)} · Countdowns: {(s.CustomCountdowns?.Count ?? 0)}",
+                new RectangleF(x, y + 6, w - 216, 20), 9.4f, false, theme.TextMuted);
+            SmallButton("Weather City", x + w - 210, y + 3, 98, theme, () =>
+            {
+                string next = TextPromptForm.Ask("Weather City", "City name for Weather Sky (or Local for auto-IP):", s.WeatherCity);
+                if (!string.IsNullOrWhiteSpace(next))
+                {
+                    s.WeatherCity = next.Trim();
+                    WeatherService.EnsureFresh(_state, force: true);
+                    NotifyChanged();
+                }
+            });
+            SmallButton("+ Countdown", x + w - 104, y + 3, 104, theme, () =>
+            {
+                string title = TextPromptForm.Ask("Event Countdown", "Event title (e.g. Finals, Flight, Matchday):", "");
+                if (!string.IsNullOrWhiteSpace(title))
+                {
+                    string dtStr = TextPromptForm.Ask("Target Date", "Date (YYYY-MM-DD or YYYY-MM-DD HH:mm):", DateTime.Today.AddDays(7).ToString("yyyy-MM-dd"));
+                    if (DateTime.TryParse(dtStr, out var dt))
+                    {
+                        s.CustomCountdowns ??= new List<CountdownEventRecord>();
+                        s.CustomCountdowns.Insert(0, new CountdownEventRecord
+                        {
+                            Id = Guid.NewGuid().ToString("N").Substring(0, 6),
+                            Title = title.Trim(),
+                            TargetIso = dt.ToString("yyyy-MM-ddTHH:mm"),
+                            ColorHex = "#0A84FF"
+                        });
+                        AuxiliaryWindows.ForceRepaintAllWidgets(_state);
+                        NotifyChanged();
+                    }
+                }
+            });
+            y += 38.0f;
         }
 
         private void DrawThemePillRow((string Label, SurfaceTheme Theme)[] items, float x, float y, float w, SurfaceTheme active, ThemeSpec theme, Action<SurfaceTheme> onPick)

@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "Oswald",
       "AccentHex": "#F59E0B",
-      "Label": "FOURTH QUARTER · 24"
+      "Label": "FOURTH QUARTER · 24",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 8,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#F59E0B",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

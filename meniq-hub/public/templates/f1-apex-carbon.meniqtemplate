@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#EF4444",
-      "Label": "SECTOR 02 · APEX"
+      "Label": "SECTOR 02 · APEX",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 9,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#FBBF24",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

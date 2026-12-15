@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "Oswald",
       "AccentHex": "#EDBB00",
-      "Label": "LAMINE · 19"
+      "Label": "LAMINE · 19",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 12,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#A50044",
-      "Label": "BARÇA · CAMPIONS"
+      "Label": "BARÇA · CAMPIONS",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

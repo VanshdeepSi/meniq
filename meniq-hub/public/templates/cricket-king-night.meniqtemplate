@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#2BE4EA",
-      "Label": "OVAL · NIGHT TEST"
+      "Label": "OVAL · NIGHT TEST",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 21,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#2BE4EA",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

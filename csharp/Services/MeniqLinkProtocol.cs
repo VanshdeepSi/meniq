@@ -330,10 +330,11 @@ namespace OpenPixel.Services
             bool isDnd = path.Equals("/api/system/dnd", StringComparison.OrdinalIgnoreCase);
             bool isMediaRemote = path.Equals("/api/media/remote", StringComparison.OrdinalIgnoreCase);
             bool isWinAct = path.Equals("/api/window/action", StringComparison.OrdinalIgnoreCase);
+            bool isPhoneBat = path.Equals("/api/phone-battery", StringComparison.OrdinalIgnoreCase);
 
             if (!isClipboard && !isShelfDl && !isShelfList && !isAudioSel && !isMixerSet && !isTplApply && !isTplUndo &&
                 !isShot && !isDisconnect && !isShelfMutate && !isPowerAct && !isPowerTimer && !isBrightness &&
-                !isDnd && !isMediaRemote && !isWinAct)
+                !isDnd && !isMediaRemote && !isWinAct && !isPhoneBat)
                 return false;
 
             bool isLoopbackHost = remoteIp == "127.0.0.1" || remoteIp == "::1" || remoteIp == "::ffff:127.0.0.1";
@@ -345,6 +346,32 @@ namespace OpenPixel.Services
             }
 
             if (state.FirewallBlockedPort != 0) state.FirewallBlockedPort = 0;
+
+            if (isPhoneBat)
+            {
+                int level = ExtractJsonInt(qParams, bodyUtf8, "level");
+                if (level < 0) level = ExtractJsonInt(qParams, bodyUtf8, "battery");
+                string chgStr = ExtractJsonString(qParams, bodyUtf8, "charging");
+                string dev = ExtractJsonString(qParams, bodyUtf8, "device");
+                bool charging = chgStr == "1" || chgStr.Equals("true", StringComparison.OrdinalIgnoreCase);
+                if (level >= 0 && level <= 100)
+                {
+                    lock (state.SyncRoot)
+                    {
+                        state.PhoneBatteryPercent = level;
+                        state.PhoneBatteryCharging = charging;
+                        if (!string.IsNullOrWhiteSpace(dev)) state.PhoneDeviceName = dev.Trim();
+                        state.PhoneBatteryUpdatedMs = ConfigManager.GetTickMs();
+                    }
+                    IslandMainForm.InvokeOnUiThread(() => UI.AuxiliaryWindows.ForceRepaintAllWidgets(state));
+                    resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes("{\"ok\":true}"), "Cache-Control: no-store\r\n");
+                }
+                else
+                {
+                    resp = ("400 Bad Request", "application/json", Encoding.UTF8.GetBytes("{\"ok\":false}"), "Cache-Control: no-store\r\n");
+                }
+                return true;
+            }
 
             if (isShot)
             {
@@ -1246,6 +1273,23 @@ namespace OpenPixel.Services
                     string txt = clipTxt.GetString() ?? "";
                     bool autoPaste = doc.RootElement.TryGetProperty("autoPaste", out var apEl) && apEl.ValueKind == JsonValueKind.True;
                     if (!string.IsNullOrWhiteSpace(txt)) ApplyPhoneClipboardToPc(state, txt, autoPaste);
+                }
+                else if (type == "phone_battery")
+                {
+                    int level = doc.RootElement.TryGetProperty("level", out var lvEl) && lvEl.TryGetInt32(out int lv) ? lv : -1;
+                    bool charging = doc.RootElement.TryGetProperty("charging", out var chEl) && chEl.ValueKind == JsonValueKind.True;
+                    string dev = doc.RootElement.TryGetProperty("device", out var dvEl) ? (dvEl.GetString() ?? "") : "";
+                    if (level >= 0 && level <= 100)
+                    {
+                        lock (state.SyncRoot)
+                        {
+                            state.PhoneBatteryPercent = level;
+                            state.PhoneBatteryCharging = charging;
+                            if (!string.IsNullOrWhiteSpace(dev)) state.PhoneDeviceName = dev.Trim();
+                            state.PhoneBatteryUpdatedMs = ConfigManager.GetTickMs();
+                        }
+                        IslandMainForm.InvokeOnUiThread(() => UI.AuxiliaryWindows.ForceRepaintAllWidgets(state));
+                    }
                 }
                 else if (type == "request_sync")
                 {

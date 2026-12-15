@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "Space Grotesk",
       "AccentHex": "#10B981",
-      "Label": "JOGA BONITO · 10"
+      "Label": "JOGA BONITO · 10",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 21,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#FACC15",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

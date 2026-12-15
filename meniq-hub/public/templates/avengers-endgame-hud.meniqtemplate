@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#38BDF8",
-      "Label": "MARK LXXXV · HUD"
+      "Label": "MARK LXXXV · HUD",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 12,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#EF4444",
-      "Label": "ASGARD · STORM"
+      "Label": "ASGARD · STORM",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

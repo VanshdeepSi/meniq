@@ -11,7 +11,7 @@ export type HubCategory =
   | 'Template Builder'
   | 'How to Install';
 
-export type WidgetKindId = 0 | 3 | 4 | 8 | 9 | 12 | 14 | 20 | 21 | 22 | 23;
+export type WidgetKindId = 0 | 3 | 4 | 8 | 9 | 12 | 14 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31;
 
 export type ClockArchetype =
   | 'giant-hero-serif'
@@ -50,6 +50,8 @@ export interface TemplateWidgetSpec {
   FontFamily?: string;
   AccentHex?: string;
   Label?: string;
+  SizeClass?: 'small' | 'medium' | 'large';
+  StackTypes?: number[];
 }
 
 export interface TemplateWallpaperSpec {
@@ -147,6 +149,14 @@ export const WIDGET_LABELS: Record<WidgetKindId, string> = {
   21: 'Vinyl Turntable',
   22: 'Album Cover Card',
   23: 'Lyrics Studio Card',
+  24: 'iOS Batteries Rings',
+  25: 'iOS Smart Stack',
+  26: 'iOS Weather Sky',
+  27: 'iOS Activity Rings',
+  28: 'iOS Calendar & Tasks',
+  29: 'iOS World Clock',
+  30: 'iOS Photos Memory',
+  31: 'iOS StandBy Music',
 };
 
 export function hexToArgbInt32(hex: string): number {

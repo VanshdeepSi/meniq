@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "Cinzel",
       "AccentHex": "#EF4444",
-      "Label": "TSUSHIMA · MOON"
+      "Label": "TSUSHIMA · MOON",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 12,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#EF4444",
-      "Label": "FULL SILVER MOON"
+      "Label": "FULL SILVER MOON",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

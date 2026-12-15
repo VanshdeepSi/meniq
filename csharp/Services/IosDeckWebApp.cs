@@ -1694,6 +1694,7 @@ function connectWs() {
       retryDelayMs = 0;
       updateConnPill();
       try { sock.send(JSON.stringify({ type: 'ping', ts: Date.now() })); } catch {}
+      pushPhoneBattery(sock);
     };
     sock.onmessage = ev => {
       if (ws !== sock) return;
@@ -1734,6 +1735,31 @@ function connectWs() {
     }
   });
 });
+
+let batMonitorAttached = false;
+function pushPhoneBattery(targetWs) {
+  if (!navigator.getBattery) return;
+  navigator.getBattery().then(b => {
+    const emit = () => {
+      const s = targetWs && targetWs.readyState === WebSocket.OPEN ? targetWs : ws;
+      if (!s || s.readyState !== WebSocket.OPEN) return;
+      try {
+        s.send(JSON.stringify({
+          type: 'phone_battery',
+          level: Math.round((b.level || 0) * 100),
+          charging: !!b.charging,
+          device: /iPhone|iPad/i.test(navigator.userAgent || '') ? 'iPhone' : 'Mobile'
+        }));
+      } catch {}
+    };
+    emit();
+    if (!batMonitorAttached) {
+      batMonitorAttached = true;
+      try { b.addEventListener('levelchange', emit); } catch {}
+      try { b.addEventListener('chargingchange', emit); } catch {}
+    }
+  }).catch(() => {});
+}
 
 updatePrefPills();
 if (!authFailed) {

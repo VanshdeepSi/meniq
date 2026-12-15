@@ -57,7 +57,9 @@
             "Align": "left",
             "FontFamily": "Oswald",
             "AccentHex": "#FACC15",
-            "Label": "NO. 10 · CAMPEÓN"
+            "Label": "NO. 10 · CAMPEÓN",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 21,
@@ -75,7 +77,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#38BDF8",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -152,7 +156,9 @@
             "Align": "left",
             "FontFamily": "Oswald",
             "AccentHex": "#EDBB00",
-            "Label": "LAMINE · 19"
+            "Label": "LAMINE · 19",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 12,
@@ -170,7 +176,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#A50044",
-            "Label": "BARÇA · CAMPIONS"
+            "Label": "BARÇA · CAMPIONS",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -247,7 +255,9 @@
             "Align": "left",
             "FontFamily": "Space Grotesk",
             "AccentHex": "#38BDF8",
-            "Label": "KDB · 17"
+            "Label": "KDB · 17",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 9,
@@ -265,7 +275,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#38BDF8",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -342,7 +354,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#EDBB00",
-            "Label": "MÉS QUE UN CLUB"
+            "Label": "MÉS QUE UN CLUB",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 14,
@@ -360,7 +374,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#004D98",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -437,7 +453,9 @@
             "Align": "right",
             "FontFamily": "Cinzel",
             "AccentHex": "#D4AF37",
-            "Label": "CR7 · NOCTURNE"
+            "Label": "CR7 · NOCTURNE",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 9,
@@ -455,7 +473,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#D4AF37",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -532,7 +552,9 @@
             "Align": "left",
             "FontFamily": "Space Grotesk",
             "AccentHex": "#10B981",
-            "Label": "JOGA BONITO · 10"
+            "Label": "JOGA BONITO · 10",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 21,
@@ -550,7 +572,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#FACC15",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -627,7 +651,9 @@
             "Align": "left",
             "FontFamily": "Oswald",
             "AccentHex": "#F43F5E",
-            "Label": "MANHATTAN · 02"
+            "Label": "MANHATTAN · 02",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 21,
@@ -645,7 +671,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#22D3EE",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -722,7 +750,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#38BDF8",
-            "Label": "MARK LXXXV · HUD"
+            "Label": "MARK LXXXV · HUD",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 12,
@@ -740,7 +770,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#EF4444",
-            "Label": "ASGARD · STORM"
+            "Label": "ASGARD · STORM",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -817,7 +849,9 @@
             "Align": "left",
             "FontFamily": "Cinzel",
             "AccentHex": "#F59E0B",
-            "Label": "GOTHAM · 02:42"
+            "Label": "GOTHAM · 02:42",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 8,
@@ -835,7 +869,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#F59E0B",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -912,7 +948,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#F43F5E",
-            "Label": "WEISSACH · GT3 RS"
+            "Label": "WEISSACH · GT3 RS",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 20,
@@ -930,7 +968,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#F43F5E",
-            "Label": "WET PADDOCK"
+            "Label": "WET PADDOCK",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -1007,7 +1047,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#38BDF8",
-            "Label": "INDIA · NO. 18"
+            "Label": "INDIA · NO. 18",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 12,
@@ -1025,7 +1067,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#FACC15",
-            "Label": "TEST · DAY NIGHT"
+            "Label": "TEST · DAY NIGHT",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -1102,7 +1146,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#2BE4EA",
-            "Label": "OVAL · NIGHT TEST"
+            "Label": "OVAL · NIGHT TEST",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 21,
@@ -1120,7 +1166,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#2BE4EA",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -1197,7 +1245,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#EF4444",
-            "Label": "SECTOR 02 · APEX"
+            "Label": "SECTOR 02 · APEX",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 9,
@@ -1215,7 +1265,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#FBBF24",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -1292,7 +1344,9 @@
             "Align": "left",
             "FontFamily": "Oswald",
             "AccentHex": "#F59E0B",
-            "Label": "FOURTH QUARTER · 24"
+            "Label": "FOURTH QUARTER · 24",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 8,
@@ -1310,7 +1364,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#F59E0B",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -1387,7 +1443,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#F59E0B",
-            "Label": "ENDURANCE · ORBIT"
+            "Label": "ENDURANCE · ORBIT",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 12,
@@ -1405,7 +1463,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#60A5FA",
-            "Label": "MILLER TIDAL PHASE"
+            "Label": "MILLER TIDAL PHASE",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -1482,7 +1542,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#FBBF24",
-            "Label": "CASSINI · SATURN"
+            "Label": "CASSINI · SATURN",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 12,
@@ -1500,7 +1562,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#FBBF24",
-            "Label": "ENCELADUS EPOCH"
+            "Label": "ENCELADUS EPOCH",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -1577,7 +1641,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#FB923C",
-            "Label": "HORIZON · 0.04C"
+            "Label": "HORIZON · 0.04C",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 12,
@@ -1595,7 +1661,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#FB923C",
-            "Label": "ACCRETION SYNC"
+            "Label": "ACCRETION SYNC",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -1672,7 +1740,9 @@
             "Align": "left",
             "FontFamily": "Georgia",
             "AccentHex": "#F59E0B",
-            "Label": "CARINA · NIRCAM"
+            "Label": "CARINA · NIRCAM",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 21,
@@ -1690,7 +1760,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#38BDF8",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -1767,7 +1839,9 @@
             "Align": "center",
             "FontFamily": "Georgia",
             "AccentHex": "#FDE68A",
-            "Label": "AGRA · BLUE HOUR"
+            "Label": "AGRA · BLUE HOUR",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 3,
@@ -1785,7 +1859,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#60A5FA",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -1862,7 +1938,9 @@
             "Align": "left",
             "FontFamily": "Cinzel",
             "AccentHex": "#FBBF24",
-            "Label": "AMRITSAR · SAROVAR"
+            "Label": "AMRITSAR · SAROVAR",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 8,
@@ -1880,7 +1958,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#FBBF24",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -1957,7 +2037,9 @@
             "Align": "left",
             "FontFamily": "Space Grotesk",
             "AccentHex": "#F43F5E",
-            "Label": "KYOTO · DUSK"
+            "Label": "KYOTO · DUSK",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 21,
@@ -1975,7 +2057,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#FB923C",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -2052,7 +2136,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#2BE4EA",
-            "Label": "SHINJUKU · 2077"
+            "Label": "SHINJUKU · 2077",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 9,
@@ -2070,7 +2156,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#F43F5E",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -2147,7 +2235,9 @@
             "Align": "left",
             "FontFamily": "Cinzel",
             "AccentHex": "#EF4444",
-            "Label": "TSUSHIMA · MOON"
+            "Label": "TSUSHIMA · MOON",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 12,
@@ -2165,7 +2255,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#EF4444",
-            "Label": "FULL SILVER MOON"
+            "Label": "FULL SILVER MOON",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -2242,7 +2334,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#FB7185",
-            "Label": "DOLOMITES · 2840M"
+            "Label": "DOLOMITES · 2840M",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 8,
@@ -2260,7 +2354,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#FB7185",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -2337,25 +2433,49 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#34D399",
-            "Label": "KIRKJUFELL · KP5"
+            "Label": "KIRKJUFELL · KP5",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
-            "Type": 12,
-            "NormX": 0.73,
-            "NormY": 0.69,
+            "Type": 26,
+            "NormX": 0.72,
+            "NormY": 0.1,
             "NormW": 0,
             "NormH": 0,
-            "ScalePercent": 94,
+            "ScalePercent": 100,
             "StyleMode": 0,
-            "OpacityPercent": 86,
+            "OpacityPercent": 94,
             "GlassBlurOverride": -1,
-            "CornerRadiusDip": 20,
+            "CornerRadiusDip": 26,
             "CustomAccentArgb": -13315175,
-            "Archetype": "astronomy-moon",
+            "Archetype": "ios-weather-sky",
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#34D399",
-            "Label": "AURORA FORECAST"
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
+          },
+          {
+            "Type": 24,
+            "NormX": 0.04,
+            "NormY": 0.7,
+            "NormW": 0,
+            "NormH": 0,
+            "ScalePercent": 100,
+            "StyleMode": 0,
+            "OpacityPercent": 92,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 26,
+            "CustomAccentArgb": -13315175,
+            "Archetype": "ios-battery-rings",
+            "Align": "left",
+            "FontFamily": "",
+            "AccentHex": "#34D399",
+            "Label": "",
+            "SizeClass": "small",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -2432,25 +2552,29 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#2563EB",
-            "Label": "SHIZUOKA · 3776M"
+            "Label": "SHIZUOKA · 3776M",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
-            "Type": 4,
-            "NormX": 0.73,
+            "Type": 28,
+            "NormX": 0.8,
             "NormY": 0.11,
             "NormW": 0,
             "NormH": 0,
-            "ScalePercent": 94,
+            "ScalePercent": 100,
             "StyleMode": 2,
-            "OpacityPercent": 86,
+            "OpacityPercent": 92,
             "GlassBlurOverride": -1,
-            "CornerRadiusDip": 20,
+            "CornerRadiusDip": 26,
             "CustomAccentArgb": -14326805,
-            "Archetype": "",
+            "Archetype": "ios-calendar-countdown",
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#2563EB",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "small",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -2527,25 +2651,54 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#818CF8",
-            "Label": "MENIQ · STUDIO"
+            "Label": "MENIQ · STUDIO",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
-            "Type": 21,
+            "Type": 25,
             "NormX": 0.04,
-            "NormY": 0.69,
+            "NormY": 0.68,
             "NormW": 0,
             "NormH": 0,
-            "ScalePercent": 95,
+            "ScalePercent": 100,
             "StyleMode": 0,
-            "OpacityPercent": 90,
+            "OpacityPercent": 94,
             "GlassBlurOverride": -1,
-            "CornerRadiusDip": 20,
+            "CornerRadiusDip": 26,
             "CustomAccentArgb": -13900566,
-            "Archetype": "vinyl-sleeve",
+            "Archetype": "ios-smart-stack",
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#2BE4EA",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": [
+              26,
+              27,
+              28,
+              29
+            ]
+          },
+          {
+            "Type": 31,
+            "NormX": 0.72,
+            "NormY": 0.68,
+            "NormW": 0,
+            "NormH": 0,
+            "ScalePercent": 100,
+            "StyleMode": 0,
+            "OpacityPercent": 94,
+            "GlassBlurOverride": -1,
+            "CornerRadiusDip": 26,
+            "CustomAccentArgb": -8286984,
+            "Archetype": "ios-now-playing",
+            "Align": "left",
+            "FontFamily": "",
+            "AccentHex": "#818CF8",
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {
@@ -2622,7 +2775,9 @@
             "Align": "left",
             "FontFamily": "Cinzel",
             "AccentHex": "#F59E0B",
-            "Label": "ABYSSAL · EMBER"
+            "Label": "ABYSSAL · EMBER",
+            "SizeClass": "medium",
+            "StackTypes": []
           },
           {
             "Type": 9,
@@ -2640,7 +2795,9 @@
             "Align": "left",
             "FontFamily": "",
             "AccentHex": "#F59E0B",
-            "Label": ""
+            "Label": "",
+            "SizeClass": "medium",
+            "StackTypes": []
           }
         ],
         "Lyrics": {

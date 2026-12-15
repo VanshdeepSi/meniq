@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#F59E0B",
-      "Label": "ENDURANCE · ORBIT"
+      "Label": "ENDURANCE · ORBIT",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 12,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#60A5FA",
-      "Label": "MILLER TIDAL PHASE"
+      "Label": "MILLER TIDAL PHASE",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "Cinzel",
       "AccentHex": "#FBBF24",
-      "Label": "AMRITSAR · SAROVAR"
+      "Label": "AMRITSAR · SAROVAR",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 8,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#FBBF24",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

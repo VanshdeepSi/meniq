@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "Space Grotesk",
       "AccentHex": "#38BDF8",
-      "Label": "KDB · 17"
+      "Label": "KDB · 17",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 9,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#38BDF8",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

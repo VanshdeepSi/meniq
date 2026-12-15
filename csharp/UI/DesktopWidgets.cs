@@ -55,8 +55,14 @@ namespace OpenPixel.UI
         public string CustomAlign { get; set; } = "left";
         public string CustomLabel { get; set; } = "";
         public string CustomAccentHex { get; set; } = "";
+        public string SizeClass { get; set; } = "medium";
+        public List<int> StackTypes { get; set; } = new();
+        public int ActiveStackIndex { get; set; } = 0;
         public int ExplicitBaseWidth { get; set; } = 0;
         public int ExplicitBaseHeight { get; set; } = 0;
+
+        private float _stackAnimOffset = 0.0f;
+        private System.Windows.Forms.Timer _stackAnimTimer;
 
         public void ApplyArchetypeMetadata(WidgetPinRecord rec)
         {
@@ -66,17 +72,32 @@ namespace OpenPixel.UI
             CustomAlign = string.IsNullOrWhiteSpace(rec.Align) ? "left" : rec.Align.Trim().ToLowerInvariant();
             CustomLabel = rec.Label ?? "";
             CustomAccentHex = rec.AccentHex ?? "";
+            SizeClass = string.IsNullOrWhiteSpace(rec.SizeClass) ? "medium" : rec.SizeClass.Trim().ToLowerInvariant();
+            if (rec.StackTypes != null && rec.StackTypes.Count > 0)
+            {
+                StackTypes = new List<int>(rec.StackTypes);
+                ActiveStackIndex = Math.Clamp(rec.ActiveStackIndex, 0, Math.Max(0, StackTypes.Count - 1));
+            }
+            else if (WidgetType == WidgetType.IosSmartStack && StackTypes.Count == 0)
+            {
+                StackTypes = new List<int>(_state?.Settings?.DefaultSmartStackTypes ?? new List<int> { 26, 27, 28, 29 });
+                ActiveStackIndex = 0;
+            }
 
             Rectangle wa = Screen.FromPoint(new Point(rec.X, rec.Y)).WorkingArea;
             if (wa.Width <= 0) wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
 
             if (rec.NormW > 0.01)
                 ExplicitBaseWidth = Math.Clamp((int)Math.Round(rec.NormW * wa.Width), 116, Math.Min(920, wa.Width - 20));
+            else if ((int)WidgetType >= 24)
+                ExplicitBaseWidth = SizeClass == "small" ? 176 : (SizeClass == "large" ? 364 : DefaultArchetypeWidth(Archetype) > 0 ? DefaultArchetypeWidth(Archetype) : 364);
             else
                 ExplicitBaseWidth = DefaultArchetypeWidth(Archetype);
 
             if (rec.NormH > 0.01)
                 ExplicitBaseHeight = Math.Clamp((int)Math.Round(rec.NormH * wa.Height), 52, Math.Min(640, wa.Height - 20));
+            else if ((int)WidgetType >= 24)
+                ExplicitBaseHeight = SizeClass == "large" ? 364 : (DefaultArchetypeHeight(Archetype) > 0 ? DefaultArchetypeHeight(Archetype) : 176);
             else
                 ExplicitBaseHeight = DefaultArchetypeHeight(Archetype);
         }
@@ -94,6 +115,14 @@ namespace OpenPixel.UI
             "astronomy-moon" => 250,
             "matchday-badge" => 240,
             "accent-stripe" => 240,
+            "ios-battery-rings" => 176,
+            "ios-activity-rings" => 176,
+            "ios-calendar-countdown" => 176,
+            "ios-photos-memory" => 176,
+            "ios-smart-stack" => 364,
+            "ios-weather-sky" => 364,
+            "ios-world-clock" => 364,
+            "ios-now-playing" => 364,
             _ => 0
         };
 
@@ -110,6 +139,8 @@ namespace OpenPixel.UI
             "astronomy-moon" => 104,
             "matchday-badge" => 96,
             "accent-stripe" => 96,
+            "ios-battery-rings" or "ios-smart-stack" or "ios-weather-sky" or "ios-activity-rings"
+                or "ios-calendar-countdown" or "ios-world-clock" or "ios-photos-memory" or "ios-now-playing" => 176,
             _ => 0
         };
 
@@ -180,14 +211,33 @@ namespace OpenPixel.UI
                 StyleMode = 3; // Float directly on wallpaper with zero box/clutter
             CustomAccent = Color.FromArgb(_state.Settings.DayClockAccentColorArgb);
             if (!previewOnly) UpdateStockWidget();
-            if (!previewOnly && (type == WidgetType.AnalogClock || type == WidgetType.VinylPlayer))
+            if (!previewOnly && (type == WidgetType.AnalogClock || type == WidgetType.VinylPlayer ||
+                type == WidgetType.IosWorldClock || type == WidgetType.IosNowPlaying || type == WidgetType.IosSmartStack))
             {
-                // Smooth 20fps sweeping second hand / spinning vinyl (vinyl only repaints while playing -> 0% idle CPU)
-                _analogSweepTimer = new System.Windows.Forms.Timer { Interval = 50 };
+                bool isAudioEqualizer = type == WidgetType.IosNowPlaying || type == WidgetType.VinylPlayer;
+                bool isClockSweep = type == WidgetType.AnalogClock || type == WidgetType.IosWorldClock || type == WidgetType.IosSmartStack;
+                _analogSweepTimer = new System.Windows.Forms.Timer { Interval = 65 };
                 _analogSweepTimer.Tick += (_, _) =>
                 {
                     if (IsDisposed || !Visible) return;
-                    if (type == WidgetType.VinylPlayer && !_state.Media.IsPlaying) return;
+                    bool onBat = PowerAndDisplayProfile.IsBatteryLowPowerActive(_state);
+                    int targetInt = onBat ? 1000 : 65;
+                    if (_analogSweepTimer.Interval != targetInt) _analogSweepTimer.Interval = targetInt;
+
+                    if (type == WidgetType.IosSmartStack)
+                    {
+                        int activeInner = (StackTypes.Count > 0 && ActiveStackIndex >= 0 && ActiveStackIndex < StackTypes.Count) ? StackTypes[ActiveStackIndex] : 26;
+                        bool innerNeedsTick = activeInner == (int)WidgetType.IosWorldClock || (activeInner == (int)WidgetType.IosNowPlaying && _state.Media.IsPlaying);
+                        if (!innerNeedsTick) return;
+                    }
+                    else if (isAudioEqualizer && !_state.Media.IsPlaying)
+                    {
+                        return;
+                    }
+                    else if (isClockSweep && onBat && DateTime.UtcNow.Millisecond < 900 && _analogSweepTimer.Interval < 500)
+                    {
+                        return;
+                    }
                     RenderNow();
                 };
                 _analogSweepTimer.Start();
@@ -218,6 +268,14 @@ namespace OpenPixel.UI
             WidgetType.CustomTile => 228,
             WidgetType.Clock => 214,
             WidgetType.WorldClock => 224,
+            WidgetType.IosBatteryRings => 176,
+            WidgetType.IosSmartStack => 364,
+            WidgetType.IosWeatherSky => 364,
+            WidgetType.IosActivityRings => 176,
+            WidgetType.IosCalendarCountdown => 176,
+            WidgetType.IosWorldClock => 364,
+            WidgetType.IosPhotosMemory => 176,
+            WidgetType.IosNowPlaying => 364,
             _ => 214
         };
 
@@ -245,6 +303,9 @@ namespace OpenPixel.UI
             WidgetType.CustomTile => 122,
             WidgetType.Clock => 116,
             WidgetType.WorldClock => 122,
+            WidgetType.IosBatteryRings or WidgetType.IosSmartStack or WidgetType.IosWeatherSky
+                or WidgetType.IosActivityRings or WidgetType.IosCalendarCountdown or WidgetType.IosWorldClock
+                or WidgetType.IosPhotosMemory or WidgetType.IosNowPlaying => 176,
             _ => 122
         };
 
@@ -631,7 +692,7 @@ namespace OpenPixel.UI
                     using GraphicsPath clipPath = RoundedPath(box, cardR);
                     Region prevClip = _renderer.G.Clip;
                     _renderer.G.SetClip(clipPath, CombineMode.Replace);
-                    if (WidgetType == WidgetType.NowPlaying && StyleMode == 0 &&
+                    if ((WidgetType == WidgetType.NowPlaying || WidgetType == WidgetType.IosNowPlaying) && StyleMode == 0 &&
                         _state.Settings.CardBackground == CardBackgroundMode.AlbumColours && _state.Media.HasSession)
                     {
                         float tSec = (float)(Environment.TickCount64 / 1000.0);
@@ -729,6 +790,14 @@ namespace OpenPixel.UI
                     case WidgetType.DailyQuote: DrawDailyQuote(ink, muted, accent); break;
                     case WidgetType.OnlineFriends: DrawOnlineFriends(ink, muted, faint, accent); break;
                     case WidgetType.CustomTile: DrawCustomTile(ink, muted, faint, accent); break;
+                    case WidgetType.IosBatteryRings: DrawIosBatteryRings(box, ink, muted, faint, accent); break;
+                    case WidgetType.IosSmartStack: DrawIosSmartStack(box, now, ink, muted, faint, accent); break;
+                    case WidgetType.IosWeatherSky: DrawIosWeatherSky(box, now, ink, muted, accent); break;
+                    case WidgetType.IosActivityRings: DrawIosActivityRings(box, ink, muted, accent); break;
+                    case WidgetType.IosCalendarCountdown: DrawIosCalendarCountdown(box, now, ink, muted, accent); break;
+                    case WidgetType.IosWorldClock: DrawIosWorldClock(box, now, ink, muted, accent); break;
+                    case WidgetType.IosPhotosMemory: DrawIosPhotosMemory(box, ink, muted, accent); break;
+                    case WidgetType.IosNowPlaying: DrawIosNowPlaying(box, ink, muted, accent); break;
                     default: DrawPcStats(ink, muted, faint); break;
                 }
 
@@ -738,7 +807,7 @@ namespace OpenPixel.UI
                     // Crisp accent focus ring + mini widget name pill so overlapping widgets are never ambiguous
                     if (!noBackground)
                     {
-                        _renderer.DrawRoundedRect(box, 22.0f, Color.FromArgb(160, accent.R, accent.G, accent.B), 1.6f);
+                        _renderer.DrawRoundedRect(box, Math.Clamp(CornerRadiusDip, 4.0f, 36.0f), Color.FromArgb(160, accent.R, accent.G, accent.B), 1.6f);
                     }
                     string tag = WidgetType switch
                     {
@@ -753,6 +822,14 @@ namespace OpenPixel.UI
                         WidgetType.VinylPlayer => "Vinyl Player",
                         WidgetType.AlbumCard => "Album Cover",
                         WidgetType.LyricsCard => "Live Lyrics",
+                        WidgetType.IosBatteryRings => "iOS Batteries",
+                        WidgetType.IosSmartStack => "Smart Stack",
+                        WidgetType.IosWeatherSky => "Weather Sky",
+                        WidgetType.IosActivityRings => "Activity Rings",
+                        WidgetType.IosCalendarCountdown => "Calendar",
+                        WidgetType.IosWorldClock => "World Clock",
+                        WidgetType.IosPhotosMemory => "Photos Memory",
+                        WidgetType.IosNowPlaying => "StandBy Music",
                         _ => WidgetType.ToString()
                     };
                     var tagR = new RectangleF(8.0f, 6.0f, Math.Clamp(tag.Length * 6.0f + 14.0f, 54.0f, 108.0f), 17.0f);
@@ -2485,6 +2562,651 @@ namespace OpenPixel.UI
             return path;
         }
 
+        private void CycleSmartStack(int delta)
+        {
+            if (StackTypes.Count == 0)
+                StackTypes = new List<int>(_state?.Settings?.DefaultSmartStackTypes ?? new List<int> { 26, 27, 28, 29 });
+            int count = Math.Max(1, StackTypes.Count);
+            ActiveStackIndex = (ActiveStackIndex + (delta > 0 ? 1 : -1) + count) % count;
+            _stackAnimOffset = delta > 0 ? 1.0f : -1.0f;
+            if (_stackAnimTimer == null && !_previewOnly)
+            {
+                _stackAnimTimer = new System.Windows.Forms.Timer { Interval = 16 };
+                _stackAnimTimer.Tick += (_, _) =>
+                {
+                    _stackAnimOffset *= 0.72f;
+                    if (Math.Abs(_stackAnimOffset) < 0.015f)
+                    {
+                        _stackAnimOffset = 0.0f;
+                        _stackAnimTimer.Stop();
+                    }
+                    if (!IsDisposed && Visible) RenderNow();
+                };
+            }
+            _stackAnimTimer?.Start();
+            RenderNow();
+            AuxiliaryWindows.NotifyWidgetLayoutChanged(_state, this);
+        }
+
+        private void DrawRoundArcRing(float cx, float cy, float radius, float stroke, float fraction, Color trackCol, Color ringCol, bool glow = false)
+        {
+            Graphics g = _renderer.G;
+            var rc = new RectangleF(cx - radius, cy - radius, radius * 2.0f, radius * 2.0f);
+            using var trackPen = new Pen(trackCol, stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawEllipse(trackPen, rc);
+            float sweep = Math.Clamp(fraction, 0.0f, 1.0f) * 360.0f;
+            if (sweep < 2.0f) return;
+            if (glow)
+            {
+                using var glowPen = new Pen(Color.FromArgb(62, ringCol.R, ringCol.G, ringCol.B), stroke + 4.0f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                g.DrawArc(glowPen, rc, -90.0f, sweep);
+            }
+            using var ringPen = new Pen(ringCol, stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawArc(ringPen, rc, -90.0f, sweep);
+        }
+
+        private void DrawIosSmartStack(RectangleF box, DateTime now, Color ink, Color muted, Color faint, Color accent)
+        {
+            if (StackTypes.Count == 0)
+                StackTypes = new List<int>(_state?.Settings?.DefaultSmartStackTypes ?? new List<int> { 26, 27, 28, 29 });
+            int count = Math.Max(1, StackTypes.Count);
+            int idx = Math.Clamp(ActiveStackIndex, 0, count - 1);
+            WidgetType activeType = Enum.IsDefined(typeof(WidgetType), StackTypes[idx])
+                ? (WidgetType)StackTypes[idx]
+                : WidgetType.IosWeatherSky;
+
+            Graphics g = _renderer.G;
+            float r = Math.Clamp(CornerRadiusDip, 12.0f, 32.0f);
+            using var clipPath = RoundedPath(box, r);
+            Region oldClip = g.Clip;
+            g.SetClip(clipPath, CombineMode.Intersect);
+            float yShift = _stackAnimOffset * (box.Height * 0.28f);
+            if (Math.Abs(yShift) > 0.5f) g.TranslateTransform(0, yShift);
+
+            var innerBox = new RectangleF(box.X, box.Y, box.Width - 10.0f, box.Height);
+            switch (activeType)
+            {
+                case WidgetType.IosBatteryRings: DrawIosBatteryRings(innerBox, ink, muted, faint, accent); break;
+                case WidgetType.IosWeatherSky: DrawIosWeatherSky(box, now, ink, muted, accent); break;
+                case WidgetType.IosActivityRings: DrawIosActivityRings(innerBox, ink, muted, accent); break;
+                case WidgetType.IosCalendarCountdown: DrawIosCalendarCountdown(innerBox, now, ink, muted, accent); break;
+                case WidgetType.IosWorldClock: DrawIosWorldClock(innerBox, now, ink, muted, accent); break;
+                case WidgetType.IosPhotosMemory: DrawIosPhotosMemory(box, ink, muted, accent); break;
+                case WidgetType.IosNowPlaying: DrawIosNowPlaying(innerBox, ink, muted, accent); break;
+                default: DrawIosWeatherSky(box, now, ink, muted, accent); break;
+            }
+            if (Math.Abs(yShift) > 0.5f) g.TranslateTransform(0, -yShift);
+            g.Clip = oldClip;
+
+            // Apple Smart Stack right-edge translucent pagination dots (clickable!)
+            float k = ScalePercent / 100.0f;
+            float dotSpacing = 10.0f * k;
+            float totalH = (count - 1) * dotSpacing;
+            float dotsX = box.Right - 11.0f * k;
+            float dotsTop = box.Y + (box.Height - totalH) * 0.5f;
+            var stackPill = new RectangleF(dotsX - 5.0f * k, dotsTop - 7.0f * k, 10.0f * k, totalH + 14.0f * k);
+            _renderer.FillRoundedRect(stackPill, 5.0f * k, Color.FromArgb(65, 0, 0, 0));
+
+            for (int i = 0; i < count; ++i)
+            {
+                float dy = dotsTop + i * dotSpacing;
+                bool active = i == idx;
+                Color dCol = active ? Color.FromArgb(245, 255, 255, 255) : Color.FromArgb(95, 255, 255, 255);
+                _renderer.FillCircle(dotsX, dy, (active ? 2.6f : 1.9f) * k, dCol);
+                int capI = i;
+                var hitR = new RectangleF(dotsX - 9.0f * k, dy - 5.0f * k, 18.0f * k, 10.0f * k);
+                _renderer.AddHitRegion($"ios-stack-dot-{i}", hitR, () =>
+                {
+                    int delta = capI >= ActiveStackIndex ? 1 : -1;
+                    ActiveStackIndex = capI;
+                    _stackAnimOffset = delta * 0.7f;
+                    RenderNow();
+                    AuxiliaryWindows.NotifyWidgetLayoutChanged(_state, this);
+                });
+            }
+        }
+
+        private void DrawIosBatteryRings(RectangleF box, Color ink, Color muted, Color faint, Color accent)
+        {
+            IosWidgetTelemetryService.EnsureBluetoothBatteriesFresh(_state);
+            float k = ScalePercent / 100.0f;
+            bool small = box.Width < 250.0f * k;
+            float pad = 14.0f * k;
+
+            var items = new List<(string Name, int Percent, bool Charging, string Icon)>();
+            var t = _state.Telemetry;
+            if (t.HasBattery || SystemInformation.PowerStatus.BatteryChargeStatus != BatteryChargeStatus.NoSystemBattery)
+            {
+                int lPct = t.HasBattery ? t.BatteryPercent : Math.Clamp((int)Math.Round(SystemInformation.PowerStatus.BatteryLifePercent * 100.0), 0, 100);
+                items.Add(("This PC", lPct, t.IsCharging, "laptop"));
+            }
+            else
+            {
+                items.Add(("AC Desktop", 100, true, "monitor"));
+            }
+
+            if (_state.PhoneBatteryPercent >= 0)
+            {
+                items.Add((string.IsNullOrWhiteSpace(_state.PhoneDeviceName) ? "iPhone" : _state.PhoneDeviceName,
+                    _state.PhoneBatteryPercent, _state.PhoneBatteryCharging, "smartphone"));
+            }
+
+            lock (_state.SyncRoot)
+            {
+                foreach (var bt in _state.BluetoothBatteries)
+                {
+                    if (items.Count >= 4) break;
+                    items.Add((bt.Name, bt.Percent, bt.Charging, bt.IconKind));
+                }
+            }
+
+            if (small)
+            {
+                // Small 2x2: up to 4 Apple circular battery rings in crisp 2x2 grid
+                float cols = 2, rows = 2;
+                float cellW = (box.Width - pad * 2.0f) / cols;
+                float cellH = (box.Height - pad * 2.0f) / rows;
+                float radius = Math.Min(cellW, cellH) * 0.34f;
+                for (int i = 0; i < Math.Min(4, items.Count); ++i)
+                {
+                    var it = items[i];
+                    int c = i % 2, r = i / 2;
+                    float cx = box.X + pad + c * cellW + cellW * 0.5f;
+                    float cy = box.Y + pad + r * cellH + cellH * 0.44f;
+                    Color ringCol = it.Charging ? Color.FromArgb(255, 48, 209, 88)
+                                  : (it.Percent <= 20 ? Color.FromArgb(255, 255, 69, 58) : Color.FromArgb(255, 52, 199, 89));
+                    DrawRoundArcRing(cx, cy, radius, 4.4f * k, it.Percent / 100.0f, Color.FromArgb(38, 255, 255, 255), ringCol, glow: it.Charging);
+                    _renderer.DrawLucideIcon(it.Icon, cx, cy, 13.5f * k, ink, 1.7f);
+                    _renderer.DrawTextStr($"{it.Percent}%", new RectangleF(cx - cellW * 0.5f, cy + radius + 2.0f * k, cellW, 14.0f * k),
+                        8.8f * k, true, ink, mono: true, hAlign: StringAlignment.Center);
+                }
+                if (items.Count == 1)
+                {
+                    _renderer.DrawTextStr(items[0].Name, new RectangleF(box.X + pad, box.Bottom - 26.0f * k, box.Width - pad * 2, 16.0f * k),
+                        9.2f * k, false, muted, hAlign: StringAlignment.Center);
+                }
+            }
+            else
+            {
+                // Medium 4x2: 4 clean side-by-side rings with device labels & percentages
+                _renderer.DrawTextStr("BATTERIES", new RectangleF(box.X + pad, box.Y + 12.0f * k, box.Width - pad * 2, 14.0f * k),
+                    8.5f * k, true, muted);
+                int showCount = Math.Max(1, Math.Min(4, items.Count));
+                float slotW = (box.Width - pad * 2.0f) / 4.0f;
+                float cy = box.Y + box.Height * 0.48f;
+                float radius = Math.Min(slotW * 0.34f, 26.0f * k);
+                for (int i = 0; i < 4; ++i)
+                {
+                    float cx = box.X + pad + i * slotW + slotW * 0.5f;
+                    if (i < showCount)
+                    {
+                        var it = items[i];
+                        Color ringCol = it.Charging ? Color.FromArgb(255, 48, 209, 88)
+                                      : (it.Percent <= 20 ? Color.FromArgb(255, 255, 69, 58) : Color.FromArgb(255, 52, 199, 89));
+                        DrawRoundArcRing(cx, cy, radius, 5.2f * k, it.Percent / 100.0f, Color.FromArgb(38, 255, 255, 255), ringCol, glow: it.Charging);
+                        _renderer.DrawLucideIcon(it.Icon, cx, cy, 15.0f * k, ink, 1.7f);
+                        _renderer.DrawTextStr($"{it.Percent}%", new RectangleF(cx - slotW * 0.5f, cy + radius + 5.0f * k, slotW, 15.0f * k),
+                            9.6f * k, true, ink, mono: true, hAlign: StringAlignment.Center);
+                        string lbl = it.Name.Length > 10 ? it.Name.Substring(0, 9) + "\u2026" : it.Name;
+                        _renderer.DrawTextStr(lbl, new RectangleF(cx - slotW * 0.5f, cy + radius + 21.0f * k, slotW, 14.0f * k),
+                            8.2f * k, false, muted, hAlign: StringAlignment.Center);
+                    }
+                    else
+                    {
+                        DrawRoundArcRing(cx, cy, radius, 4.2f * k, 0.0f, Color.FromArgb(20, 255, 255, 255), Color.Transparent);
+                        _renderer.DrawLucideIcon(i == 1 ? "smartphone" : "headphones", cx, cy, 14.0f * k, faint, 1.4f);
+                        _renderer.DrawTextStr(i == 1 ? "Link" : "BT", new RectangleF(cx - slotW * 0.5f, cy + radius + 7.0f * k, slotW, 14.0f * k),
+                            8.2f * k, false, faint, hAlign: StringAlignment.Center);
+                    }
+                }
+            }
+        }
+
+        private void DrawIosWeatherSky(RectangleF box, DateTime now, Color ink, Color muted, Color accent)
+        {
+            WeatherService.EnsureFresh(_state);
+            float k = ScalePercent / 100.0f;
+            float pad = 15.0f * k;
+            bool small = box.Width < 250.0f * k;
+
+            string city = string.IsNullOrWhiteSpace(_state.Settings.WeatherCity) ? "Local" : _state.Settings.WeatherCity;
+            int tempC = _state.Settings.WeatherTempC;
+            int hi = _state.Settings.WeatherHighC;
+            int lo = _state.Settings.WeatherLowC;
+            string cond = string.IsNullOrWhiteSpace(_state.Settings.WeatherCondition) ? "Fair" : _state.Settings.WeatherCondition;
+            bool isNight = _state.WeatherIsNight;
+            bool isRain = cond.Contains("Rain", StringComparison.OrdinalIgnoreCase) || cond.Contains("Drizzle", StringComparison.OrdinalIgnoreCase) || cond.Contains("Storm", StringComparison.OrdinalIgnoreCase);
+
+            // Dynamic iOS sky gradient inside the widget squircle
+            Color topSky = isNight
+                ? Color.FromArgb(232, 14, 21, 46)
+                : (isRain ? Color.FromArgb(232, 34, 48, 72) : Color.FromArgb(232, 26, 84, 152));
+            Color botSky = isNight
+                ? Color.FromArgb(238, 28, 36, 68)
+                : (isRain ? Color.FromArgb(238, 52, 68, 92) : Color.FromArgb(238, 66, 132, 198));
+            float r = Math.Clamp(CornerRadiusDip, 12.0f, 32.0f);
+            Graphics g = _renderer.G;
+            using (var skyPath = RoundedPath(box, r))
+            using (var skyBrush = new LinearGradientBrush(box, topSky, botSky, 90.0f))
+            {
+                Region old = g.Clip;
+                g.SetClip(skyPath, CombineMode.Intersect);
+                g.FillRectangle(skyBrush, box);
+                g.Clip = old;
+            }
+
+            Color wInk = Color.FromArgb(255, 250, 252, 255);
+            Color wSub = Color.FromArgb(210, 224, 236, 252);
+            string ico = WeatherService.IconForCondition(cond);
+            if (isNight && ico == "sun") ico = "moon";
+
+            if (small)
+            {
+                _renderer.DrawTextStr(city, new RectangleF(box.X + pad, box.Y + pad, box.Width - pad * 2, 18 * k), 11.5f * k, true, wInk);
+                _renderer.DrawTextStr($"{tempC}\u00B0", new RectangleF(box.X + pad, box.Y + pad + 18 * k, box.Width - pad * 2, 46 * k), 34.0f * k, false, wInk);
+                _renderer.DrawLucideIcon(ico, box.X + pad + 10 * k, box.Bottom - pad - 34 * k, 18.0f * k, Color.FromArgb(255, 255, 214, 10), 1.8f);
+                _renderer.DrawTextStr(cond, new RectangleF(box.X + pad, box.Bottom - pad - 22 * k, box.Width - pad * 2, 15 * k), 9.6f * k, true, wInk);
+                _renderer.DrawTextStr($"H:{hi}\u00B0  L:{lo}\u00B0", new RectangleF(box.X + pad, box.Bottom - pad - 8 * k, box.Width - pad * 2, 14 * k), 8.8f * k, false, wSub, mono: true);
+            }
+            else
+            {
+                // Top row: left City + Temp, right Icon + Condition + H/L + UV
+                _renderer.DrawTextStr(city, new RectangleF(box.X + pad, box.Y + pad, 180 * k, 18 * k), 12.0f * k, true, wInk);
+                _renderer.DrawTextStr($"{tempC}\u00B0", new RectangleF(box.X + pad, box.Y + pad + 18 * k, 140 * k, 46 * k), 34.0f * k, false, wInk);
+
+                _renderer.DrawLucideIcon(ico, box.Right - pad - 12 * k, box.Y + pad + 10 * k, 19.0f * k, isNight ? Color.FromArgb(255, 200, 220, 255) : Color.FromArgb(255, 255, 214, 10), 1.8f);
+                _renderer.DrawTextStr(cond, new RectangleF(box.Right - 156 * k - pad, box.Y + pad + 22 * k, 156 * k, 16 * k), 10.2f * k, true, wInk, hAlign: StringAlignment.Far);
+                _renderer.DrawTextStr($"H:{hi}\u00B0  L:{lo}\u00B0  ·  UV {_state.WeatherUvIndex}", new RectangleF(box.Right - 170 * k - pad, box.Y + pad + 40 * k, 170 * k, 15 * k), 8.8f * k, false, wSub, mono: true, hAlign: StringAlignment.Far);
+
+                // Bottom 5-hour forecast strip
+                float stripY = box.Bottom - 62.0f * k;
+                _renderer.DrawLine(box.X + pad, stripY - 6 * k, box.Right - pad, stripY - 6 * k, Color.FromArgb(46, 255, 255, 255), 1.0f);
+                float colW = (box.Width - pad * 2) / 5.0f;
+                for (int i = 0; i < 5; ++i)
+                {
+                    var slot = _state.WeatherHourly[i];
+                    string hr = slot?.HourLabel ?? $"{(now.Hour + i + 1) % 24:D2}";
+                    int hTemp = slot?.TempC ?? tempC;
+                    string hIco = WeatherService.IconForCondition(slot?.Condition ?? cond);
+                    if (slot != null && slot.IsNight && hIco == "sun") hIco = "moon";
+                    float cx = box.X + pad + i * colW + colW * 0.5f;
+                    _renderer.DrawTextStr(hr, new RectangleF(cx - colW * 0.5f, stripY, colW, 14 * k), 8.5f * k, true, wSub, mono: true, hAlign: StringAlignment.Center);
+                    _renderer.DrawLucideIcon(hIco, cx, stripY + 24 * k, 14.5f * k, Color.FromArgb(245, 255, 240, 180), 1.6f);
+                    _renderer.DrawTextStr($"{hTemp}\u00B0", new RectangleF(cx - colW * 0.5f, stripY + 36 * k, colW, 15 * k), 9.5f * k, true, wInk, mono: true, hAlign: StringAlignment.Center);
+                }
+            }
+
+            _renderer.AddHitRegion("ios-weather-refresh", box, () =>
+            {
+                WeatherService.EnsureFresh(_state, force: true);
+                RenderNow();
+            });
+        }
+
+        private void DrawIosActivityRings(RectangleF box, Color ink, Color muted, Color accent)
+        {
+            float k = ScalePercent / 100.0f;
+            float pad = 14.0f * k;
+            bool small = box.Width < 250.0f * k;
+            var t = _state.Telemetry;
+            float cpuFrac = Math.Clamp(t.CpuPercent / 100.0f, 0.03f, 1.0f);
+            float ramFrac = Math.Clamp(t.RamPercent / 100.0f, 0.03f, 1.0f);
+            float netOrGpuFrac = t.GpuPercentAvailable
+                ? Math.Clamp(t.GpuPercent / 100.0f, 0.03f, 1.0f)
+                : Math.Clamp((t.NetDownKbps + t.NetUpKbps) / 4096.0f, 0.04f, 1.0f);
+
+            Color coral = Color.FromArgb(255, 255, 45, 85);
+            Color lime = Color.FromArgb(255, 50, 215, 75);
+            Color cyan = Color.FromArgb(255, 0, 212, 255);
+
+            float ringArea = small ? Math.Min(box.Width, box.Height) : box.Height;
+            float cx = small ? box.X + box.Width * 0.5f : box.X + pad + (ringArea - pad * 2) * 0.5f;
+            float cy = small ? box.Y + box.Height * 0.44f : box.Y + box.Height * 0.5f;
+            float outerR = Math.Clamp((ringArea - pad * 2) * 0.42f, 34.0f * k, 56.0f * k);
+            float stroke = Math.Clamp(outerR * 0.21f, 6.5f * k, 11.5f * k);
+            float step = stroke + 2.6f * k;
+
+            DrawRoundArcRing(cx, cy, outerR, stroke, cpuFrac, Color.FromArgb(44, coral.R, coral.G, coral.B), coral, glow: true);
+            DrawRoundArcRing(cx, cy, outerR - step, stroke, ramFrac, Color.FromArgb(44, lime.R, lime.G, lime.B), lime, glow: true);
+            DrawRoundArcRing(cx, cy, outerR - step * 2.0f, stroke, netOrGpuFrac, Color.FromArgb(44, cyan.R, cyan.G, cyan.B), cyan, glow: true);
+
+            if (small)
+            {
+                _renderer.DrawTextStr($"CPU {(int)Math.Round(t.CpuPercent)}% · RAM {(int)Math.Round(t.RamPercent)}%",
+                    new RectangleF(box.X + 8, box.Bottom - 22.0f * k, box.Width - 16, 15 * k), 8.2f * k, true, ink, mono: true, hAlign: StringAlignment.Center);
+            }
+            else
+            {
+                float infoX = cx + outerR + 18.0f * k;
+                float infoW = Math.Max(80.0f, box.Right - pad - infoX);
+                _renderer.DrawTextStr("SYSTEM ACTIVITY", new RectangleF(infoX, box.Y + 14.0f * k, infoW, 14.0f * k), 8.4f * k, true, muted);
+                (string Label, string Val, Color Col)[] rows =
+                {
+                    ("CPU Load", $"{t.CpuPercent:0}%", coral),
+                    ("Memory", $"{t.RamPercent:0}%", lime),
+                    (t.GpuPercentAvailable ? "GPU Engine" : "Network", t.GpuPercentAvailable ? $"{t.GpuPercent:0}%" : $"{t.NetDownKbps / 1024f:0.0} MB/s", cyan)
+                };
+                for (int i = 0; i < rows.Length; ++i)
+                {
+                    float ry = box.Y + 38.0f * k + i * 40.0f * k;
+                    _renderer.DrawTextStr(rows[i].Label, new RectangleF(infoX, ry, infoW, 14.0f * k), 8.8f * k, false, muted);
+                    _renderer.DrawTextStr(rows[i].Val, new RectangleF(infoX, ry + 14.0f * k, infoW, 20.0f * k), 14.0f * k, true, rows[i].Col, mono: true);
+                }
+            }
+        }
+
+        private void DrawIosCalendarCountdown(RectangleF box, DateTime now, Color ink, Color muted, Color accent)
+        {
+            float k = ScalePercent / 100.0f;
+            float pad = 14.0f * k;
+            bool small = box.Width < 250.0f * k;
+            var cd = IosWidgetTelemetryService.ResolvePrimaryCountdown(_state);
+            Color appleRed = Color.FromArgb(255, 255, 59, 48);
+
+            if (small)
+            {
+                // Small 2x2: Red weekday + giant date + countdown pill
+                _renderer.DrawTextStr(now.ToString("dddd").ToUpperInvariant(), new RectangleF(box.X + pad, box.Y + pad, box.Width - pad * 2, 15.0f * k), 9.5f * k, true, appleRed);
+                _renderer.DrawTextStr(now.Day.ToString(), new RectangleF(box.X + pad, box.Y + pad + 14.0f * k, box.Width - pad * 2, 54.0f * k), 42.0f * k, true, ink);
+
+                var evPill = new RectangleF(box.X + pad, box.Bottom - pad - 44.0f * k, box.Width - pad * 2, 42.0f * k);
+                _renderer.FillRoundedRect(evPill, 11.0f * k, Color.FromArgb(24, 255, 255, 255));
+                _renderer.FillRoundedRect(new RectangleF(evPill.X + 6 * k, evPill.Y + 7 * k, 3.0f * k, evPill.Height - 14 * k), 1.5f, accent);
+                _renderer.DrawTextStr(cd.Title, new RectangleF(evPill.X + 14 * k, evPill.Y + 5 * k, evPill.Width - 20 * k, 15 * k), 9.2f * k, true, ink);
+                _renderer.DrawTextStr($"in {cd.CountdownText}", new RectangleF(evPill.X + 14 * k, evPill.Y + 21 * k, evPill.Width - 20 * k, 14 * k), 8.4f * k, false, muted, mono: true);
+            }
+            else
+            {
+                // Medium 4x2: Left mini month grid, Right countdown + live Todo items
+                float leftW = box.Width * 0.46f;
+                _renderer.DrawTextStr(now.ToString("MMMM yyyy").ToUpperInvariant(), new RectangleF(box.X + pad, box.Y + 12 * k, leftW - pad, 14 * k), 8.6f * k, true, appleRed);
+                DateTime first = new DateTime(now.Year, now.Month, 1);
+                int startCol = (int)first.DayOfWeek;
+                int daysInMo = DateTime.DaysInMonth(now.Year, now.Month);
+                float cellW = (leftW - pad - 4 * k) / 7.0f;
+                float cellH = 18.5f * k;
+                string[] dHdr = { "S", "M", "T", "W", "T", "F", "S" };
+                for (int c = 0; c < 7; ++c)
+                    _renderer.DrawTextStr(dHdr[c], new RectangleF(box.X + pad + c * cellW, box.Y + 30 * k, cellW, 13 * k), 7.6f * k, true, muted, hAlign: StringAlignment.Center);
+
+                for (int d = 1; d <= daysInMo; ++d)
+                {
+                    int slot = startCol + (d - 1);
+                    int r = slot / 7, col = slot % 7;
+                    if (r >= 6) break;
+                    float cx = box.X + pad + col * cellW;
+                    float cy = box.Y + 46 * k + r * cellH;
+                    var dcRect = new RectangleF(cx, cy, cellW, cellH);
+                    if (d == now.Day)
+                    {
+                        _renderer.FillCircle(cx + cellW * 0.5f, cy + cellH * 0.48f, Math.Min(cellW, cellH) * 0.44f, appleRed);
+                        _renderer.DrawTextStr(d.ToString(), dcRect, 8.2f * k, true, Color.White, mono: true, hAlign: StringAlignment.Center);
+                    }
+                    else
+                    {
+                        _renderer.DrawTextStr(d.ToString(), dcRect, 8.2f * k, false, ink, mono: true, hAlign: StringAlignment.Center);
+                    }
+                }
+
+                float rightX = box.X + leftW + 8.0f * k;
+                float rightW = box.Right - pad - rightX;
+                _renderer.DrawLine(rightX - 8 * k, box.Y + 16 * k, rightX - 8 * k, box.Bottom - 16 * k, Color.FromArgb(24, 255, 255, 255), 1.0f);
+
+                // Countdown banner at top right
+                var cdCard = new RectangleF(rightX, box.Y + 12 * k, rightW, 38 * k);
+                _renderer.FillRoundedRect(cdCard, 10.0f * k, Color.FromArgb(30, accent.R, accent.G, accent.B));
+                _renderer.DrawTextStr(cd.Title, new RectangleF(cdCard.X + 8 * k, cdCard.Y + 4 * k, cdCard.Width - 16 * k, 15 * k), 9.2f * k, true, ink);
+                _renderer.DrawTextStr($"In {cd.CountdownText}", new RectangleF(cdCard.X + 8 * k, cdCard.Y + 20 * k, cdCard.Width - 16 * k, 14 * k), 8.6f * k, true, accent, mono: true);
+
+                // Interactive Todo checklist below countdown
+                var todos = _state.TodoList;
+                float ty = cdCard.Bottom + 8.0f * k;
+                if (todos.Count == 0)
+                {
+                    _renderer.DrawTextStr("All clear today", new RectangleF(rightX, ty + 6 * k, rightW, 18 * k), 9.2f * k, false, muted);
+                }
+                else
+                {
+                    for (int ti = 0; ti < Math.Min(4, todos.Count); ++ti)
+                    {
+                        var td = todos[ti];
+                        var tr = new RectangleF(rightX, ty + ti * 24.0f * k, rightW, 21.0f * k);
+                        float dotCx = tr.X + 8 * k, dotCy = tr.Y + tr.Height * 0.5f;
+                        if (td.Done)
+                        {
+                            _renderer.FillCircle(dotCx, dotCy, 5.5f * k, Color.FromArgb(255, 50, 215, 75));
+                            _renderer.DrawTextStr("\u2713", new RectangleF(dotCx - 6, dotCy - 6, 12, 12), 7.5f * k, true, Color.Black, hAlign: StringAlignment.Center);
+                        }
+                        else
+                        {
+                            _renderer.DrawCircle(dotCx, dotCy, 5.5f * k, muted, 1.3f);
+                        }
+                        _renderer.DrawTextStr(td.Text, new RectangleF(tr.X + 18 * k, tr.Y, tr.Width - 18 * k, tr.Height), 9.0f * k, false, td.Done ? muted : ink);
+                        TodoItem capTd = td;
+                        _renderer.AddHitRegion($"ios-cal-td-{ti}", tr, () =>
+                        {
+                            capTd.Done = !capTd.Done;
+                            ConfigManager.SaveAtomic(_state);
+                            RenderNow();
+                        });
+                    }
+                }
+            }
+        }
+
+        private void DrawIosWorldClock(RectangleF box, DateTime now, Color ink, Color muted, Color accent)
+        {
+            float k = ScalePercent / 100.0f;
+            float pad = 14.0f * k;
+            bool small = box.Width < 250.0f * k;
+            DateTime utcNow = DateTime.UtcNow;
+
+            void DrawMiniDial(float cx, float cy, float radius, DateTime zTime, bool showNumbers)
+            {
+                bool isNightFace = zTime.Hour < 6 || zTime.Hour >= 18;
+                Color faceFill = isNightFace ? Color.FromArgb(235, 22, 23, 28) : Color.FromArgb(245, 244, 245, 248);
+                Color handCol = isNightFace ? Color.FromArgb(255, 245, 246, 250) : Color.FromArgb(255, 18, 18, 22);
+                Color tickCol = isNightFace ? Color.FromArgb(140, 255, 255, 255) : Color.FromArgb(120, 20, 20, 24);
+                _renderer.FillCircle(cx, cy, radius, faceFill);
+                _renderer.DrawCircle(cx, cy, radius, Color.FromArgb(65, 255, 255, 255), 1.0f);
+
+                for (int i = 0; i < 12; ++i)
+                {
+                    double ang = (i * 30.0 - 90.0) * Math.PI / 180.0;
+                    float r1 = radius * 0.78f, r2 = radius * 0.90f;
+                    _renderer.DrawLine(cx + (float)Math.Cos(ang) * r1, cy + (float)Math.Sin(ang) * r1,
+                        cx + (float)Math.Cos(ang) * r2, cy + (float)Math.Sin(ang) * r2, tickCol, (i % 3 == 0 ? 1.6f : 1.0f) * k);
+                    if (showNumbers && (i % 3 == 0))
+                    {
+                        int num = i == 0 ? 12 : i;
+                        float nr = radius * 0.62f;
+                        _renderer.DrawTextStr(num.ToString(), new RectangleF(cx + (float)Math.Cos(ang) * nr - 11, cy + (float)Math.Sin(ang) * nr - 8, 22, 16),
+                            9.0f * k, true, handCol, hAlign: StringAlignment.Center);
+                    }
+                }
+
+                double sec = zTime.Second + (PowerAndDisplayProfile.IsBatteryLowPowerActive(_state) ? 0.0 : zTime.Millisecond / 1000.0);
+                double minAng = ((zTime.Minute + sec / 60.0) * 6.0 - 90.0) * Math.PI / 180.0;
+                double hrAng = (((zTime.Hour % 12) + zTime.Minute / 60.0) * 30.0 - 90.0) * Math.PI / 180.0;
+                double secAng = (sec * 6.0 - 90.0) * Math.PI / 180.0;
+
+                _renderer.DrawLine(cx, cy, cx + (float)Math.Cos(hrAng) * (radius * 0.50f), cy + (float)Math.Sin(hrAng) * (radius * 0.50f), handCol, 2.4f * k);
+                _renderer.DrawLine(cx, cy, cx + (float)Math.Cos(minAng) * (radius * 0.74f), cy + (float)Math.Sin(minAng) * (radius * 0.74f), handCol, 1.8f * k);
+                _renderer.DrawLine(cx, cy, cx + (float)Math.Cos(secAng) * (radius * 0.80f), cy + (float)Math.Sin(secAng) * (radius * 0.80f), Color.FromArgb(255, 255, 149, 0), 1.1f * k);
+                _renderer.FillCircle(cx, cy, 2.5f * k, Color.FromArgb(255, 255, 149, 0));
+            }
+
+            if (small)
+            {
+                float radius = Math.Min(box.Width, box.Height) * 0.37f;
+                DrawMiniDial(box.X + box.Width * 0.5f, box.Y + box.Height * 0.45f, radius, now, true);
+                _renderer.DrawTextStr(now.ToString("ddd, MMM d"), new RectangleF(box.X + pad, box.Bottom - 22 * k, box.Width - pad * 2, 15 * k),
+                    8.6f * k, true, muted, hAlign: StringAlignment.Center);
+            }
+            else
+            {
+                var zones = _state.Settings.IosWorldClockZones;
+                if (zones == null || zones.Count == 0)
+                {
+                    zones = new List<WorldClockZoneRecord>
+                    {
+                        new() { Code = "DEL", City = "New Delhi", TimeZoneId = "India Standard Time", FallbackOffsetHours = 5.5 },
+                        new() { Code = "LON", City = "London", TimeZoneId = "GMT Standard Time", FallbackOffsetHours = 0 },
+                        new() { Code = "NYC", City = "New York", TimeZoneId = "Eastern Standard Time", FallbackOffsetHours = -5 },
+                        new() { Code = "TYO", City = "Tokyo", TimeZoneId = "Tokyo Standard Time", FallbackOffsetHours = 9 }
+                    };
+                }
+
+                int cols = Math.Min(4, zones.Count);
+                float slotW = (box.Width - pad * 2) / cols;
+                float cy = box.Y + box.Height * 0.38f;
+                float radius = Math.Min(slotW * 0.37f, 34.0f * k);
+                for (int i = 0; i < cols; ++i)
+                {
+                    var z = zones[i];
+                    DateTime zt = IosWidgetTelemetryService.GetTimeInZone(z, utcNow);
+                    float cx = box.X + pad + i * slotW + slotW * 0.5f;
+                    DrawMiniDial(cx, cy, radius, zt, false);
+                    _renderer.DrawTextStr(string.IsNullOrWhiteSpace(z.Code) ? z.City : z.Code,
+                        new RectangleF(cx - slotW * 0.5f, cy + radius + 7 * k, slotW, 16 * k), 10.2f * k, true, ink, hAlign: StringAlignment.Center);
+                    _renderer.DrawTextStr(zt.ToString("HH:mm"),
+                        new RectangleF(cx - slotW * 0.5f, cy + radius + 23 * k, slotW, 14 * k), 8.6f * k, false, muted, mono: true, hAlign: StringAlignment.Center);
+                }
+            }
+        }
+
+        private void DrawIosPhotosMemory(RectangleF box, Color ink, Color muted, Color accent)
+        {
+            float k = ScalePercent / 100.0f;
+            if (_photo == null || Environment.TickCount64 - _photoScanMs > 30000)
+            {
+                LoadNextPhoto();
+                _photoScanMs = Environment.TickCount64;
+            }
+
+            float r = Math.Clamp(CornerRadiusDip, 12.0f, 32.0f);
+            if (_photo != null)
+            {
+                try
+                {
+                    Graphics g = _renderer.G;
+                    using var clipPath = RoundedPath(box, r);
+                    Region old = g.Clip;
+                    g.SetClip(clipPath, CombineMode.Intersect);
+                    float scale = Math.Max(box.Width / _photo.Width, box.Height / _photo.Height);
+                    float w = _photo.Width * scale;
+                    float h = _photo.Height * scale;
+                    g.DrawImage(_photo, box.X + (box.Width - w) * 0.5f, box.Y + (box.Height - h) * 0.5f, w, h);
+
+                    var scrim = new RectangleF(box.X, box.Bottom - 54.0f * k, box.Width, 54.0f * k);
+                    using var grad = new LinearGradientBrush(scrim, Color.FromArgb(0, 0, 0, 0), Color.FromArgb(185, 0, 0, 0), 90.0f);
+                    g.FillRectangle(grad, scrim);
+                    g.Clip = old;
+                }
+                catch { }
+                string title = Path.GetFileNameWithoutExtension(_photoPath);
+                if (string.IsNullOrWhiteSpace(title)) title = "Memory";
+                _renderer.DrawTextStr(title, new RectangleF(box.X + 14 * k, box.Bottom - 28.0f * k, box.Width - 28 * k, 18 * k), 9.8f * k, true, Color.White);
+            }
+            else
+            {
+                _renderer.DrawLucideIcon("image", box.X + box.Width * 0.5f, box.Y + box.Height * 0.42f, 28.0f * k, muted);
+                _renderer.DrawTextStr("Pick Photos Folder", new RectangleF(box.X + 12, box.Y + box.Height * 0.58f, box.Width - 24, 18 * k), 9.2f * k, false, muted, hAlign: StringAlignment.Center);
+            }
+
+            _renderer.AddHitRegion("ios-photo-next", box, () =>
+            {
+                LoadNextPhoto();
+                RenderNow();
+            });
+        }
+
+        private void DrawIosNowPlaying(RectangleF box, Color ink, Color muted, Color accent)
+        {
+            float k = ScalePercent / 100.0f;
+            float pad = 14.0f * k;
+            var m = _state.Media;
+            Color primaryInk = m.HasSession ? Color.FromArgb(255, 250, 250, 252) : ink;
+            Color secondaryInk = m.HasSession ? Color.FromArgb(215, 232, 236, 246) : muted;
+
+            float artSz = Math.Clamp(box.Height - pad * 2.0f - 18.0f * k, 58.0f * k, 108.0f * k);
+            var artRect = new RectangleF(box.X + pad, box.Y + pad, artSz, artSz);
+            float artR = 16.0f * k;
+            using (var artClip = RoundedPath(artRect, artR))
+            {
+                Region prev = _renderer.G.Clip;
+                _renderer.G.SetClip(artClip, CombineMode.Intersect);
+                if (m.HasSession && m.AlbumArt != null)
+                {
+                    try { _renderer.G.DrawImage(m.AlbumArt, artRect); } catch { }
+                }
+                else
+                {
+                    _renderer.FillRoundedRect(artRect, artR, Color.FromArgb(46, accent.R, accent.G, accent.B));
+                    _renderer.DrawLucideIcon("music", artRect.X + artRect.Width * 0.5f, artRect.Y + artRect.Height * 0.5f, 28.0f * k, primaryInk, 1.8f);
+                }
+                _renderer.G.Clip = prev;
+                _renderer.DrawRoundedRect(artRect, artR, Color.FromArgb(52, 255, 255, 255), 1.0f);
+            }
+
+            float infoX = artRect.Right + 14.0f * k;
+            float infoW = Math.Max(80.0f, box.Right - pad - infoX);
+
+            // Live 4-bar equalizer icon at top right
+            double tSec = Environment.TickCount64 / 1000.0;
+            for (int b = 0; b < 4; ++b)
+            {
+                float frac = m.IsPlaying
+                    ? 0.35f + 0.65f * Math.Abs((float)Math.Sin(tSec * (5.2 + b * 1.4) + b))
+                    : 0.22f;
+                float bh = 13.0f * k * frac;
+                _renderer.FillRoundedRect(new RectangleF(box.Right - pad - (4 - b) * 4.5f * k, box.Y + pad + 13.0f * k - bh, 2.8f * k, bh), 1.4f, accent);
+            }
+
+            string title = m.HasSession && !string.IsNullOrWhiteSpace(m.Title) ? m.Title : "Nothing Playing";
+            string artist = m.HasSession && !string.IsNullOrWhiteSpace(m.Artist) ? m.Artist : "Play Spotify or Apple Music";
+            MultiScriptTextRenderer.DrawOnGdiGraphics(_renderer.G, title,
+                new RectangleF(infoX, artRect.Y + 2.0f * k, Math.Max(40, infoW - 24.0f * k), 22.0f * k),
+                12.5f * k, true, primaryInk, StringAlignment.Near);
+            MultiScriptTextRenderer.DrawOnGdiGraphics(_renderer.G, artist,
+                new RectangleF(infoX, artRect.Y + 25.0f * k, infoW, 18.0f * k),
+                10.0f * k, false, secondaryInk, StringAlignment.Near);
+
+            // Transport row
+            float ctrlCy = artRect.Bottom - 18.0f * k;
+            float skipSz = 26.0f * k, playSz = 34.0f * k;
+            var prevR = new RectangleF(infoX, ctrlCy - skipSz * 0.5f, skipSz, skipSz);
+            var playR = new RectangleF(infoX + 42.0f * k, ctrlCy - playSz * 0.5f, playSz, playSz);
+            var nextR = new RectangleF(infoX + 92.0f * k, ctrlCy - skipSz * 0.5f, skipSz, skipSz);
+
+            if (_renderer.IsHovered(prevR, _hoverX, _hoverY)) _renderer.FillCircle(prevR.X + skipSz * 0.5f, ctrlCy, skipSz * 0.5f, Color.FromArgb(36, 255, 255, 255));
+            _renderer.DrawLucideIcon("skip-back", prevR.X + skipSz * 0.5f, ctrlCy, 14.0f * k, primaryInk, 1.8f);
+            _renderer.AddHitRegion("ios-np-prev", prevR, () => { WindowsSystemHooks.MediaPreviousTrack(_state); ForceRenderNow(); });
+
+            _renderer.FillCircle(playR.X + playSz * 0.5f, ctrlCy, playSz * 0.5f, Color.FromArgb(240, primaryInk.R, primaryInk.G, primaryInk.B));
+            _renderer.DrawLucideIcon(m.IsPlaying ? "pause" : "play", playR.X + playSz * 0.5f + (m.IsPlaying ? 0 : 1.0f * k), ctrlCy, 15.0f * k, ThemeSpec.AdaptiveInkForBackground(primaryInk), 1.8f);
+            _renderer.AddHitRegion("ios-np-play", playR, () => { WindowsSystemHooks.MediaTogglePlayPause(_state); ForceRenderNow(); });
+
+            if (_renderer.IsHovered(nextR, _hoverX, _hoverY)) _renderer.FillCircle(nextR.X + skipSz * 0.5f, ctrlCy, skipSz * 0.5f, Color.FromArgb(36, 255, 255, 255));
+            _renderer.DrawLucideIcon("skip-forward", nextR.X + skipSz * 0.5f, ctrlCy, 14.0f * k, primaryInk, 1.8f);
+            _renderer.AddHitRegion("ios-np-next", nextR, () => { WindowsSystemHooks.MediaNextTrack(_state); ForceRenderNow(); });
+
+            // Bottom scrubber
+            float barY = box.Bottom - 16.0f * k;
+            float barW = box.Width - pad * 2.0f;
+            float prog = (m.HasSession && m.DurationSec > 0.1) ? Math.Clamp((float)(m.PositionSec / m.DurationSec), 0.0f, 1.0f) : 0.0f;
+            _renderer.FillRoundedRect(new RectangleF(box.X + pad, barY, barW, 4.0f * k), 2.0f, Color.FromArgb(46, 255, 255, 255));
+            if (prog > 0.005f) _renderer.FillRoundedRect(new RectangleF(box.X + pad, barY, Math.Max(4.0f * k, barW * prog), 4.0f * k), 2.0f, accent);
+            if (m.HasSession && m.DurationSec > 0.1)
+            {
+                _renderer.AddHitRegion("ios-np-seek", new RectangleF(box.X + pad, barY - 8.0f * k, barW, 20.0f * k), null, nx =>
+                {
+                    WindowsSystemHooks.SeekMediaPosition(_state, nx * m.DurationSec);
+                    ForceRenderNow();
+                });
+            }
+        }
+
         // ------------------------------------------------------------------
         // Interaction: drag anywhere, controls first
         // ------------------------------------------------------------------
@@ -2702,6 +3424,11 @@ namespace OpenPixel.UI
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
+            if (WidgetType == WidgetType.IosSmartStack && (ModifierKeys & Keys.Control) == 0)
+            {
+                CycleSmartStack(e.Delta < 0 ? 1 : -1);
+                return;
+            }
             if (_state.Settings.LockDesktopWidgets) return;
             ApplyScale(ScalePercent + (e.Delta > 0 ? 10 : -10));
         }
@@ -2715,6 +3442,7 @@ namespace OpenPixel.UI
         {
             if (disposing)
             {
+                try { _stackAnimTimer?.Stop(); _stackAnimTimer?.Dispose(); } catch { }
                 // Close() destroys the handle first; reading Handle here would
                 // recreate it on a disposed form.
                 try { if (IsHandleCreated) DesktopLayer.Detach(Handle); } catch { }

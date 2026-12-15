@@ -37,7 +37,9 @@
       "Align": "right",
       "FontFamily": "Cinzel",
       "AccentHex": "#D4AF37",
-      "Label": "CR7 · NOCTURNE"
+      "Label": "CR7 · NOCTURNE",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 9,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#D4AF37",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

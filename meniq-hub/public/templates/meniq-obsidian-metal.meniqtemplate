@@ -37,25 +37,54 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#818CF8",
-      "Label": "MENIQ · STUDIO"
+      "Label": "MENIQ · STUDIO",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
-      "Type": 21,
+      "Type": 25,
       "NormX": 0.04,
-      "NormY": 0.69,
+      "NormY": 0.68,
       "NormW": 0,
       "NormH": 0,
-      "ScalePercent": 95,
+      "ScalePercent": 100,
       "StyleMode": 0,
-      "OpacityPercent": 90,
+      "OpacityPercent": 94,
       "GlassBlurOverride": -1,
-      "CornerRadiusDip": 20,
+      "CornerRadiusDip": 26,
       "CustomAccentArgb": -13900566,
-      "Archetype": "vinyl-sleeve",
+      "Archetype": "ios-smart-stack",
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#2BE4EA",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": [
+        26,
+        27,
+        28,
+        29
+      ]
+    },
+    {
+      "Type": 31,
+      "NormX": 0.72,
+      "NormY": 0.68,
+      "NormW": 0,
+      "NormH": 0,
+      "ScalePercent": 100,
+      "StyleMode": 0,
+      "OpacityPercent": 94,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 26,
+      "CustomAccentArgb": -8286984,
+      "Archetype": "ios-now-playing",
+      "Align": "left",
+      "FontFamily": "",
+      "AccentHex": "#818CF8",
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

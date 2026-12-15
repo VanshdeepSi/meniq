@@ -37,25 +37,29 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#2563EB",
-      "Label": "SHIZUOKA · 3776M"
+      "Label": "SHIZUOKA · 3776M",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
-      "Type": 4,
-      "NormX": 0.73,
+      "Type": 28,
+      "NormX": 0.8,
       "NormY": 0.11,
       "NormW": 0,
       "NormH": 0,
-      "ScalePercent": 94,
+      "ScalePercent": 100,
       "StyleMode": 2,
-      "OpacityPercent": 86,
+      "OpacityPercent": 92,
       "GlassBlurOverride": -1,
-      "CornerRadiusDip": 20,
+      "CornerRadiusDip": 26,
       "CustomAccentArgb": -14326805,
-      "Archetype": "",
+      "Archetype": "ios-calendar-countdown",
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#2563EB",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "small",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

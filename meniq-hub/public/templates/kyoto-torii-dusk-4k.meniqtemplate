@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "Space Grotesk",
       "AccentHex": "#F43F5E",
-      "Label": "KYOTO · DUSK"
+      "Label": "KYOTO · DUSK",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 21,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#FB923C",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

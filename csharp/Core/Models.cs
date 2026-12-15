@@ -167,7 +167,15 @@ namespace OpenPixel.Core
         MinimalClock = 20,
         VinylPlayer = 21,
         AlbumCard = 22,
-        LyricsCard = 23
+        LyricsCard = 23,
+        IosBatteryRings = 24,
+        IosSmartStack = 25,
+        IosWeatherSky = 26,
+        IosActivityRings = 27,
+        IosCalendarCountdown = 28,
+        IosWorldClock = 29,
+        IosPhotosMemory = 30,
+        IosNowPlaying = 31
     }
 
     public enum TopPopupType
@@ -1074,5 +1082,37 @@ namespace OpenPixel.Core
 
         public bool ScreenActive { get; set; }
         public string ScreenAppName { get; set; } = "";
+    }
+
+    public sealed class WeatherHourlySlot
+    {
+        public string HourLabel { get; set; } = "";
+        public int TempC { get; set; }
+        public string Condition { get; set; } = "Fair";
+        public bool IsNight { get; set; }
+    }
+
+    public sealed class BluetoothBatteryDevice
+    {
+        public string Name { get; set; } = "";
+        public int Percent { get; set; } = -1;
+        public bool Charging { get; set; }
+        public string IconKind { get; set; } = "bluetooth"; // "laptop", "iphone", "headphones", "mouse", "keyboard", "gamepad", "bluetooth"
+    }
+
+    public sealed class CountdownEventRecord
+    {
+        public string Id { get; set; } = "";
+        public string Title { get; set; } = "Milestone";
+        public string TargetIso { get; set; } = ""; // yyyy-MM-ddTHH:mm
+        public string ColorHex { get; set; } = "#0A84FF";
+    }
+
+    public sealed class WorldClockZoneRecord
+    {
+        public string Code { get; set; } = "TYO";
+        public string City { get; set; } = "Tokyo";
+        public string TimeZoneId { get; set; } = "Tokyo Standard Time";
+        public double FallbackOffsetHours { get; set; } = 9.0;
     }
 }

@@ -129,7 +129,7 @@ namespace OpenPixel.Services
 
             string weatherUrl = string.Format(
                 CultureInfo.InvariantCulture,
-                "https://api.open-meteo.com/v1/forecast?latitude={0:0.####}&longitude={1:0.####}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1",
+                "https://api.open-meteo.com/v1/forecast?latitude={0:0.####}&longitude={1:0.####}&current=temperature_2m,weather_code,is_day,uv_index&hourly=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=2",
                 lat, lon);
             string wJson = await Http.GetStringAsync(weatherUrl).ConfigureAwait(false);
             using JsonDocument wDoc = JsonDocument.Parse(wJson);
@@ -139,6 +139,8 @@ namespace OpenPixel.Services
             int highC = state.Settings.WeatherHighC;
             int lowC = state.Settings.WeatherLowC;
             string condition = state.Settings.WeatherCondition;
+            bool isNight = DateTime.Now.Hour < 6 || DateTime.Now.Hour >= 19;
+            int uvIndex = state.WeatherUvIndex;
 
             if (wRoot.TryGetProperty("current", out JsonElement cur) && cur.ValueKind == JsonValueKind.Object)
             {
@@ -146,6 +148,10 @@ namespace OpenPixel.Services
                     tempC = (int)Math.Round(tEl.GetDouble());
                 if (cur.TryGetProperty("weather_code", out JsonElement wcEl) && wcEl.ValueKind == JsonValueKind.Number)
                     condition = DescribeWmoCode(wcEl.GetInt32());
+                if (cur.TryGetProperty("is_day", out JsonElement dayEl) && dayEl.ValueKind == JsonValueKind.Number)
+                    isNight = dayEl.GetInt32() == 0;
+                if (cur.TryGetProperty("uv_index", out JsonElement uvEl) && uvEl.ValueKind == JsonValueKind.Number)
+                    uvIndex = (int)Math.Round(uvEl.GetDouble());
             }
 
             if (wRoot.TryGetProperty("daily", out JsonElement daily) && daily.ValueKind == JsonValueKind.Object)
@@ -158,6 +164,40 @@ namespace OpenPixel.Services
                     lowC = (int)Math.Round(loArr[0].GetDouble());
             }
 
+            var hourlySlots = new WeatherHourlySlot[5];
+            if (wRoot.TryGetProperty("hourly", out JsonElement hourly) && hourly.ValueKind == JsonValueKind.Object &&
+                hourly.TryGetProperty("time", out JsonElement tArr) && tArr.ValueKind == JsonValueKind.Array &&
+                hourly.TryGetProperty("temperature_2m", out JsonElement hTempArr) && hTempArr.ValueKind == JsonValueKind.Array &&
+                hourly.TryGetProperty("weather_code", out JsonElement hWcArr) && hWcArr.ValueKind == JsonValueKind.Array)
+            {
+                DateTime nowHour = new DateTime(DateTime.Now.Year, DateTime.Now.Month, DateTime.Now.Day, DateTime.Now.Hour, 0, 0);
+                bool hasIsDay = hourly.TryGetProperty("is_day", out JsonElement hDayArr) && hDayArr.ValueKind == JsonValueKind.Array;
+                int startIdx = 0;
+                int len = tArr.GetArrayLength();
+                for (int i = 0; i < len; ++i)
+                {
+                    string ts = tArr[i].GetString() ?? "";
+                    if (DateTime.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime slotDt) && slotDt >= nowHour)
+                    {
+                        startIdx = i;
+                        break;
+                    }
+                }
+                for (int sIdx = 0; sIdx < 5; ++sIdx)
+                {
+                    int src = Math.Min(len - 1, startIdx + sIdx + 1);
+                    if (src < 0 || src >= hTempArr.GetArrayLength() || src >= hWcArr.GetArrayLength()) break;
+                    string ts = tArr[src].GetString() ?? "";
+                    string hLabel = DateTime.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime dtSlot)
+                        ? dtSlot.ToString("HH", CultureInfo.InvariantCulture)
+                        : $"{(DateTime.Now.Hour + sIdx + 1) % 24:D2}";
+                    int hTemp = (int)Math.Round(hTempArr[src].GetDouble());
+                    string hCond = DescribeWmoCode(hWcArr[src].GetInt32());
+                    bool hNight = hasIsDay && src < hDayArr.GetArrayLength() ? hDayArr[src].GetInt32() == 0 : isNight;
+                    hourlySlots[sIdx] = new WeatherHourlySlot { HourLabel = hLabel, TempC = hTemp, Condition = hCond, IsNight = hNight };
+                }
+            }
+
             lock (state.SyncRoot)
             {
                 if (!string.IsNullOrWhiteSpace(resolvedCity)) state.Settings.WeatherCity = resolvedCity;
@@ -165,6 +205,12 @@ namespace OpenPixel.Services
                 state.Settings.WeatherHighC = highC;
                 state.Settings.WeatherLowC = lowC;
                 state.Settings.WeatherCondition = condition;
+                state.WeatherIsNight = isNight;
+                state.WeatherUvIndex = uvIndex;
+                for (int i = 0; i < 5; ++i)
+                {
+                    if (hourlySlots[i] != null) state.WeatherHourly[i] = hourlySlots[i];
+                }
             }
             _lastQueriedCity = state.Settings.WeatherCity;
             WindowsSystemHooks.RequestUiWake();

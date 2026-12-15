@@ -37,7 +37,9 @@
       "Align": "center",
       "FontFamily": "Georgia",
       "AccentHex": "#FDE68A",
-      "Label": "AGRA · BLUE HOUR"
+      "Label": "AGRA · BLUE HOUR",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 3,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#60A5FA",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

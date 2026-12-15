@@ -35,6 +35,8 @@ function wSpec(partial) {
     FontFamily: partial.FontFamily ?? '',
     AccentHex: partial.AccentHex ?? '',
     Label: partial.Label ?? '',
+    SizeClass: partial.SizeClass ?? 'medium',
+    StackTypes: partial.StackTypes ?? [],
   };
 }
 
@@ -547,7 +549,8 @@ const ITEMS = [
     featured: true,
     widgets: [
       { Type: 20, Archetype: 'minimal-bar-clock', NormX: 0.04, NormY: 0.10, NormW: 0.31, NormH: 0.08, StyleMode: 0, OpacityPercent: 86, CornerRadiusDip: 28, AccentHex: '#34D399', Label: 'KIRKJUFELL · KP5' },
-      { Type: 12, Archetype: 'astronomy-moon', NormX: 0.73, NormY: 0.69, ScalePercent: 94, StyleMode: 0, OpacityPercent: 86, AccentHex: '#34D399', Label: 'AURORA FORECAST' },
+      { Type: 26, Archetype: 'ios-weather-sky', SizeClass: 'medium', NormX: 0.72, NormY: 0.10, StyleMode: 0, OpacityPercent: 94, CornerRadiusDip: 26, AccentHex: '#34D399' },
+      { Type: 24, Archetype: 'ios-battery-rings', SizeClass: 'small', NormX: 0.04, NormY: 0.70, StyleMode: 0, OpacityPercent: 92, CornerRadiusDip: 26, AccentHex: '#34D399' },
     ],
     lyrics: { Preset: 4, NormX: 0.26, NormY: 0.78, NormW: 0.48, Align: 'center', GlowColor: '#34D399' },
   }),
@@ -564,7 +567,7 @@ const ITEMS = [
     badgeText: 'Landscape · Fuji',
     widgets: [
       { Type: 20, Archetype: 'bottom-left-editorial', NormX: 0.04, NormY: 0.60, NormW: 0.28, NormH: 0.21, StyleMode: 2, OpacityPercent: 84, AccentHex: '#2563EB', Label: 'SHIZUOKA · 3776M' },
-      { Type: 4, NormX: 0.73, NormY: 0.11, ScalePercent: 94, StyleMode: 2, OpacityPercent: 86, AccentHex: '#2563EB' },
+      { Type: 28, Archetype: 'ios-calendar-countdown', SizeClass: 'small', NormX: 0.80, NormY: 0.11, StyleMode: 2, OpacityPercent: 92, CornerRadiusDip: 26, AccentHex: '#2563EB' },
     ],
     lyrics: { Preset: 6, NormX: 0.34, NormY: 0.77, NormW: 0.42, Align: 'center', GlowColor: '#60A5FA' },
   }),
@@ -583,7 +586,8 @@ const ITEMS = [
     featured: true,
     widgets: [
       { Type: 20, Archetype: 'minimal-bar-clock', NormX: 0.33, NormY: 0.09, NormW: 0.34, NormH: 0.08, StyleMode: 0, OpacityPercent: 90, CornerRadiusDip: 28, AccentHex: '#818CF8', Label: 'MENIQ · STUDIO' },
-      { Type: 21, Archetype: 'vinyl-sleeve', NormX: 0.04, NormY: 0.69, ScalePercent: 95, StyleMode: 0, OpacityPercent: 90, AccentHex: '#2BE4EA' },
+      { Type: 25, Archetype: 'ios-smart-stack', SizeClass: 'medium', StackTypes: [26, 27, 28, 29], NormX: 0.04, NormY: 0.68, StyleMode: 0, OpacityPercent: 94, CornerRadiusDip: 26, AccentHex: '#2BE4EA' },
+      { Type: 31, Archetype: 'ios-now-playing', SizeClass: 'medium', NormX: 0.72, NormY: 0.68, StyleMode: 0, OpacityPercent: 94, CornerRadiusDip: 26, AccentHex: '#818CF8' },
     ],
     lyrics: { Preset: 0, NormX: 0.32, NormY: 0.76, NormW: 0.48, Align: 'center', GlowColor: '#818CF8' },
   }),

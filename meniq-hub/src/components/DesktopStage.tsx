@@ -134,7 +134,11 @@ export const DesktopStage: React.FC<DesktopStageProps> = ({
 
     const effAccent = w.AccentHex || accentHex;
     const effFont = w.FontFamily || fontFamily;
-    const widthStyle = w.NormW && w.NormW > 0 ? { width: `${w.NormW * 100}%` } : undefined;
+    const widthStyle = w.NormW && w.NormW > 0
+      ? { width: `${w.NormW * 100}%` }
+      : w.Type >= 24
+      ? { width: w.SizeClass === 'small' ? 'clamp(92px,14.5cqw,176px)' : 'clamp(178px,28.5cqw,364px)' }
+      : undefined;
     const heightStyle = w.NormH && w.NormH > 0 ? { minHeight: `${w.NormH * 100}%` } : undefined;
     const alignCls = w.Align === 'center' ? 'text-center' : w.Align === 'right' ? 'text-right' : 'text-left';
 
@@ -617,6 +621,206 @@ function renderWidgetInner(
   const bigDigits = 'text-[clamp(20px,3.6cqw,46px)] leading-none';
 
   switch (w.Type) {
+    case 24: {
+      const small = w.SizeClass === 'small';
+      const items = [
+        { name: 'Laptop', pct: 92, color: '#34C759' },
+        { name: 'iPhone', pct: 87, color: '#30D158' },
+        { name: 'AirPods', pct: 64, color: '#34C759' },
+        ...(small ? [] : [{ name: 'Mouse', pct: 78, color: '#34C759' }]),
+      ];
+      return (
+        <div className="p-2.5">
+          {!small && <div className={`mb-1.5 text-[clamp(6.5px,0.72cqw,8.5px)] font-bold uppercase tracking-[0.18em] ${muted}`}>BATTERIES</div>}
+          <div className={small ? 'grid grid-cols-2 gap-1.5' : 'grid grid-cols-4 gap-2'}>
+            {items.map((it) => (
+              <div key={it.name} className="flex flex-col items-center">
+                <div
+                  className="flex h-[clamp(24px,2.5cqw,36px)] w-[clamp(24px,2.5cqw,36px)] items-center justify-center rounded-full"
+                  style={{
+                    background: `conic-gradient(${it.color} ${it.pct * 3.6}deg, rgba(255,255,255,0.12) 0deg)`,
+                    padding: '3px',
+                  }}
+                >
+                  <div className="flex h-full w-full items-center justify-center rounded-full bg-[#0c0e14] text-[clamp(7px,0.72cqw,9px)] font-bold tabular-nums">
+                    {it.pct}
+                  </div>
+                </div>
+                {!small && <div className={`mt-1 truncate text-[clamp(6.5px,0.68cqw,8px)] ${muted}`}>{it.name}</div>}
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+    case 25: {
+      return (
+        <div className="relative overflow-hidden p-2.5" style={{ background: 'linear-gradient(155deg, rgba(26,84,152,0.88), rgba(66,132,198,0.88))' }}>
+          <div className="flex items-start justify-between pr-3 text-white">
+            <div>
+              <div className="text-[clamp(7px,0.75cqw,9px)] font-semibold">Cupertino</div>
+              <div className="text-[clamp(16px,2.1cqw,26px)] font-light leading-none tabular-nums">22°</div>
+            </div>
+            <div className="text-right text-[clamp(7px,0.72cqw,8.5px)] text-blue-100">
+              <div>Mostly Clear</div>
+              <div className="tabular-nums">H:25° L:14°</div>
+            </div>
+          </div>
+          <div className="mt-2 grid grid-cols-5 gap-1 border-t border-white/20 pt-1.5 text-center text-[clamp(6.5px,0.68cqw,8px)] text-white/90">
+            {['14', '15', '16', '17', '18'].map((h, idx) => (
+              <div key={h}>
+                <div className="text-white/70">{h}</div>
+                <div className="font-semibold">{22 - idx}°</div>
+              </div>
+            ))}
+          </div>
+          <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 flex-col gap-1 rounded-full bg-black/30 px-1 py-1.5">
+            {[0, 1, 2, 3].map((dot) => (
+              <span key={dot} className={`h-1 w-1 rounded-full ${dot === 0 ? 'bg-white' : 'bg-white/35'}`} />
+            ))}
+          </div>
+        </div>
+      );
+    }
+    case 26: {
+      const small = w.SizeClass === 'small';
+      return (
+        <div className="p-2.5 text-white" style={{ background: 'linear-gradient(160deg, rgba(26,84,152,0.9), rgba(66,132,198,0.9))' }}>
+          <div className="flex items-start justify-between">
+            <div>
+              <div className="text-[clamp(7px,0.8cqw,9.5px)] font-semibold">New Delhi</div>
+              <div className="text-[clamp(16px,2.2cqw,28px)] font-light leading-tight tabular-nums">24°</div>
+            </div>
+            {!small && (
+              <div className="text-right text-[clamp(6.5px,0.72cqw,8.5px)] text-blue-100">
+                <div>Sunny · UV 4</div>
+                <div className="tabular-nums">H:27° L:15°</div>
+              </div>
+            )}
+          </div>
+          {!small ? (
+            <div className="mt-1.5 grid grid-cols-5 gap-1 border-t border-white/20 pt-1 text-center text-[clamp(6.5px,0.68cqw,8px)]">
+              {['14', '15', '16', '17', '18'].map((h, i) => (
+                <div key={h}>
+                  <div className="text-white/70">{h}</div>
+                  <div className="font-semibold">{24 - i}°</div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-1 text-[clamp(6.5px,0.7cqw,8.5px)] text-blue-100">Sunny · H:27° L:15°</div>
+          )}
+        </div>
+      );
+    }
+    case 27: {
+      const small = w.SizeClass === 'small';
+      return (
+        <div className={`flex items-center gap-2.5 p-2.5 ${small ? 'flex-col justify-center' : ''}`}>
+          <div className="relative flex h-[clamp(42px,4.5cqw,62px)] w-[clamp(42px,4.5cqw,62px)] shrink-0 items-center justify-center rounded-full border-[4px] border-[#FF2D55]">
+            <div className="flex h-[74%] w-[74%] items-center justify-center rounded-full border-[4px] border-[#32D74B]">
+              <div className="h-[66%] w-[66%] rounded-full border-[4px] border-[#00D4FF]" />
+            </div>
+          </div>
+          {!small ? (
+            <div className="space-y-0.5 text-[clamp(7px,0.78cqw,9px)]">
+              <div className="font-semibold text-[#FF2D55]">CPU · 18%</div>
+              <div className="font-semibold text-[#32D74B]">RAM · 42%</div>
+              <div className="font-semibold text-[#00D4FF]">GPU · 29%</div>
+            </div>
+          ) : (
+            <div className="text-[clamp(6.5px,0.7cqw,8px)] font-semibold tabular-nums">CPU 18% · RAM 42%</div>
+          )}
+        </div>
+      );
+    }
+    case 28: {
+      const small = w.SizeClass === 'small';
+      return (
+        <div className="p-2.5">
+          {small ? (
+            <>
+              <div className="text-[clamp(6.5px,0.72cqw,8.5px)] font-bold uppercase tracking-wider text-[#FF3B30]">MONDAY</div>
+              <div className="text-[clamp(18px,2.5cqw,32px)] font-bold leading-none">14</div>
+              <div className="mt-1.5 rounded-lg bg-white/10 px-2 py-1 text-[clamp(6.5px,0.72cqw,8.5px)]">
+                <span className="font-semibold">Weekend</span> · <span className={muted}>in 4d</span>
+              </div>
+            </>
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <div className="text-[clamp(6.5px,0.7cqw,8px)] font-bold uppercase text-[#FF3B30]">DEC 2026</div>
+                <div className="mt-1 grid grid-cols-7 gap-0.5 text-center text-[clamp(5.5px,0.58cqw,7px)] tabular-nums">
+                  {Array.from({ length: 21 }, (_, idx) => (
+                    <span key={idx} className={idx === 13 ? 'rounded-full bg-[#FF3B30] font-bold text-white' : 'text-white/75'}>
+                      {idx + 1}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-1 border-l border-white/10 pl-2 text-[clamp(6.5px,0.72cqw,8.5px)]">
+                <div className="rounded bg-[#0A84FF]/20 px-1.5 py-0.5 font-semibold text-[#38BDF8]">Milestone · 4d</div>
+                <div className="truncate text-white/80">• Polish release</div>
+                <div className="truncate text-white/55">✓ Ship hub</div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+    case 29: {
+      const small = w.SizeClass === 'small';
+      const zones = small ? [{ c: 'LOCAL', t: '22:42', dark: true }] : [
+        { c: 'DEL', t: '22:42', dark: true },
+        { c: 'LON', t: '17:12', dark: false },
+        { c: 'NYC', t: '12:12', dark: false },
+        { c: 'TYO', t: '02:12', dark: true },
+      ];
+      return (
+        <div className={`grid p-2.5 ${small ? 'grid-cols-1 place-items-center' : 'grid-cols-4 gap-1.5 text-center'}`}>
+          {zones.map((z) => (
+            <div key={z.c} className="flex flex-col items-center">
+              <div className={`relative flex h-[clamp(24px,2.4cqw,34px)] w-[clamp(24px,2.4cqw,34px)] items-center justify-center rounded-full border border-white/25 ${z.dark ? 'bg-[#16171C]' : 'bg-[#F4F5F8]'}`}>
+                <span className="h-2.5 w-0.5 -translate-y-1 rounded-full bg-[#FF9500]" />
+              </div>
+              <div className="mt-1 text-[clamp(6.5px,0.72cqw,8.5px)] font-bold">{z.c}</div>
+              <div className={`text-[clamp(6px,0.65cqw,7.5px)] tabular-nums ${muted}`}>{z.t}</div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+    case 30: {
+      return (
+        <div className="relative h-24 w-full overflow-hidden rounded-[22px] bg-gradient-to-br from-indigo-500/70 via-sky-500/60 to-emerald-500/70 p-2.5">
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent p-2 text-[clamp(7px,0.78cqw,9.5px)] font-semibold text-white">
+            Featured Memory
+          </div>
+        </div>
+      );
+    }
+    case 31: {
+      return (
+        <div className="p-2.5">
+          <div className="flex items-center gap-2.5">
+            <div
+              className="h-[clamp(32px,3.6cqw,50px)] w-[clamp(32px,3.6cqw,50px)] shrink-0 rounded-xl border border-white/20"
+              style={{ background: `linear-gradient(135deg, ${accentHex}, ${secondaryHex || '#1e293b'})` }}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[clamp(8.5px,1cqw,12px)] font-semibold">Midnight City</div>
+              <div className={`truncate text-[clamp(7px,0.78cqw,9.5px)] ${muted}`}>M83 · Lossless</div>
+              <div className="mt-1 flex items-center gap-2 text-[clamp(7.5px,0.85cqw,10px)] font-bold">
+                <span>⏮</span><span>⏸</span><span>⏭</span>
+              </div>
+            </div>
+          </div>
+          <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/15">
+            <div className="h-full w-3/5 rounded-full" style={{ backgroundColor: accentHex }} />
+          </div>
+        </div>
+      );
+    }
     case 0:
       return (
         <div className="px-3 py-1.5 text-left" style={{ fontFamily }}>

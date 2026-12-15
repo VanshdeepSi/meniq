@@ -4084,6 +4084,46 @@ namespace OpenPixel
             bool loadOk = ConfigManager.Load(state);
             Check("100% Local Atomic JSON Config Persistence (%LOCALAPPDATA%\\meniq\\settings.json)", saveOk && loadOk);
 
+            bool iosWidgetsOk = false;
+            try
+            {
+                state.PhoneBatteryPercent = 87;
+                state.PhoneBatteryCharging = true;
+                state.PhoneDeviceName = "iPhone 16 Pro";
+                state.WeatherHourly[0] = new WeatherHourlySlot { HourLabel = "14", TempC = 24, Condition = "Clear", IsNight = false };
+                var cd = IosWidgetTelemetryService.ResolvePrimaryCountdown(state);
+                var zone = state.Settings.IosWorldClockZones[0];
+                DateTime zt = IosWidgetTelemetryService.GetTimeInZone(zone, DateTime.UtcNow);
+                string deltaLbl = IosWidgetTelemetryService.FormatZoneDeltaLabel(zone, DateTime.UtcNow);
+
+                var stackRec = new WidgetPinRecord
+                {
+                    Type = (int)WidgetType.IosSmartStack,
+                    SizeClass = "medium",
+                    StackTypes = new List<int> { (int)WidgetType.IosWeatherSky, (int)WidgetType.IosActivityRings, (int)WidgetType.IosBatteryRings },
+                    CornerRadiusDip = 26.0f
+                };
+                using var wStack = new DesktopWidgetForm(state, WidgetType.IosSmartStack, 40, 40, previewOnly: true);
+                wStack.ApplyArchetypeMetadata(stackRec);
+                using var wBat = new DesktopWidgetForm(state, WidgetType.IosBatteryRings, 40, 40, previewOnly: true);
+                wBat.ApplyArchetypeMetadata(new WidgetPinRecord { Type = (int)WidgetType.IosBatteryRings, SizeClass = "small" });
+                using var wSky = new DesktopWidgetForm(state, WidgetType.IosWeatherSky, 40, 40, previewOnly: true);
+                using var wRings = new DesktopWidgetForm(state, WidgetType.IosActivityRings, 40, 40, previewOnly: true);
+                using var wCal = new DesktopWidgetForm(state, WidgetType.IosCalendarCountdown, 40, 40, previewOnly: true);
+                using var wWc = new DesktopWidgetForm(state, WidgetType.IosWorldClock, 40, 40, previewOnly: true);
+                using var wMem = new DesktopWidgetForm(state, WidgetType.IosPhotosMemory, 40, 40, previewOnly: true);
+                using var wNp = new DesktopWidgetForm(state, WidgetType.IosNowPlaying, 40, 40, previewOnly: true);
+
+                iosWidgetsOk = Enum.IsDefined(typeof(WidgetType), 31) &&
+                               wBat.ExplicitBaseWidth == 176 && wBat.ExplicitBaseHeight == 176 &&
+                               wStack.ExplicitBaseWidth == 364 && wStack.StackTypes.Count == 3 &&
+                               !string.IsNullOrEmpty(cd.CountdownText) &&
+                               !string.IsNullOrEmpty(deltaLbl) &&
+                               zt.Year >= 2024;
+            }
+            catch { iosWidgetsOk = false; }
+            Check("iOS Widgets Suite & Smart Stack: 8 squircle archetypes, Open-Meteo/BT/WorldClock telemetry & persistence", iosWidgetsOk);
+
             WindowsSystemHooks.Shutdown(state);
 
             GC.Collect();

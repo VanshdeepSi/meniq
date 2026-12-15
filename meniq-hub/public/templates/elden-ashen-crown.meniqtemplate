@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "Cinzel",
       "AccentHex": "#F59E0B",
-      "Label": "ABYSSAL · EMBER"
+      "Label": "ABYSSAL · EMBER",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 9,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#F59E0B",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

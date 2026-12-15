@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "Georgia",
       "AccentHex": "#F59E0B",
-      "Label": "CARINA · NIRCAM"
+      "Label": "CARINA · NIRCAM",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 21,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#38BDF8",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#2BE4EA",
-      "Label": "SHINJUKU · 2077"
+      "Label": "SHINJUKU · 2077",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 9,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#F43F5E",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

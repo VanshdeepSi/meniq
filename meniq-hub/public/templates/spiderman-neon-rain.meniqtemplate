@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "Oswald",
       "AccentHex": "#F43F5E",
-      "Label": "MANHATTAN · 02"
+      "Label": "MANHATTAN · 02",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 21,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#22D3EE",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

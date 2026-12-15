@@ -95,6 +95,69 @@ namespace OpenPixel.UI
             ForceRepaintAllWidgets(state);
         }
 
+        public static void PinOrToggleIosWidget(GlobalAppState state, WidgetType type, string sizeClass = "medium", List<int> stackTypes = null)
+        {
+            string normSize = string.IsNullOrWhiteSpace(sizeClass) ? "medium" : sizeClass.Trim().ToLowerInvariant();
+            DesktopWidgetForm existing = _widgets.Find(w => !w.IsDisposed && w.WidgetType == type);
+            if (existing != null)
+            {
+                bool sameSize = string.Equals(existing.SizeClass ?? "medium", normSize, StringComparison.OrdinalIgnoreCase);
+                if (sameSize && stackTypes == null)
+                {
+                    ToggleDesktopWidget(state, type);
+                    return;
+                }
+                existing.SizeClass = normSize;
+                if (stackTypes != null && stackTypes.Count > 0)
+                {
+                    existing.StackTypes.Clear();
+                    existing.StackTypes.AddRange(stackTypes);
+                    existing.ActiveStackIndex = 0;
+                }
+                existing.ApplyArchetypeMetadata(new WidgetPinRecord
+                {
+                    Type = (int)type,
+                    X = existing.ScreenX,
+                    Y = existing.ScreenY,
+                    ScalePercent = existing.ScalePercent,
+                    SizeClass = normSize,
+                    StackTypes = new List<int>(existing.StackTypes),
+                    CornerRadiusDip = existing.CornerRadiusDip
+                });
+                existing.ApplyScale(existing.ScalePercent, keepTopLeft: true);
+                existing.ForceRenderNow();
+                NotifyWidgetLayoutChanged(state, existing);
+                ConfigManager.SaveAtomic(state);
+                return;
+            }
+
+            int x = 56 + _widgets.Count * 36;
+            int y = 92 + _widgets.Count * 28;
+            var rec = new WidgetPinRecord
+            {
+                Type = (int)type,
+                X = x,
+                Y = y,
+                ScalePercent = 100,
+                StyleMode = 0,
+                OpacityPercent = 100,
+                CornerRadiusDip = 26.0f,
+                SizeClass = normSize,
+                StackTypes = stackTypes != null ? new List<int>(stackTypes) : new List<int>()
+            };
+            var form = new DesktopWidgetForm(state, type, x, y);
+            form.CornerRadiusDip = 26.0f;
+            form.ApplyArchetypeMetadata(rec);
+            form.ApplyScale(100, keepTopLeft: true);
+            _widgets.Add(form);
+            form.Show();
+            form.AttachAndRender();
+            state.Settings.PinnedWidgets.RemoveAll(p => p.Type == (int)type);
+            state.Settings.PinnedWidgets.Add(rec);
+            SaveCurrentWallpaperLayout(state);
+            ConfigManager.SaveAtomic(state);
+        }
+
         public static void ToggleDesktopWidget(GlobalAppState state, WidgetType type)
         {
             DesktopWidgetForm existing = _widgets.Find(w => w.WidgetType == type);
@@ -173,7 +236,8 @@ namespace OpenPixel.UI
                 form.OpacityPercent = pin.OpacityPercent > 0 ? Math.Clamp(pin.OpacityPercent, 35, 100) : 100;
                 form.GlassBlurOverride = pin.GlassBlurOverride;
                 form.CornerRadiusDip = pin.CornerRadiusDip > 1.0f ? Math.Clamp(pin.CornerRadiusDip, 4.0f, 36.0f) : 22.0f;
-                if (pin.ScalePercent != 100) form.ApplyScale(pin.ScalePercent, keepTopLeft: true);
+                form.ApplyArchetypeMetadata(pin);
+                if (pin.ScalePercent != 100 || pin.NormW > 0.01 || pin.NormH > 0.01 || (int)type >= 24) form.ApplyScale(pin.ScalePercent > 0 ? pin.ScalePercent : 100, keepTopLeft: true);
                 _widgets.Add(form);
                 form.Show();
                 form.AttachAndRender();
@@ -205,6 +269,9 @@ namespace OpenPixel.UI
             record.Align = form.CustomAlign ?? "left";
             record.Label = form.CustomLabel ?? "";
             record.AccentHex = form.CustomAccentHex ?? "";
+            record.SizeClass = string.IsNullOrWhiteSpace(form.SizeClass) ? "medium" : form.SizeClass;
+            record.StackTypes = form.StackTypes != null ? new List<int>(form.StackTypes) : new List<int>();
+            record.ActiveStackIndex = form.ActiveStackIndex;
             SaveCurrentWallpaperLayout(state);
         }
 
@@ -411,7 +478,10 @@ namespace OpenPixel.UI
                     AccentHex = rec.AccentHex ?? "",
                     Label = rec.Label ?? "",
                     NormW = rec.NormW,
-                    NormH = rec.NormH
+                    NormH = rec.NormH,
+                    SizeClass = string.IsNullOrWhiteSpace(rec.SizeClass) ? "medium" : rec.SizeClass,
+                    StackTypes = rec.StackTypes != null ? new List<int>(rec.StackTypes) : new List<int>(),
+                    ActiveStackIndex = rec.ActiveStackIndex
                 });
 
                 var existing = recreateAll ? null : _widgets.Find(w => !w.IsDisposed && w.WidgetType == wt);
@@ -434,7 +504,7 @@ namespace OpenPixel.UI
                     form.GlassBlurOverride = rec.GlassBlurOverride;
                     form.CornerRadiusDip = rec.CornerRadiusDip > 1.0f ? rec.CornerRadiusDip : 22.0f;
                     form.ApplyArchetypeMetadata(rec);
-                    if (rec.ScalePercent != 100 || rec.NormW > 0.01 || rec.NormH > 0.01) form.ApplyScale(rec.ScalePercent, keepTopLeft: true);
+                    if (rec.ScalePercent != 100 || rec.NormW > 0.01 || rec.NormH > 0.01 || (int)wt >= 24) form.ApplyScale(rec.ScalePercent > 0 ? rec.ScalePercent : 100, keepTopLeft: true);
                     _widgets.Add(form);
                     form.Show();
                     form.AttachAndRender();
@@ -465,6 +535,7 @@ namespace OpenPixel.UI
             TelemetryHistory.Sample(state.Telemetry);
             StockQuotes.Refresh(state.Settings.StockSymbols);
             WeatherService.EnsureFresh(state);
+            IosWidgetTelemetryService.EnsureBluetoothBatteriesFresh(state);
             SyncWallpaperChangeIfNeeded(state);
 
             for (int i = _widgets.Count - 1; i >= 0; --i)

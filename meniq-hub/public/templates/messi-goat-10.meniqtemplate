@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "Oswald",
       "AccentHex": "#FACC15",
-      "Label": "NO. 10 · CAMPEÓN"
+      "Label": "NO. 10 · CAMPEÓN",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 21,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#38BDF8",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#FB7185",
-      "Label": "DOLOMITES · 2840M"
+      "Label": "DOLOMITES · 2840M",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 8,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#FB7185",
-      "Label": ""
+      "Label": "",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

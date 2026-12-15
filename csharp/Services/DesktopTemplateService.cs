@@ -31,6 +31,8 @@ namespace OpenPixel.Services
         public string FontFamily { get; set; } = "";
         public string AccentHex { get; set; } = "";
         public string Label { get; set; } = "";
+        public string SizeClass { get; set; } = "medium";
+        public List<int> StackTypes { get; set; } = new();
     }
 
     public sealed class TemplateWallpaperSpec
@@ -291,7 +293,9 @@ namespace OpenPixel.Services
                         Align = w.Align ?? "left",
                         FontFamily = w.FontFamily ?? "",
                         AccentHex = w.AccentHex ?? "",
-                        Label = w.Label ?? ""
+                        Label = w.Label ?? "",
+                        SizeClass = string.IsNullOrWhiteSpace(w.SizeClass) ? "medium" : w.SizeClass,
+                        StackTypes = w.StackTypes != null ? new List<int>(w.StackTypes) : new List<int>()
                     });
                 }
             }
@@ -445,19 +449,20 @@ namespace OpenPixel.Services
                         foreach (var tw in spec.Widgets)
                         {
                             if (tw == null) continue;
+                            int resolvedType = tw.Type > 0 ? tw.Type : ResolveIosArchetypeType(tw.Archetype, tw.Type);
                             int px = wa.Left + (int)Math.Round(Math.Clamp(tw.NormX, 0.0, 0.92) * wa.Width);
                             int py = wa.Top + (int)Math.Round(Math.Clamp(tw.NormY, 0.0, 0.88) * wa.Height);
                             int accentArgb = tw.CustomAccentArgb != 0 ? tw.CustomAccentArgb : ParseHexArgb(tw.AccentHex);
                             pinList.Add(new WidgetPinRecord
                             {
-                                Type = tw.Type,
+                                Type = resolvedType,
                                 X = px,
                                 Y = py,
                                 ScalePercent = Math.Clamp(tw.ScalePercent > 0 ? tw.ScalePercent : 100, 60, 200),
                                 StyleMode = tw.StyleMode,
                                 OpacityPercent = tw.OpacityPercent > 0 ? Math.Clamp(tw.OpacityPercent, 35, 100) : 100,
                                 GlassBlurOverride = tw.GlassBlurOverride,
-                                CornerRadiusDip = tw.CornerRadiusDip > 1.0f ? tw.CornerRadiusDip : 22.0f,
+                                CornerRadiusDip = tw.CornerRadiusDip > 1.0f ? tw.CornerRadiusDip : 24.0f,
                                 CustomAccentArgb = accentArgb,
                                 Archetype = tw.Archetype ?? "",
                                 FontFamily = tw.FontFamily ?? "",
@@ -465,7 +470,9 @@ namespace OpenPixel.Services
                                 AccentHex = tw.AccentHex ?? "",
                                 Label = tw.Label ?? "",
                                 NormW = tw.NormW > 0 ? Math.Clamp(tw.NormW, 0.06, 0.80) : 0.0,
-                                NormH = tw.NormH > 0 ? Math.Clamp(tw.NormH, 0.04, 0.70) : 0.0
+                                NormH = tw.NormH > 0 ? Math.Clamp(tw.NormH, 0.04, 0.70) : 0.0,
+                                SizeClass = string.IsNullOrWhiteSpace(tw.SizeClass) ? "medium" : tw.SizeClass.Trim().ToLowerInvariant(),
+                                StackTypes = tw.StackTypes != null ? new List<int>(tw.StackTypes) : new List<int>()
                             });
                         }
                     }
@@ -548,6 +555,19 @@ namespace OpenPixel.Services
                 }
             }
         }
+
+        private static int ResolveIosArchetypeType(string arch, int fallback) => (arch ?? "").Trim().ToLowerInvariant() switch
+        {
+            "ios-battery-rings" => (int)WidgetType.IosBatteryRings,
+            "ios-smart-stack" => (int)WidgetType.IosSmartStack,
+            "ios-weather-sky" => (int)WidgetType.IosWeatherSky,
+            "ios-activity-rings" => (int)WidgetType.IosActivityRings,
+            "ios-calendar-countdown" => (int)WidgetType.IosCalendarCountdown,
+            "ios-world-clock" => (int)WidgetType.IosWorldClock,
+            "ios-photos-memory" => (int)WidgetType.IosPhotosMemory,
+            "ios-now-playing" => (int)WidgetType.IosNowPlaying,
+            _ => fallback
+        };
 
         private static readonly System.Threading.SemaphoreSlim ApplyQueueGate = new(1, 1);
         private static readonly object ApplyCancelLock = new();

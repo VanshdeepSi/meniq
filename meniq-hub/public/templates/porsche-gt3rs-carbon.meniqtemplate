@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#F43F5E",
-      "Label": "WEISSACH · GT3 RS"
+      "Label": "WEISSACH · GT3 RS",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 20,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#F43F5E",
-      "Label": "WET PADDOCK"
+      "Label": "WET PADDOCK",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

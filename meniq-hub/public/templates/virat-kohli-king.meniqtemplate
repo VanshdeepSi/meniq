@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#38BDF8",
-      "Label": "INDIA · NO. 18"
+      "Label": "INDIA · NO. 18",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 12,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#FACC15",
-      "Label": "TEST · DAY NIGHT"
+      "Label": "TEST · DAY NIGHT",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

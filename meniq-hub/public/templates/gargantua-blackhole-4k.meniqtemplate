@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#FB923C",
-      "Label": "HORIZON · 0.04C"
+      "Label": "HORIZON · 0.04C",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 12,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#FB923C",
-      "Label": "ACCRETION SYNC"
+      "Label": "ACCRETION SYNC",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {

@@ -37,7 +37,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#FBBF24",
-      "Label": "CASSINI · SATURN"
+      "Label": "CASSINI · SATURN",
+      "SizeClass": "medium",
+      "StackTypes": []
     },
     {
       "Type": 12,
@@ -55,7 +57,9 @@
       "Align": "left",
       "FontFamily": "",
       "AccentHex": "#FBBF24",
-      "Label": "ENCELADUS EPOCH"
+      "Label": "ENCELADUS EPOCH",
+      "SizeClass": "medium",
+      "StackTypes": []
     }
   ],
   "Lyrics": {
