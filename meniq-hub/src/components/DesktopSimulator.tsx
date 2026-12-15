@@ -36,13 +36,18 @@ export const DesktopSimulator: React.FC<DesktopSimulatorProps> = ({ item, onClos
   const [expanded, setExpanded] = useState(false);
   const [applyStatus, setApplyStatus] = useState<'idle' | 'http' | 'protocol'>('idle');
 
+  const closeClean = () => {
+    document.body.style.overflow = '';
+    onClose();
+  };
+
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (expanded) setExpanded(false);
-        else onClose();
+        else closeClean();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -85,7 +90,7 @@ export const DesktopSimulator: React.FC<DesktopSimulatorProps> = ({ item, onClos
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 p-3 backdrop-blur-xl sm:p-5"
-      onClick={onClose}
+      onClick={closeClean}
     >
       <motion.div
         initial={{ opacity: 0, scale: 0.965, y: 12 }}
@@ -146,7 +151,7 @@ export const DesktopSimulator: React.FC<DesktopSimulatorProps> = ({ item, onClos
 
             <button
               type="button"
-              onClick={onClose}
+              onClick={closeClean}
               aria-label="Close simulator"
               className="rounded-xl border border-white/10 bg-white/[0.04] p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white"
             >

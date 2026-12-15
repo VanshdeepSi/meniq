@@ -648,10 +648,9 @@ namespace OpenPixel.UI
             {
                 Win32Layered.SetWindowLongPtr(Handle, GWL_EXSTYLE, new IntPtr(ex & ~WS_EX_TOPMOST));
             }
-            IntPtr progman = FindWindow("Progman", null);
-            if (progman != IntPtr.Zero && Win32Layered.GetWindowLongPtr(Handle, GWL_HWNDPARENT) != progman)
+            if (Win32Layered.GetWindowLongPtr(Handle, GWL_HWNDPARENT) != IntPtr.Zero)
             {
-                Win32Layered.SetWindowLongPtr(Handle, GWL_HWNDPARENT, progman);
+                Win32Layered.SetWindowLongPtr(Handle, GWL_HWNDPARENT, IntPtr.Zero);
             }
             Win32Layered.SetWindowPos(Handle, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }

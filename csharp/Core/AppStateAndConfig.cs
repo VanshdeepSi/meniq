@@ -1250,6 +1250,10 @@ namespace OpenPixel.Core
                                 SyncSettingsToLauncherSlots(state);
                             }
                             loadedSettings = true;
+                            if (string.Equals(candidate, path, StringComparison.Ordinal) && !File.Exists(bakPath))
+                            {
+                                try { File.Copy(path, bakPath, overwrite: true); } catch { }
+                            }
                             break;
                         }
                     }

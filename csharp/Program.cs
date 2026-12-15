@@ -537,6 +537,13 @@ namespace OpenPixel
             else if (_state.Settings.ProceduralWallpaperTheme > 0) AuxiliaryWindows.UpdateProceduralWallpaper(_state);
             RegisterUsbDeviceNotifications();
             RenderIslandNow();
+            try
+            {
+                using var cp = Process.GetCurrentProcess();
+                double fpMs = (DateTime.Now - cp.StartTime).TotalMilliseconds;
+                ConfigManager.LogDiagnostic($"FIRST_PAINT_MS={fpMs:F1}");
+            }
+            catch { }
             if (AmbienceShouldAnimate()) StartAnimTimer();
 
             // Trim startup working-set spike once initialization settles, then periodically while idle
@@ -2721,16 +2728,23 @@ namespace OpenPixel
             }
         }
 
+        internal static readonly long ProcessMainStartTicks = Stopwatch.GetTimestamp();
+
         [STAThread]
         private static int Main(string[] args)
         {
-            // Fast elevated helper path for one-click Deep RAM Clean (no UI, no mutex conflict)
+            // Ultra-fast IPC paths (<50ms) before WinForms/Skia/config init when primary instance is live
             for (int i = 0; i < args.Length; ++i)
             {
                 if (string.Equals(args[i], "--clean-ram", StringComparison.OrdinalIgnoreCase))
                 {
                     MemoryOptimizerService.RunCleanSync(MemoryCleanAreas.SmartDefault, protectForeground: false);
                     return 0;
+                }
+                if (args[i] == "--uri" && i + 1 < args.Length)
+                {
+                    if (TrySendIpcPipeCommand("URI:" + args[i + 1]))
+                        return 0;
                 }
             }
 
@@ -2865,6 +2879,10 @@ namespace OpenPixel
                 if (args[i] == "--self-test")
                 {
                     return RunAutomatedSelfTests();
+                }
+                if (args[i] == "--verify-phase5")
+                {
+                    return RunPhase5Verification();
                 }
                 if (args[i] == "--tools-test")
                 {
@@ -3027,7 +3045,7 @@ namespace OpenPixel
                 return 0;
 
             bool bypassSingleInstance = Array.Exists(args, a =>
-                a == "--self-test" || a == "--install" || a == "--uninstall" ||
+                a == "--self-test" || a == "--verify-phase5" || a == "--install" || a == "--uninstall" ||
                 a == "--render-test" || a == "--widget-test" || a == "--glass-test" ||
                 a == "--hud-test" || a == "--idle-test" || a == "--qr-test");
 
@@ -3079,12 +3097,12 @@ namespace OpenPixel
                 return 0;
             }
 
-            // Start loopback/deck listeners & sync startup registry in background so the notch shows immediately
+            // Start loopback/deck server immediately on its own thread; run startup/URI tasks concurrently
+            _ = Task.Run(() => { try { LocalNetworkServers.Start(state); } catch { } });
             _ = Task.Run(() =>
             {
                 try { ConfigManager.ApplyLaunchAtStartup(state.Settings.LaunchAtStartup); } catch { }
                 try { ConfigManager.ApplyUriProtocolRegistration(); } catch { }
-                try { LocalNetworkServers.Start(state); } catch { }
             });
 
             AutoUpdater.CleanupAnyStagedUpdates();
@@ -3202,6 +3220,92 @@ namespace OpenPixel
         // ====================================================================
         // Comprehensive C# .NET 10 Automated Self-Test Suite (`--self-test`)
         // ====================================================================
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowDisplayAffinity(IntPtr hWnd, out uint pdwAffinity);
+
+        private static int RunPhase5Verification()
+        {
+            var sb = new StringBuilder();
+            int fails = 0;
+            void AssertCheck(string name, bool ok, string detail = "")
+            {
+                if (!ok) fails++;
+                sb.AppendLine($"[{(ok ? "PASS" : "FAIL")}] {name}" + (string.IsNullOrEmpty(detail) ? "" : $" :: {detail}"));
+            }
+
+            var state = GlobalAppState.Instance;
+            ConfigManager.Load(state);
+
+            // 1. MonotonicMediaClock 20s progression + backwards-jitter guard + FormatTimeSec
+            var clock = new MediaSessionState { HasSession = true, IsPlaying = true, DurationSec = 240.0 };
+            clock.ResetClock(10.0, true, "sig-0", "track-a");
+            double prev = 10.0;
+            int backJumps = 0;
+            for (int step = 1; step <= 20; step++)
+            {
+                // Inject simulated stale SMTC packet (-0.9s behind true elapsed) & check monotonic forward!
+                double simTrue = 10.0 + step;
+                clock.MonotonicPosSec = simTrue;
+                clock.AnchorPosSec = simTrue;
+                clock.AnchorTicks = Stopwatch.GetTimestamp();
+                clock.NudgeOrSnapFromSmtc(simTrue - 0.85, 240.0, true, $"sig-{step}", "track-a", false, false);
+                double cur = clock.AdvanceMonotonicClock();
+                if (cur < prev - 0.001) backJumps++;
+                prev = cur;
+            }
+            string fmt225 = IslandTabsRenderer.FormatTimeSec(225.0);
+            string fmt59 = IslandTabsRenderer.FormatTimeSec(59.9);
+            AssertCheck("MonotonicMediaClock 20s forward-only progression", backJumps == 0 && prev >= 29.9, $"backJumps={backJumps} end={prev:F2}s");
+            AssertCheck("FormatTimeSec valid mm:ss formatting", fmt225 == "3:45" && fmt59 == "0:59", $"225={fmt225}, 59.9={fmt59}");
+
+            // 2. FloatingLyricsForm default DesktopBehindApps: WS_EX_TOPMOST == 0
+            state.Settings.LyricsStudio ??= new LyricsStudioSettings();
+            state.Settings.LyricsStudio.WindowLayerMode = LyricsWindowLayerMode.DesktopBehindApps;
+            state.Settings.LyricsStudio.FloatingEnabled = true;
+            state.Media.HasSession = true;
+            state.Media.IsPlaying = true;
+            using (var fl = new FloatingLyricsForm(state, desktopLayerMode: false))
+            {
+                fl.Show();
+                fl.SyncModeState();
+                long ex = Win32Layered.GetWindowLongPtr(fl.Handle, -20).ToInt64();
+                bool notTopmost = (ex & 0x00000008L) == 0;
+                AssertCheck("FloatingLyricsForm DesktopBehindApps WS_EX_TOPMOST == 0", notTopmost, $"exStyle=0x{ex:X}");
+            }
+
+            // 3. Screenshot WDA_EXCLUDEFROMCAPTURE toggle + Gaming Hide / Alt+Tab restore
+            using (var main = new IslandMainForm(forceOnboarding: false))
+            {
+                main.Show();
+                state.Settings.HideFromScreenshots = true;
+                WindowsSystemHooks.ApplyWindowCaptureAffinity(main.Handle, state);
+                GetWindowDisplayAffinity(main.Handle, out uint affOn);
+
+                state.Settings.HideFromScreenshots = false;
+                WindowsSystemHooks.ApplyWindowCaptureAffinity(main.Handle, state);
+                GetWindowDisplayAffinity(main.Handle, out uint affOff);
+                AssertCheck("WDA_EXCLUDEFROMCAPTURE toggles ON (0x11) and OFF (0x0)", affOn == 0x11 && affOff == 0x0, $"on=0x{affOn:X} off=0x{affOff:X}");
+
+                state.Settings.HideNotchWhileGaming = true;
+                state.IsFullscreenGameActive = true;
+                state.IslandOpen = false;
+                state.ToastActive = false;
+                main.RenderIslandNow();
+                bool hiddenInGame = !main.Visible;
+
+                state.IsFullscreenGameActive = false;
+                main.RenderIslandNow();
+                bool restoredAfterGame = main.Visible;
+                AssertCheck("Gaming Mode hides notch while gaming and restores on exit/Alt+Tab", hiddenInGame && restoredAfterGame, $"hidden={hiddenInGame} restored={restoredAfterGame}");
+            }
+
+            // 4. DesktopWidgetForm default cursor & WidgetsEditMode == false
+            AssertCheck("WidgetsEditMode defaults to false", !state.WidgetsEditMode);
+            string outPath = Path.Combine(ConfigManager.GetAppDataDirectory(), "phase5_verify_report.txt");
+            File.WriteAllText(outPath, sb.ToString() + $"FAILS={fails}\n");
+            return fails == 0 ? 0 : 1;
+        }
+
         private static int RunAutomatedSelfTests()
         {
             var sb = new StringBuilder();
