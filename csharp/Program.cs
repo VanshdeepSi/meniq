@@ -1211,6 +1211,10 @@ namespace OpenPixel
             if (s.Theme != SurfaceTheme.LiquidGlass && s.Theme != SurfaceTheme.CandyGlass && s.Theme != SurfaceTheme.Acrylic) return false;
             if (PowerAndDisplayProfile.IsBatteryLowPowerActive(_state)) return false;
             if (_state.IsFullscreenGameActive && !_state.IslandOpen && !s.GameStripShowBackground) return false;
+            // Music tab & album-tinted resting pill paint their own opaque album gradient backdrop
+            if (s.CardBackground == CardBackgroundMode.AlbumColours && _state.Media.HasSession &&
+                (!_state.IslandOpen || _state.ShownPanel == PanelId.Music))
+                return false;
             return true;
         }
 
@@ -1283,19 +1287,20 @@ namespace OpenPixel
                         (_state.IsFullscreenGameActive && !_state.IslandOpen &&
                          _state.Settings.GameOverlayMasterEnabled &&
                          _state.Settings.GameOverlayMode == GameOverlayMode.SlimStrip && gh < 20.0f);
-                    if (!collapsedShape && gw >= 32.0f && gh >= 18.0f)
+                    if (!collapsedShape && gw >= 36.0f && gh >= 22.0f)
                     {
-                        int bx = Bounds.Left + (int)MathF.Round(gl) + 1;
-                        int by = Bounds.Top + (int)MathF.Round(gt);
-                        int bw = Math.Max(16, (int)MathF.Round(gw) - 2);
-                        int bh = Math.Max(12, (int)MathF.Round(gh) - 1);
+                        // Inset slightly so 8px Win11 DWM corners never poke outside the 22px+ Notch bottom curves
+                        int bx = Bounds.Left + (int)MathF.Round(gl) + 4;
+                        int by = Bounds.Top + (int)MathF.Round(gt) + 1;
+                        int bw = Math.Max(16, (int)MathF.Round(gw) - 8);
+                        int bh = Math.Max(12, (int)MathF.Round(gh) - 6);
                         var tightRect = new Rectangle(bx, by, bw, bh);
                         long sig = ((long)bw & 0xFFFL)
                                  | (((long)bh & 0xFFFL) << 12)
                                  | (((long)Math.Round(gr * 2.0f) & 0xFFL) << 24)
                                  | ((long)_state.Settings.Edge << 36);
                         _dwmBacking.SyncBehindRounded(
-                            Handle, tightRect, gr,
+                            Handle, tightRect, Math.Max(8.0f, gr - 4.0f),
                             GetIslandDwmTint(collapsedShape),
                             _state.Settings.HideFromScreenshots, sig);
                     }

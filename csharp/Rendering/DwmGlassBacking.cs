@@ -243,11 +243,13 @@ namespace OpenPixel.Rendering
 
         private void ApplyAccent(int state, uint abgr)
         {
-            // Ensure Windows 11 DWM rounds native Acrylic backdrop corners cleanly
+            // Ensure Windows 11 DWM rounds native Acrylic corners without adding a harsh outer 1px border
             try
             {
                 int cornerPref = 2; // DWMWCP_ROUND
                 DwmSetWindowAttribute(Handle, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref cornerPref, sizeof(int));
+                int noBorder = unchecked((int)0xFFFFFFFE); // DWMWA_COLOR_NONE
+                DwmSetWindowAttribute(Handle, 34 /* DWMWA_BORDER_COLOR */, ref noBorder, sizeof(int));
             }
             catch { }
             var policy = new AccentPolicy

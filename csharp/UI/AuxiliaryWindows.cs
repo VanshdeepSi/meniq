@@ -3003,10 +3003,10 @@ namespace OpenPixel.UI
 
             if (wantsHwGlass)
             {
-                _backingOffX = Math.Max(0, (int)MathF.Round(barRect.X * tbScale) + 1);
-                _backingOffY = Math.Max(0, (int)MathF.Round(barRect.Y * tbScale));
-                int bw = Math.Max(24, (int)MathF.Floor(barRect.Width * tbScale) - 2);
-                int bh = Math.Max(16, (int)MathF.Floor(barRect.Height * tbScale) - 1);
+                _backingOffX = Math.Max(0, (int)MathF.Round(barRect.X * tbScale) + 3);
+                _backingOffY = Math.Max(0, (int)MathF.Round(barRect.Y * tbScale) + 2);
+                int bw = Math.Max(24, (int)MathF.Floor(barRect.Width * tbScale) - 6);
+                int bh = Math.Max(16, (int)MathF.Floor(barRect.Height * tbScale) - 5);
                 var tightDockRect = new Rectangle(Bounds.Left + _backingOffX, Bounds.Top + _backingOffY, bw, bh);
                 uint tintAbgr = theme.IsLight
                     ? DwmGlassBackingForm.PackAbgr(166, 236, 240, 248)
@@ -4640,7 +4640,8 @@ namespace OpenPixel.UI
                 uint tint = light
                     ? DwmGlassBackingForm.PackAbgr(168, 240, 243, 248)
                     : DwmGlassBackingForm.PackAbgr(199, 11, 13, 20);
-                _dwmBacking.SyncBehindRounded(Handle, Bounds, r * _scale, tint, _state.Settings.HideFromScreenshots);
+                var insetRect = new Rectangle(Left + 2, Top + 2, Math.Max(12, Width - 4), Math.Max(12, Height - 4));
+                _dwmBacking.SyncBehindRounded(Handle, insetRect, Math.Max(6.0f, r * _scale - 2.0f), tint, _state.Settings.HideFromScreenshots);
             }
             else
             {

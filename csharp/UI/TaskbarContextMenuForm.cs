@@ -360,7 +360,8 @@ namespace OpenPixel.UI
                     : (_state.Settings.Theme == SurfaceTheme.CandyGlass
                         ? DwmGlassBackingForm.PackAbgr(182, 28, 14, 34)
                         : DwmGlassBackingForm.PackAbgr(199, 11, 13, 20));
-                _dwmBacking.SyncBehindRounded(Handle, Bounds, radius * _scale, tint, _state.Settings.HideFromScreenshots);
+                var insetRect = new Rectangle(Left + 2, Top + 2, Math.Max(12, Width - 4), Math.Max(12, Height - 4));
+                _dwmBacking.SyncBehindRounded(Handle, insetRect, Math.Max(6.0f, radius * _scale - 2.0f), tint, _state.Settings.HideFromScreenshots);
             }
             else
             {
