@@ -2112,6 +2112,21 @@ namespace OpenPixel.Services
                 SendKeyChord(new byte[] { 0x12, 0x09 });
                 return true;
             }
+            if (k == "show_desktop")
+            {
+                SendKeyChord(new byte[] { 0x5B, (byte)'D' });
+                return true;
+            }
+            if (k == "task_view")
+            {
+                SendKeyChord(new byte[] { 0x5B, 0x09 });
+                return true;
+            }
+            if (k == "alt_back")
+            {
+                SendKeyChord(new byte[] { 0x12, 0x25 });
+                return true;
+            }
             IntPtr fg = GetForegroundWindow();
             if (fg == IntPtr.Zero) return false;
             if (k == "minimize") return ShowWindow(fg, 6);

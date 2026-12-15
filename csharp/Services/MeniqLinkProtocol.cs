@@ -337,10 +337,11 @@ namespace OpenPixel.Services
             bool isMediaRemote = path.Equals("/api/media/remote", StringComparison.OrdinalIgnoreCase);
             bool isWinAct = path.Equals("/api/window/action", StringComparison.OrdinalIgnoreCase);
             bool isPhoneBat = path.Equals("/api/phone-battery", StringComparison.OrdinalIgnoreCase);
+            bool isOpenUrl = path.Equals("/api/open-url", StringComparison.OrdinalIgnoreCase);
 
             if (!isClipboard && !isShelfDl && !isShelfList && !isAudioSel && !isMixerSet && !isTplApply && !isTplCurrent && !isTplUndo &&
                 !isShot && !isDisconnect && !isShelfMutate && !isPowerAct && !isPowerTimer && !isBrightness &&
-                !isDnd && !isMediaRemote && !isWinAct && !isPhoneBat)
+                !isDnd && !isMediaRemote && !isWinAct && !isPhoneBat && !isOpenUrl)
                 return false;
 
             bool isLoopbackHost = remoteIp == "127.0.0.1" || remoteIp == "::1" || remoteIp == "::ffff:127.0.0.1";
@@ -352,6 +353,40 @@ namespace OpenPixel.Services
             }
 
             if (state.FirewallBlockedPort != 0) state.FirewallBlockedPort = 0;
+
+            if (isOpenUrl)
+            {
+                string targetUrl = ExtractJsonString(qParams, bodyUtf8, "url").Trim();
+                if (!targetUrl.Contains("://", StringComparison.Ordinal))
+                    targetUrl = "https://" + targetUrl;
+                if (Uri.TryCreate(targetUrl, UriKind.Absolute, out Uri parsed) &&
+                    (parsed.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
+                     parsed.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(parsed.AbsoluteUri) { UseShellExecute = true });
+                        long nowMs = ConfigManager.GetTickMs();
+                        lock (state.SyncRoot)
+                        {
+                            state.ToastPopupType = TopPopupType.Notice;
+                            state.ToastTitle = "Opened Link on PC";
+                            state.ToastSubtitle = parsed.Host;
+                            state.ToastAccent = Color.FromArgb(255, 56, 189, 248);
+                            state.ToastIsReminder = false;
+                            state.ToastStartMs = nowMs;
+                            state.ToastExpireMs = nowMs + 2400;
+                            state.ToastActive = true;
+                        }
+                        WindowsSystemHooks.RequestUiWake();
+                        resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes("{\"ok\":true}"), "Cache-Control: no-store\r\n");
+                        return true;
+                    }
+                    catch { }
+                }
+                resp = ("400 Bad Request", "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Invalid URL\"}"), "Cache-Control: no-store\r\n");
+                return true;
+            }
 
             if (isPhoneBat)
             {

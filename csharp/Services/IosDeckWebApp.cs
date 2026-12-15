@@ -356,6 +356,22 @@ namespace OpenPixel.Services
                     state.Settings.GameOverlayMasterEnabled = !state.Settings.GameOverlayMasterEnabled;
                     ConfigManager.SaveAtomic(state);
                     break;
+                case "awake":
+                    FileMagicService.CycleKeepAwake(state);
+                    break;
+                case "easy_snap":
+                    state.Settings.EasySnapEnabled = !state.Settings.EasySnapEnabled;
+                    ConfigManager.SaveAtomic(state);
+                    break;
+                case "show_desktop":
+                    LocalNetworkServers.ExecuteActiveWindowCommand("show_desktop");
+                    break;
+                case "task_view":
+                    LocalNetworkServers.ExecuteActiveWindowCommand("task_view");
+                    break;
+                case "alt_back":
+                    LocalNetworkServers.ExecuteActiveWindowCommand("alt_back");
+                    break;
 
                 // Apps
                 case "launch_app":
@@ -538,6 +554,8 @@ namespace OpenPixel.Services
                     gpu = (int)MathF.Round(state.Telemetry.GpuPercent),
                     ram = (int)MathF.Round(mem.LoadPercent),
                     ramFree = MemoryOptimizerService.FormatBytes(mem.AvailableBytes),
+                    bat = state.Telemetry.BatteryPercent,
+                    batChg = state.Telemetry.IsCharging,
                     cpuTempAvailable = state.Telemetry.CpuTempAvailable,
                     cpuTempC = (int)MathF.Round(state.Telemetry.CpuTempC),
                     gpuTempAvailable = state.Telemetry.GpuTempAvailable,
@@ -563,6 +581,8 @@ namespace OpenPixel.Services
                     },
                     focusOn = state.FocusModeEnabled,
                     nightOn = state.NightLightEnabled,
+                    awakeOn = FileMagicService.IsKeepAwakeActive,
+                    snapOn = state.Settings.EasySnapEnabled,
                     gameOn = state.Settings.GameOverlayMasterEnabled,
                     theme = new
                     {
@@ -623,13 +643,14 @@ namespace OpenPixel.Services
 <title>meniq Link</title>
 <style>
   :root {
-    --bg: #07080A;
-    --surface: #0E1015;
-    --surface-2: #151820;
-    --hair: rgba(255, 255, 255, 0.07);
-    --hair-hi: rgba(255, 255, 255, 0.14);
+    --bg: #050608;
+    --surface: #0C0E13;
+    --surface-2: #141821;
+    --metal: linear-gradient(180deg, #191D27 0%, #0D1016 100%);
+    --hair: rgba(255, 255, 255, 0.08);
+    --hair-hi: rgba(255, 255, 255, 0.16);
     --ink: #F2F4F8;
-    --muted: rgba(203, 210, 224, 0.52);
+    --muted: rgba(203, 210, 224, 0.56);
     --accent: #38BDF8;
     --emerald: #30D158;
     --amber: #FF9F0A;
@@ -640,7 +661,7 @@ namespace OpenPixel.Services
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
-    background: radial-gradient(90% 42% at 50% -10%, rgba(255,255,255,0.032), transparent 65%), var(--bg);
+    background: radial-gradient(85% 38% at 50% -10%, rgba(56,189,248,0.045), transparent 65%), var(--bg);
     color: var(--ink);
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
     overscroll-behavior: none;
@@ -769,12 +790,40 @@ namespace OpenPixel.Services
   .wheel-notch.mid { background: rgba(56,189,248,0.65); width: 26px; }
   .pad-surface {
     position: relative; flex: 1 1 auto; min-height: 220px;
-    background-color: #080A0E;
-    background-image: radial-gradient(rgba(255,255,255,0.055) 1px, transparent 1px);
-    background-size: 20px 20px;
+    background-color: #06080B;
+    background-image: radial-gradient(rgba(255,255,255,0.065) 1px, transparent 1px);
+    background-size: 18px 18px;
     touch-action: none; overscroll-behavior: none; user-select: none; -webkit-user-select: none;
     display: flex; align-items: center; justify-content: center; overflow: hidden;
   }
+  .pad-gesture-badge {
+    position: absolute; top: 10px; right: 10px; z-index: 5; pointer-events: none;
+    padding: 4px 9px; border-radius: 999px;
+    background: rgba(12, 14, 20, 0.86); border: 1px solid var(--hair-hi);
+    font-size: 10.5px; font-weight: 600; color: var(--muted); letter-spacing: 0.01em;
+    font-variant-numeric: tabular-nums; transition: color .14s ease, border-color .14s ease;
+  }
+  .pad-gesture-badge.live { color: #7DD3FC; border-color: rgba(56,189,248,0.4); }
+  .pad-macro-strip {
+    display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 2px 0;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch; flex: 0 0 auto;
+  }
+  .pad-macro-strip::-webkit-scrollbar { display: none; }
+  .macro-btn {
+    flex: 0 0 auto; padding: 7px 11px; border-radius: 12px;
+    border: 1px solid var(--hair); border-top-color: var(--hair-hi);
+    background: var(--metal); color: var(--ink); font-size: 11.5px; font-weight: 600;
+    cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.45);
+  }
+  .macro-btn:active { transform: scale(0.95); }
+  .macro-btn.active { border-color: rgba(56,189,248,0.42); color: #7DD3FC; }
+  .pad-popover {
+    display: none; flex-direction: column; gap: 8px; padding: 12px;
+    border-radius: 18px; background: #10131B;
+    border: 1px solid var(--hair-hi); box-shadow: 0 12px 28px rgba(0,0,0,0.65);
+  }
+  .pad-popover.open { display: flex; }
   .pad-halo {
     position: absolute; width: 130px; height: 130px; border-radius: 50%; pointer-events: none;
     background: radial-gradient(circle, rgba(255,255,255,0.12) 0%, rgba(56,189,248,0.06) 42%, transparent 72%);
@@ -808,84 +857,122 @@ namespace OpenPixel.Services
   .kbtn:active { background: rgba(255,255,255,0.16); }
 
   .media-stage {
-    position: relative; overflow: hidden; border-radius: 26px; padding: 18px;
-    background: linear-gradient(180deg, #12151D 0%, #0C0E13 100%);
-    border: 1px solid var(--hair);
+    position: relative; overflow: hidden; border-radius: 22px; padding: 15px 16px 13px;
+    background: linear-gradient(180deg, #090B0F 0%, #050608 100%);
+    border: 1px solid var(--hair); border-top-color: rgba(255,255,255,0.14);
+    box-shadow: inset 0 2px 14px rgba(0,0,0,0.85), 0 8px 24px rgba(0,0,0,0.48);
   }
   .np-glow {
     position: absolute; inset: -36px; z-index: 0; pointer-events: none;
     background-size: cover; background-position: center;
     filter: blur(48px) saturate(1.4); opacity: 0; transition: opacity .4s ease;
   }
-  .np-content { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 14px; }
-  .np-top { display: flex; align-items: center; gap: 14px; }
+  .np-content { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 11px; }
+  .np-top { display: flex; align-items: center; gap: 13px; }
   .np-art {
-    width: 68px; height: 68px; border-radius: 16px; overflow: hidden; flex: 0 0 auto;
+    width: 64px; height: 64px; border-radius: 15px; overflow: hidden; flex: 0 0 auto;
     background: radial-gradient(circle at 50% 50%, #1B1F2A 0%, #090A0E 70%);
     border: 1px solid var(--hair-hi);
     display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 10px 24px rgba(0,0,0,0.45);
+    box-shadow: 0 10px 24px rgba(0,0,0,0.55);
   }
   .np-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .vinyl-disc {
-    width: 44px; height: 44px; border-radius: 50%;
+    width: 42px; height: 42px; border-radius: 50%;
     background: repeating-radial-gradient(circle at 50% 50%, #1E2330 0 2px, #0C0E13 2px 5px);
     border: 1px solid rgba(255,255,255,0.14);
     display: flex; align-items: center; justify-content: center;
   }
   .vinyl-disc::after { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #07080A; border: 1px solid rgba(255,255,255,0.3); }
   .np-info { min-width: 0; flex: 1; }
-  .np-track { font-size: 16.5px; font-weight: 650; letter-spacing: -0.025em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .np-artist { font-size: 13px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .np-lyric { font-size: 12px; color: rgba(242,244,248,0.82); margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .scrub-wrap { display: flex; flex-direction: column; gap: 6px; }
-  .scrub-track { position: relative; height: 18px; display: flex; align-items: center; cursor: pointer; touch-action: none; }
-  .scrub-rail { width: 100%; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.14); overflow: hidden; }
-  .scrub-fill { height: 100%; width: 0%; background: #E9ECF2; border-radius: 99px; transition: width .2s linear; }
-  .scrub-times { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .np-track { font-size: 16px; font-weight: 650; letter-spacing: -0.025em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np-artist { font-size: 12.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np-lyric { font-size: 11.5px; color: #7DD3FC; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .scrub-wrap { display: flex; flex-direction: column; gap: 4px; }
+  .scrub-track { position: relative; height: 22px; display: flex; align-items: center; cursor: pointer; touch-action: none; }
+  .oled-wave { width: 100%; height: 20px; display: block; }
+  .scrub-times { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
-  .puck-section { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 6px 0 2px; }
+  .puck-section { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 2px 0; }
   .remote-puck {
-    position: relative; width: 204px; height: 204px; border-radius: 50%;
-    background: radial-gradient(120% 120% at 30% 20%, #1F232E 0%, #0E1015 72%);
-    border: 1px solid rgba(255,255,255,0.11);
-    box-shadow: inset 0 1px 1px rgba(255,255,255,0.12), 0 18px 36px rgba(0,0,0,0.55);
+    position: relative; width: 206px; height: 206px; border-radius: 50%;
+    background:
+      repeating-conic-gradient(from 0deg, rgba(255,255,255,0.015) 0deg 2deg, transparent 2deg 6deg),
+      radial-gradient(120% 120% at 28% 18%, #282D3B 0%, #141720 45%, #0B0D12 85%);
+    border: 1px solid rgba(255,255,255,0.16);
+    box-shadow: inset 0 2px 2px rgba(255,255,255,0.14), inset 0 -4px 12px rgba(0,0,0,0.65), 0 18px 34px rgba(0,0,0,0.6);
     display: flex; align-items: center; justify-content: center;
   }
-  .puck-dir {
-    position: absolute; border: none; background: transparent; color: rgba(242,244,248,0.72);
-    width: 56px; height: 44px; border-radius: 16px; cursor: pointer;
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-    font-size: 10.5px; font-weight: 600; transition: color .1s ease, background .1s ease;
+  .remote-puck::before {
+    content: ''; position: absolute; inset: 12px; border-radius: 50%; pointer-events: none;
+    border: 1px solid rgba(255,255,255,0.045);
   }
-  .puck-dir:active { color: #FFFFFF; background: rgba(255,255,255,0.08); transform: scale(0.94); }
+  .puck-dir {
+    position: absolute; border: none; background: transparent; color: rgba(242,244,248,0.78);
+    width: 58px; height: 44px; border-radius: 16px; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    font-size: 10px; font-weight: 650; letter-spacing: 0.02em; transition: color .1s ease, background .1s ease;
+  }
+  .puck-dir:active { color: #FFFFFF; background: rgba(255,255,255,0.1); transform: scale(0.94); }
   .puck-n { top: 8px; left: 50%; transform: translateX(-50%); }
   .puck-s { bottom: 8px; left: 50%; transform: translateX(-50%); }
   .puck-w { left: 8px; top: 50%; transform: translateY(-50%); }
   .puck-e { right: 8px; top: 50%; transform: translateY(-50%); }
   .puck-center {
     width: 78px; height: 78px; border-radius: 50%;
-    background: linear-gradient(180deg, #171A22 0%, #0D0F14 100%);
-    border: 1px solid rgba(255,255,255,0.14);
-    box-shadow: inset 0 2px 6px rgba(0,0,0,0.65), 0 4px 12px rgba(0,0,0,0.45);
+    background: radial-gradient(circle at 35% 28%, #1C202B 0%, #0D0F14 78%);
+    border: 1px solid rgba(255,255,255,0.18);
+    box-shadow: inset 0 2px 6px rgba(0,0,0,0.75), 0 4px 14px rgba(0,0,0,0.55);
     color: var(--ink); cursor: pointer;
     display: flex; align-items: center; justify-content: center;
     transition: transform .1s ease, border-color .15s ease;
   }
-  .puck-center:active { transform: scale(0.93); border-color: rgba(255,255,255,0.3); }
-  .deck-footer {
-    display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 14px;
-    padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.05);
-    font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums;
+  .puck-center:active { transform: scale(0.93); border-color: rgba(56,189,248,0.45); }
+  .deck-remote-strip {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; width: 100%;
   }
+  .hw-keycap {
+    border: 1px solid var(--hair); border-top-color: var(--hair-hi);
+    background: var(--metal); color: var(--ink); border-radius: 13px;
+    padding: 9px 4px; font-size: 11px; font-weight: 600; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 4px;
+    box-shadow: 0 3px 8px rgba(0,0,0,0.45); min-width: 0; white-space: nowrap;
+  }
+  .hw-keycap:active { transform: scale(0.95); }
+  .hw-keycap.danger { border-color: rgba(255,69,58,0.36); color: #FF8A82; background: rgba(255,69,58,0.1); }
+  .led-strip {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+    padding: 9px 11px; border-radius: 16px;
+    background: #0A0C10; border: 1px solid var(--hair);
+    box-shadow: inset 0 2px 6px rgba(0,0,0,0.65);
+  }
+  .led-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .led-hdr { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .led-hdr b { color: var(--ink); font-weight: 650; }
+  .led-rail { height: 4px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; }
+  .led-bar { height: 100%; width: 0%; border-radius: 99px; background: var(--accent); transition: width .25s ease; }
 
-  .drop-portal {
-    position: relative; width: 100%; padding: 20px 16px; border-radius: 24px;
-    background: linear-gradient(180deg, #11141B 0%, #0B0D12 100%);
-    border: 1px dashed rgba(255,255,255,0.16);
-    display: flex; align-items: center; gap: 14px; cursor: pointer; text-align: left; color: var(--ink);
+  .sync-bento { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; width: 100%; }
+  .bento-drop {
+    padding: 13px 12px; border-radius: 20px; min-width: 0;
+    background: linear-gradient(180deg, #131720 0%, #0A0C10 100%);
+    border: 1px dashed rgba(56,189,248,0.36);
+    display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+    cursor: pointer; text-align: left; color: var(--ink);
   }
-  .drop-portal:active { background: #161922; border-color: rgba(56,189,248,0.45); }
+  .bento-drop:active { transform: scale(0.98); background: #161A24; }
+  .bento-clip {
+    padding: 13px 12px; border-radius: 20px; min-width: 0;
+    background: var(--metal); border: 1px solid var(--hair); border-top-color: var(--hair-hi);
+    display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+  }
+  .led-pill {
+    display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; border: 1px solid var(--hair); background: #0A0C10; color: var(--muted); cursor: pointer;
+  }
+  .led-dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.22); }
+  .led-pill.on { color: #86EFAC; border-color: rgba(48,209,88,0.36); }
+  .led-pill.on .led-dot { background: var(--emerald); box-shadow: 0 0 8px rgba(48,209,88,0.8); }
   .portal-ring {
     width: 46px; height: 46px; border-radius: 50%; flex: 0 0 auto;
     border: 1px solid var(--hair-hi); background: rgba(56,189,248,0.09); color: #7DD3FC;
@@ -893,23 +980,50 @@ namespace OpenPixel.Services
   }
   .seg-bar {
     display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 14px;
-    background: var(--surface); border: 1px solid var(--hair);
+    background: var(--surface); border: 1px solid var(--hair); width: 100%;
   }
   .seg-btn { border: none; background: transparent; color: var(--muted); border-radius: 11px; padding: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
   .seg-btn.active { background: var(--surface-2); color: var(--ink); box-shadow: inset 0 1px 0 rgba(255,255,255,0.07); }
-  .timeline { display: flex; flex-direction: column; }
+  .timeline { display: flex; flex-direction: column; width: 100%; }
   .tl-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 4px; border-bottom: 1px solid rgba(255,255,255,0.055); }
   .tl-row:last-child { border-bottom: none; }
   .tl-main { min-width: 0; flex: 1; }
   .tl-txt { font-size: 13px; color: var(--ink); word-break: break-word; line-height: 1.35; }
   .tl-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
   .thumb-sm { width: 40px; height: 40px; border-radius: 9px; object-fit: cover; flex: 0 0 auto; border: 1px solid var(--hair); }
-
+  .shelf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; width: 100%; }
+  .shelf-card {
+    background: #0D1016; border: 1px solid var(--hair); border-top-color: rgba(255,255,255,0.12);
+    border-radius: 16px; padding: 9px; display: flex; flex-direction: column; gap: 7px; min-width: 0;
+  }
+  .shelf-thumb {
+    width: 100%; height: 84px; border-radius: 11px; object-fit: cover;
+    background: #07080B; border: 1px solid rgba(255,255,255,0.06);
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .shelf-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cc-bento { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+  .cc-tile {
+    padding: 11px 12px; border-radius: 18px; min-width: 0;
+    background: var(--metal); border: 1px solid var(--hair); border-top-color: var(--hair-hi);
+    display: flex; align-items: center; gap: 10px; cursor: pointer; text-align: left; color: var(--ink);
+  }
+  .cc-tile:active { transform: scale(0.97); }
+  .cc-tile.active { background: linear-gradient(180deg, #16263A 0%, #0E1826 100%); border-color: rgba(56,189,248,0.4); }
+  .cc-tile.good { background: linear-gradient(180deg, #132C1E 0%, #0C1B12 100%); border-color: rgba(48,209,88,0.38); }
+  .cc-tile.danger { background: linear-gradient(180deg, #32161A 0%, #1F0D10 100%); border-color: rgba(255,69,58,0.4); }
+  .cc-ico {
+    width: 32px; height: 32px; border-radius: 50%; flex: 0 0 auto;
+    background: rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: center;
+  }
+  .cc-tile.active .cc-ico { background: var(--accent); color: #050608; }
+  .cc-tile.good .cc-ico { background: var(--emerald); color: #050608; }
+  .cc-tile.danger .cc-ico { background: var(--danger); color: #FFFFFF; }
   .fader-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; min-width: 0; }
   .fader-well {
-    position: relative; height: 164px; border-radius: 24px; overflow: hidden; min-width: 0;
-    background: #0D0F14; border: 1px solid var(--hair);
-    box-shadow: inset 0 2px 10px rgba(0,0,0,0.65);
+    position: relative; height: 158px; border-radius: 26px; overflow: hidden; min-width: 0;
+    background: #0A0C11; border: 1px solid var(--hair);
+    box-shadow: inset 0 3px 12px rgba(0,0,0,0.8);
     touch-action: none; user-select: none; -webkit-user-select: none; cursor: ns-resize;
   }
   .fader-well.disabled { opacity: 0.42; cursor: not-allowed; }
@@ -1037,57 +1151,14 @@ namespace OpenPixel.Services
       <div id="pinErr" style="display:none;margin-top:6px;font-size:11.5px;color:#FF7B73;"></div>
     </div>
 
-    <!-- TAB 1: TRACKPAD (DEFAULT LANDING VIEW) -->
-    <section id="tab-pad" class="tab-pane active">
-      <div id="padChassis" class="chassis">
-        <div class="click-arc">
-          <button class="mouse-btn" onclick="sendPad('lclick')">Left Click</button>
-          <div id="wheelStrip" class="scroll-wheel" title="Drag up/down to scroll or tap for middle click">
-            <span class="wheel-notch"></span>
-            <span class="wheel-notch mid"></span>
-            <span class="wheel-notch"></span>
-          </div>
-          <button class="mouse-btn" onclick="sendPad('rclick')">Right Click</button>
-        </div>
-        <div id="padSurface" class="pad-surface">
-          <div id="padHalo" class="pad-halo"></div>
-          <div id="padHint" class="pad-hint">Touch anywhere &middot; 2-finger scroll &amp; tap right-click &middot; 3-finger switch</div>
-        </div>
-      </div>
-
-      <div class="pill-row" style="justify-content:center;">
-        <button id="sensBtn" class="pill active" onclick="cycleSens()">1.4x</button>
-        <button id="invScrollBtn" class="pill" onclick="toggleInvertScroll()">Natural Scroll</button>
-        <button id="clickPosBtn" class="pill" onclick="toggleClicksPos()">Clicks: Top</button>
-        <button id="kbdToggleBtn" class="pill" onclick="toggleKbd()">Keys</button>
-      </div>
-
-      <div id="kbdDrawer" class="kbd-drawer">
-        <div class="kbd-keys">
-          <button class="kbtn" onclick="sendPad('key',0,0,'esc')">Esc</button>
-          <button class="kbtn" onclick="sendPad('key',0,0,'tab')">Tab</button>
-          <button class="kbtn" onclick="sendPad('key',0,0,'ctrl_c')">Ctrl+C</button>
-          <button class="kbtn" onclick="sendPad('key',0,0,'ctrl_v')">Ctrl+V</button>
-          <button class="kbtn" onclick="sendPad('key',0,0,'ctrl_z')">Undo</button>
-          <button class="kbtn" onclick="sendPad('key',0,0,'win')">Win</button>
-          <button class="kbtn" onclick="sendPad('key',0,0,'enter')">Enter</button>
-          <button class="kbtn" aria-label="Backspace" onclick="sendPad('key',0,0,'backspace')">Del</button>
-        </div>
-        <div class="text-bar">
-          <input id="padTypeIn" class="text-in" type="text" placeholder="Type directly on PC..." onkeydown="if(event.key==='Enter'){sendTypedText();}">
-          <button class="btn-primary" onclick="sendTypedText()">Send</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 2: DECK (Media Stage + Apple TV Remote Puck) -->
-    <section id="tab-deck" class="tab-pane">
+    <!-- TAB 1: DECK (Recessed OLED Bezel + Brushed-Metal iPod Click Wheel + LED Telemetry) -->
+    <section id="tab-deck" class="tab-pane active">
       <div class="media-stage">
         <div id="npGlow" class="np-glow"></div>
         <div class="np-content">
           <div class="section-row">
             <span id="npApp" class="quiet-txt">Desktop Audio</span>
-            <button id="outDevPill" class="pill" style="padding:5px 10px;font-size:11.5px;max-width:56%;" onclick="openAudioSheet()">Output</button>
+            <button id="outDevPill" class="pill" style="padding:4px 10px;font-size:11px;max-width:58%;" onclick="openAudioSheet()">Audio Output</button>
           </div>
           <div class="np-top">
             <div id="npArt" class="np-art"><div class="vinyl-disc"></div></div>
@@ -1099,7 +1170,7 @@ namespace OpenPixel.Services
           </div>
           <div class="scrub-wrap">
             <div id="scrubTrack" class="scrub-track">
-              <div class="scrub-rail"><div id="scrubFill" class="scrub-fill"></div></div>
+              <canvas id="oledWaveCanvas" class="oled-wave" width="600" height="40"></canvas>
             </div>
             <div class="scrub-times"><span id="posTxt">0:00</span><span id="durTxt">0:00</span></div>
           </div>
@@ -1109,19 +1180,19 @@ namespace OpenPixel.Services
       <div class="puck-section">
         <div class="remote-puck">
           <button class="puck-dir puck-n" aria-label="Volume Up" onclick="stepVol(8)">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            <span>Vol</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <span>VOL</span>
           </button>
           <button class="puck-dir puck-s" aria-label="Volume Down" onclick="stepVol(-8)">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            <span>Vol</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <span>VOL</span>
           </button>
           <button class="puck-dir puck-w" aria-label="Rewind 10s" onclick="mediaRemote('back10')">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 17 6 12 11 7"/><polyline points="18 17 13 12 18 7"/></svg>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 17 6 12 11 7"/><polyline points="18 17 13 12 18 7"/></svg>
             <span>10s</span>
           </button>
           <button class="puck-dir puck-e" aria-label="Forward 10s" onclick="mediaRemote('fwd10')">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>
             <span>10s</span>
           </button>
           <button id="playBtn" class="puck-center" aria-label="Play or Pause" onclick="act('playpause')">
@@ -1130,57 +1201,157 @@ namespace OpenPixel.Services
         </div>
 
         <div class="pill-row" style="justify-content:center;">
-          <button class="pill" onclick="act('prev')" aria-label="Previous Track">Prev</button>
-          <button class="pill" onclick="act('next')" aria-label="Next Track">Next</button>
-          <button class="pill" onclick="mediaRemote('fullscreen')">Fullscreen</button>
-          <button id="muteOutBtn" class="pill" onclick="act('mute_out')">Mute</button>
-          <button id="deckMicTile" class="pill" onclick="act('mute_mic')">Mic</button>
-          <button class="pill" onclick="captureShot()">Shot</button>
+          <button class="hw-keycap" style="padding:6px 14px;" onclick="act('prev')" aria-label="Previous Track">Prev Track</button>
+          <button class="hw-keycap" style="padding:6px 14px;" onclick="act('next')" aria-label="Next Track">Next Track</button>
+        </div>
+
+        <div class="deck-remote-strip">
+          <button id="muteOutBtn" class="hw-keycap" onclick="act('mute_out')">Mute</button>
+          <button class="hw-keycap" onclick="mediaRemote('fullscreen')">Fullscreen</button>
+          <button class="hw-keycap" onclick="captureShot()">Screenshot</button>
+          <button id="deckMicTile" class="hw-keycap" onclick="act('mute_mic')">Mic</button>
         </div>
       </div>
 
-      <div class="deck-footer">
-        <span id="telemetryTxt">CPU 0% &middot; GPU 0% &middot; RAM 0%</span>
-        <span id="appSlots" style="display:inline-flex;gap:6px;flex-wrap:wrap;"></span>
+      <div class="led-strip">
+        <div class="led-cell">
+          <div class="led-hdr"><span>CPU</span><b id="ledCpuTxt">0%</b></div>
+          <div class="led-rail"><div id="ledCpuBar" class="led-bar"></div></div>
+        </div>
+        <div class="led-cell">
+          <div class="led-hdr"><span>GPU</span><b id="ledGpuTxt">0%</b></div>
+          <div class="led-rail"><div id="ledGpuBar" class="led-bar"></div></div>
+        </div>
+        <div class="led-cell">
+          <div class="led-hdr"><span>RAM <span id="ledBatBadge" style="opacity:0.65;"></span></span><b id="ledRamTxt">0%</b></div>
+          <div class="led-rail"><div id="ledRamBar" class="led-bar"></div></div>
+        </div>
+      </div>
+      <div id="appSlots" class="pill-row" style="justify-content:center;"></div>
+    </section>
+
+    <!-- TAB 2: TRACKPAD (Ergonomic Mouse Head + Ribbed Metallic Scroll Wheel + Macro Rail) -->
+    <section id="tab-pad" class="tab-pane">
+      <div id="padChassis" class="chassis">
+        <div class="click-arc">
+          <button class="mouse-btn" onclick="sendPad('lclick')">Left Click</button>
+          <div id="wheelStrip" class="scroll-wheel" title="Drag up/down to scroll or tap for middle click">
+            <span class="wheel-notch"></span>
+            <span class="wheel-notch mid"></span>
+            <span class="wheel-notch"></span>
+          </div>
+          <button class="mouse-btn" onclick="sendPad('rclick')">Right Click</button>
+        </div>
+        <div id="padSurface" class="pad-surface">
+          <div id="padGestureBadge" class="pad-gesture-badge">Ready</div>
+          <div id="padHalo" class="pad-halo"></div>
+          <div id="padHint" class="pad-hint">Touch anywhere &middot; 2-finger scroll &middot; Pinch zoom &middot; 3-finger switch</div>
+        </div>
+      </div>
+
+      <div id="padSettingsPopover" class="pad-popover">
+        <div class="section-row">
+          <span style="font-size:12.5px;font-weight:650;">Trackpad Settings</span>
+          <button class="btn-subtle" style="padding:4px 9px;font-size:11px;" onclick="togglePadSettings()">Done</button>
+        </div>
+        <div class="pill-row">
+          <button id="sensBtn" class="pill active" onclick="cycleSens()">1.4x</button>
+          <button id="invScrollBtn" class="pill" onclick="toggleInvertScroll()">Natural Scroll</button>
+          <button id="clickPosBtn" class="pill" onclick="toggleClicksPos()">Clicks: Top</button>
+        </div>
+      </div>
+
+      <div class="pad-macro-strip">
+        <button class="macro-btn" onclick="act('alt_back')">Back</button>
+        <button class="macro-btn" onclick="act('switch')">Alt+Tab</button>
+        <button class="macro-btn" onclick="act('task_view')">Task View</button>
+        <button class="macro-btn" onclick="sendPad('key',0,0,'ctrl_c')">Copy</button>
+        <button class="macro-btn" onclick="sendPad('key',0,0,'ctrl_v')">Paste</button>
+        <button class="macro-btn" onclick="sendPad('key',0,0,'ctrl_z')">Undo</button>
+        <button id="kbdToggleBtn" class="macro-btn" onclick="toggleKbd()">Keys</button>
+        <button id="padCfgBtn" class="macro-btn" onclick="togglePadSettings()">&#9881;</button>
+      </div>
+
+      <div id="kbdDrawer" class="kbd-drawer">
+        <div class="kbd-keys">
+          <button class="kbtn" onclick="sendPad('key',0,0,'esc')">Esc</button>
+          <button class="kbtn" onclick="sendPad('key',0,0,'tab')">Tab</button>
+          <button class="kbtn" onclick="sendPad('key',0,0,'win')">Win</button>
+          <button class="kbtn" onclick="sendPad('key',0,0,'enter')">Enter</button>
+          <button class="kbtn" aria-label="Backspace" onclick="sendPad('key',0,0,'backspace')">Del</button>
+        </div>
+        <div class="text-bar">
+          <input id="padTypeIn" class="text-in" type="text" placeholder="Type directly on PC..." onkeydown="if(event.key==='Enter'){sendTypedText();}">
+          <button class="btn-primary" onclick="sendTypedText()">Send</button>
+        </div>
       </div>
     </section>
 
-    <!-- TAB 3: SYNC (AirDrop Portal + Clipboard Bridge) -->
+    <!-- TAB 3: SYNC (2-Col AirBeam + Clipboard Bento + Send/Open Bar + 2-Col Shelf Grid) -->
     <section id="tab-clip" class="tab-pane">
-      <button class="drop-portal" onclick="document.getElementById('filePick').click()">
-        <div class="portal-ring">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17V3"/><polyline points="7 8 12 3 17 8"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
+      <div class="sync-bento">
+        <button class="bento-drop" onclick="document.getElementById('filePick').click()">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div class="portal-ring" style="width:34px;height:34px;">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17V3"/><polyline points="7 8 12 3 17 8"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
+            </div>
+            <span style="font-size:13.5px;font-weight:650;">AirBeam Drop</span>
+          </div>
+          <div id="upStatus" class="quiet-txt" style="font-size:11px;line-height:1.35;">Send photos, HEIC, videos &amp; files to Notch</div>
+        </button>
+
+        <div class="bento-clip">
+          <div>
+            <div style="font-size:13.5px;font-weight:650;">Clipboard Beam</div>
+            <div class="quiet-txt" style="font-size:11px;margin-top:2px;">Instant iPhone &rarr; PC</div>
+          </div>
+          <button class="btn-primary" style="width:100%;padding:8px 10px;font-size:12px;" onclick="pasteFromIphone()">Paste Clipboard</button>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button id="autoPastePill" class="led-pill on" onclick="toggleAutoPaste()"><span class="led-dot"></span><span>Auto-Paste</span></button>
+            <button class="pill" style="padding:4px 8px;font-size:10.5px;" onclick="copyShortcutUrl()">Back-Tap</button>
+          </div>
         </div>
-        <div style="min-width:0;flex:1;">
-          <div style="font-size:15px;font-weight:600;letter-spacing:-0.015em;">Drop to Laptop</div>
-          <div id="upStatus" class="quiet-txt" style="margin-top:2px;">Photos, HEIC, videos &amp; files land in PC Notch Shelf</div>
-        </div>
-      </button>
+      </div>
       <input id="filePick" type="file" multiple style="display:none" onchange="uploadPickedFiles(this.files)">
 
-      <div style="display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;flex-direction:column;gap:7px;">
         <div class="text-bar">
-          <input id="clipInput" class="text-in" type="text" placeholder="Paste text or image to send to PC..." onpaste="handleDirectPaste(event)">
-          <button class="btn-primary" onclick="sendManualClip()">Send</button>
-        </div>
-        <div class="pill-row">
-          <button class="pill active" onclick="pasteFromIphone()">Paste iPhone Clipboard</button>
-          <button id="autoPastePill" class="pill active" onclick="toggleAutoPaste()">Auto-Paste: ON</button>
-          <button class="pill" onclick="copyShortcutUrl()">Shortcut URL</button>
+          <input id="clipInput" class="text-in" type="text" placeholder="Paste text, link, or image..." onpaste="handleDirectPaste(event)" onkeydown="if(event.key==='Enter'){sendManualClip();}">
+          <button class="btn-primary" style="padding:9px 12px;font-size:12px;" onclick="sendManualClip()">Send Text</button>
+          <button class="btn-subtle" style="padding:9px 11px;font-size:12px;color:#7DD3FC;border-color:rgba(56,189,248,0.34);" onclick="openInputLinkOnPc()">Open Link</button>
         </div>
       </div>
 
       <div class="seg-bar">
-        <button id="segClipBtn" class="seg-btn active" onclick="setSyncView('clip')">Clipboard</button>
-        <button id="segShelfBtn" class="seg-btn" onclick="setSyncView('shelf')">PC Shelf</button>
+        <button id="segClipBtn" class="seg-btn active" onclick="setSyncView('clip')">PC Clipboard</button>
+        <button id="segShelfBtn" class="seg-btn" onclick="setSyncView('shelf')">Notch Shelf</button>
       </div>
 
       <div id="clipList" class="timeline"></div>
-      <div id="shelfList" class="timeline" style="display:none;"></div>
+      <div id="shelfList" class="shelf-grid" style="display:none;"></div>
     </section>
 
-    <!-- TAB 4: CONTROLS (Smoked Vertical Faders + Monochrome Power Bar) -->
+    <!-- TAB 4: CONTROLS (iOS 18 2x2 Bento + Squircle Vertical Faders + Sculpted Power Console) -->
     <section id="tab-ctrl" class="tab-pane">
+      <div class="cc-bento">
+        <button id="ctrlMicBtn" class="cc-tile good" onclick="act('mute_mic')">
+          <div class="cc-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg></div>
+          <div style="min-width:0;"><div style="font-size:12.5px;font-weight:650;">Mic</div><div id="ctrlMicSub" class="quiet-txt" style="font-size:11px;">Live</div></div>
+        </button>
+        <button id="dndToggleBtn" class="cc-tile" onclick="toggleDnd()">
+          <div class="cc-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><line x1="2" y1="2" x2="22" y2="22"/></svg></div>
+          <div style="min-width:0;"><div style="font-size:12.5px;font-weight:650;">Focus DND</div><div id="dndSub" class="quiet-txt" style="font-size:11px;">Off</div></div>
+        </button>
+        <button id="awakeTileBtn" class="cc-tile" onclick="act('awake')">
+          <div class="cc-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg></div>
+          <div style="min-width:0;"><div style="font-size:12.5px;font-weight:650;">Keep Awake</div><div id="awakeSub" class="quiet-txt" style="font-size:11px;">Off</div></div>
+        </button>
+        <button id="snapTileBtn" class="cc-tile" onclick="act('easy_snap')">
+          <div class="cc-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg></div>
+          <div style="min-width:0;"><div style="font-size:12.5px;font-weight:650;">Easy Snap</div><div id="snapSub" class="quiet-txt" style="font-size:11px;">On</div></div>
+        </button>
+      </div>
+
       <div class="fader-grid">
         <div id="ccBrightPill" class="fader-well">
           <div id="ccBrightFill" class="fader-fill" style="height:80%"></div>
@@ -1202,51 +1373,17 @@ namespace OpenPixel.Services
         </div>
       </div>
 
-      <div class="pill-row">
+      <div class="section-row" style="gap:8px;">
         <button id="ctrlMuteBtn" class="pill" onclick="act('mute_out')">Speaker On</button>
-        <button id="ctrlMicBtn" class="pill" onclick="act('mute_mic')">Mic Live</button>
-        <button id="dndToggleBtn" class="pill" onclick="toggleDnd()">DND: OFF</button>
-        <button class="pill" onclick="openAudioSheet()">Audio Output</button>
+        <button id="ctrlOutBtn" class="pill" style="flex:1;justify-content:space-between;" onclick="openAudioSheet()"><span>Audio Output</span><span id="ctrlOutName" class="quiet-txt">Switch</span></button>
       </div>
       <div id="brightNote" class="quiet-txt"></div>
 
-      <div class="pwr-bar">
-        <button class="pwr-tile" onclick="pwrCmd('lock')">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <span>Lock</span>
-        </button>
-        <button class="pwr-tile" onclick="pwrCmd('display_off')">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-          <span>Display Off</span>
-        </button>
-        <button class="pwr-tile" onclick="captureShot()">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
-          <span>Screenshot</span>
-        </button>
-        <button class="pwr-tile warn" onclick="openPowerSheet('sleep','Put PC to Sleep?','Suspends your PC to RAM cleanly.',true)">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-          <span>Sleep</span>
-        </button>
-        <button class="pwr-tile warn" onclick="openPowerSheet('restart','Restart PC?','Closes running apps and reboots Windows.',true)">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M21 13a9 9 0 1 1-3-7.7L21 8"/></svg>
-          <span>Restart</span>
-        </button>
-        <button class="pwr-tile danger" onclick="openPowerSheet('shutdown','Shut Down PC?','Turns off your PC completely.',false)">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
-          <span>Shut Down</span>
-        </button>
-      </div>
-
-      <div class="section-row">
-        <span id="pwrTimerBadge" class="quiet-txt">Sleep Timer: Off</span>
-        <button id="timerModeBtn" class="pill active" style="padding:5px 10px;font-size:11.5px;" onclick="toggleTimerMode()">Action: Sleep</button>
-      </div>
-      <div class="pill-row">
-        <button class="pill" onclick="setPwrTimer(15)">15m</button>
-        <button class="pill" onclick="setPwrTimer(30)">30m</button>
-        <button class="pill" onclick="setPwrTimer(60)">1h</button>
-        <button class="pill" onclick="setPwrTimer(120)">2h</button>
-        <button class="pill" onclick="setPwrTimer(0)">Off</button>
+      <div class="deck-remote-strip">
+        <button id="nightLightBtn" class="hw-keycap" onclick="act('nightlight')">Night Light</button>
+        <button class="hw-keycap" onclick="act('show_desktop')">Desktop</button>
+        <button class="hw-keycap" onclick="act('task_view')">Task View</button>
+        <button class="hw-keycap" onclick="pwrCmd('lock')">Lock PC</button>
       </div>
 
       <details class="clean-fold">
@@ -1256,26 +1393,57 @@ namespace OpenPixel.Services
         </summary>
         <div class="fold-body">
           <div class="pill-row">
-            <button class="btn-subtle" onclick="winAct('minimize')">Minimize</button>
-            <button class="btn-subtle" onclick="winAct('maximize')">Max / Restore</button>
+            <button class="btn-subtle" onclick="winAct('minimize')">Min</button>
+            <button class="btn-subtle" onclick="winAct('maximize')">Max</button>
             <button class="btn-subtle" onclick="winAct('switch')">Switch</button>
             <button class="btn-subtle" style="color:#FF7B73;" onclick="openWinCloseSheet()">Close</button>
           </div>
           <div id="mixerList" class="timeline"></div>
         </div>
       </details>
+
+      <div class="pwr-bar" style="grid-template-columns:repeat(4,minmax(0,1fr));">
+        <button class="pwr-tile" onclick="pwrCmd('display_off')">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          <span>Screen Off</span>
+        </button>
+        <button class="pwr-tile warn" onclick="openPowerSheet('sleep','Put PC to Sleep?','Suspends your PC to RAM cleanly.',true)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <span>Sleep</span>
+        </button>
+        <button class="pwr-tile warn" onclick="openPowerSheet('restart','Restart PC?','Closes running apps and reboots Windows.',true)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M21 13a9 9 0 1 1-3-7.7L21 8"/></svg>
+          <span>Restart</span>
+        </button>
+        <button class="pwr-tile danger" onclick="openPowerSheet('shutdown','Shut Down PC?','Turns off your PC completely.',false)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+          <span>Shut Down</span>
+        </button>
+      </div>
+
+      <div class="section-row">
+        <span id="pwrTimerBadge" class="quiet-txt">Sleep Timer: Off</span>
+        <button id="timerModeBtn" class="pill active" style="padding:4px 10px;font-size:11px;" onclick="toggleTimerMode()">Action: Sleep</button>
+      </div>
+      <div class="pill-row">
+        <button class="pill" onclick="setPwrTimer(0)">Off</button>
+        <button class="pill" onclick="setPwrTimer(15)">15m</button>
+        <button class="pill" onclick="setPwrTimer(30)">30m</button>
+        <button class="pill" onclick="setPwrTimer(60)">1h</button>
+        <button class="pill" onclick="setPwrTimer(120)">2h</button>
+      </div>
     </section>
   </main>
 
   <nav class="dock-wrap">
     <div class="dock">
-      <button class="dock-btn active" onclick="switchTab('pad',this)">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="12" y1="15" x2="12" y2="20"/></svg>
-        <span>Trackpad</span>
-      </button>
-      <button class="dock-btn" onclick="switchTab('deck',this)">
+      <button class="dock-btn active" onclick="switchTab('deck',this)">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8.5 16 12 10 15.5 10 8.5"/></svg>
         <span>Deck</span>
+      </button>
+      <button class="dock-btn" onclick="switchTab('pad',this)">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="12" y1="15" x2="12" y2="20"/></svg>
+        <span>Trackpad</span>
       </button>
       <button class="dock-btn" onclick="switchTab('clip',this)">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17V3"/><polyline points="7 8 12 3 17 8"/><path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
@@ -1361,15 +1529,19 @@ function setSyncView(which) {
   document.getElementById('segClipBtn').classList.toggle('active', which === 'clip');
   document.getElementById('segShelfBtn').classList.toggle('active', which === 'shelf');
   document.getElementById('clipList').style.display = which === 'clip' ? 'flex' : 'none';
-  document.getElementById('shelfList').style.display = which === 'shelf' ? 'flex' : 'none';
+  document.getElementById('shelfList').style.display = which === 'shelf' ? 'grid' : 'none';
 }
 function updatePrefPills() {
   document.getElementById('invScrollBtn').classList.toggle('active', invertScroll);
   document.getElementById('sensBtn').textContent = speeds[speedIdx] + 'x';
   document.getElementById('clickPosBtn').textContent = clicksBottom ? 'Clicks: Bot' : 'Clicks: Top';
   document.getElementById('padChassis').classList.toggle('bottom-clicks', clicksBottom);
-  document.getElementById('autoPastePill').textContent = 'Auto-Paste: ' + (autoPaste ? 'ON' : 'OFF');
-  document.getElementById('autoPastePill').classList.toggle('active', autoPaste);
+  document.getElementById('autoPastePill').classList.toggle('on', autoPaste);
+}
+function togglePadSettings() {
+  const p = document.getElementById('padSettingsPopover');
+  p.classList.toggle('open');
+  document.getElementById('padCfgBtn').classList.toggle('active', p.classList.contains('open'));
 }
 function toggleInvertScroll() { invertScroll = !invertScroll; localStorage.setItem('meniq_inv_scroll', invertScroll ? '1' : '0'); updatePrefPills(); }
 function toggleClicksPos() { clicksBottom = !clicksBottom; localStorage.setItem('meniq_clicks_bot', clicksBottom ? '1' : '0'); updatePrefPills(); }
@@ -1433,6 +1605,49 @@ function setBrightness(v) {
   bindCapsule('ccVolPill', () => false, setVol, v => { draggingVol = v; });
 })();
 
+let curScrubPct = 0, curIsPlaying = false, wavePhase = 0;
+function drawOledWave() {
+  const cv = document.getElementById('oledWaveCanvas');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  const w = cv.width, h = cv.height, cy = h * 0.5;
+  ctx.clearRect(0, 0, w, h);
+  const splitX = Math.max(0, Math.min(w, curScrubPct * w));
+  const amp = curIsPlaying ? 5.2 : 1.0;
+
+  // Unplayed calm track
+  ctx.beginPath();
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.moveTo(splitX, cy);
+  ctx.lineTo(w - 2, cy);
+  ctx.stroke();
+
+  // Played wavy OLED glow line
+  if (splitX > 2) {
+    ctx.beginPath();
+    ctx.strokeStyle = '#E9ECF2';
+    ctx.lineWidth = 3.2;
+    for (let x = 2; x <= splitX; x += 3) {
+      const y = cy + Math.sin(x * 0.085 - wavePhase) * amp * Math.min(1, x / 16);
+      if (x === 2) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#38BDF8';
+  ctx.beginPath();
+  ctx.arc(Math.max(4, Math.min(w - 4, splitX)), cy, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+setInterval(() => {
+  const deckOn = document.getElementById('tab-deck').classList.contains('active');
+  if (deckOn && curIsPlaying && !document.hidden) {
+    wavePhase += 0.22;
+    drawOledWave();
+  }
+}, 42);
+
 (function initScrub() {
   const track = document.getElementById('scrubTrack');
   if (!track) return;
@@ -1441,7 +1656,8 @@ function setBrightness(v) {
     if (curDurSec <= 0.5) return;
     const r = track.getBoundingClientRect();
     const pct = Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
-    document.getElementById('scrubFill').style.width = (pct * 100) + '%';
+    curScrubPct = pct;
+    drawOledWave();
     const targetSec = pct * curDurSec;
     document.getElementById('posTxt').textContent = fmtClockSec(targetSec);
     clearTimeout(window._skt);
@@ -1480,6 +1696,12 @@ function setBrightness(v) {
   const pad = document.getElementById('padSurface');
   const halo = document.getElementById('padHalo');
   const hint = document.getElementById('padHint');
+  const gBadge = document.getElementById('padGestureBadge');
+  function setGestureBadge(txt, live) {
+    if (!gBadge) return;
+    gBadge.textContent = txt;
+    gBadge.classList.toggle('live', !!live);
+  }
   let mode = '';
   let maxTouches = 0;
   let t0Ms = 0, lastTapMs = 0;
@@ -1538,18 +1760,20 @@ function setBrightness(v) {
       t0Ms = performance.now(); moved = 0;
       lastPt = { x: e.touches[0].clientX, y: e.touches[0].clientY };
       placeHalo(lastPt.x, lastPt.y, true);
-      if (t0Ms - lastTapMs < 240) { mode = 'drag1'; sendPad('drag_start'); }
-      else mode = 'move1';
+      if (t0Ms - lastTapMs < 240) { mode = 'drag1'; sendPad('drag_start'); setGestureBadge('Drag', true); }
+      else { mode = 'move1'; setGestureBadge('Cursor', true); }
     } else if (n === 2) {
       if (mode === 'drag1') sendPad('drag_end');
       mode = 'scroll2'; t0Ms = performance.now(); moved = 0;
       lastMid = mid(e.touches[0], e.touches[1]);
       lastDist = dist(e.touches[0], e.touches[1]);
       placeHalo(lastMid.x, lastMid.y, true);
+      setGestureBadge('2F Scroll', true);
       velX = 0; velY = 0;
     } else if (n >= 3) {
       mode = 'swipe3'; t0Ms = performance.now(); moved = 0;
       s0Mid = mid(e.touches[0], e.touches[1]);
+      setGestureBadge('3F Switch', true);
     }
   }, { passive: false });
 
@@ -1577,8 +1801,10 @@ function setBrightness(v) {
       placeHalo(curMid.x, curMid.y, true);
 
       if (Math.abs(dd) > 7 && Math.abs(dd) > Math.hypot(dx, dy) * 1.35) {
+        setGestureBadge('Pinch Zoom', true);
         sendPad('pinch', 0, Math.round(dd * 4));
       } else {
+        setGestureBadge('2F Scroll', true);
         const wheelY = dy * 4.2;
         const wheelX = dx * 3.4;
         velX = wheelX; velY = wheelY;
@@ -1595,6 +1821,7 @@ function setBrightness(v) {
     const dt = performance.now() - t0Ms;
     if (e.touches.length === 0) {
       placeHalo(0, 0, false);
+      setGestureBadge('Ready', false);
       if (mode === 'drag1') sendPad('drag_end');
       else if (mode === 'move1' && maxTouches === 1 && dt < 220 && moved < 10) {
         sendPad('lclick');
@@ -1673,6 +1900,39 @@ async function sendManualClip() {
   if (!inp.value.trim()) return;
   const t = inp.value; inp.value = '';
   await pushClipboardText(t, autoPaste);
+}
+async function openInputLinkOnPc() {
+  const inp = document.getElementById('clipInput');
+  const u = (inp.value || '').trim();
+  if (!u) { toast('Paste a URL first'); inp.focus(); return; }
+  const r = await api('/api/open-url', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: u })
+  });
+  if (r.ok) { inp.value = ''; toast('Opened link on PC'); }
+  else toast('Invalid URL');
+}
+async function openPcClipUrl(idx) {
+  if (!st || !st.clipboard[idx]) return;
+  const u = (st.clipboard[idx].text || '').trim();
+  const r = await api('/api/open-url', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: u })
+  });
+  if (r.ok) toast('Opened link on PC');
+}
+function cleanClipLink(idx) {
+  if (!st || !st.clipboard[idx]) return;
+  let txt = (st.clipboard[idx].text || '').trim();
+  try {
+    const u = new URL(txt.includes('://') ? txt : ('https://' + txt));
+    ['utm_source','utm_medium','utm_campaign','utm_term','utm_content','fbclid','gclid','si','igshid','ref'].forEach(k => u.searchParams.delete(k));
+    txt = u.toString();
+  } catch {}
+  pushClipboardText(txt, false);
+}
+function isLikelyUrl(s) {
+  return /^https?:\/\/\S+/i.test((s || '').trim());
 }
 function copyShortcutUrl() {
   const url = location.origin + '/api/clipboard?autoPaste=true&' + tokQS();
@@ -1808,10 +2068,12 @@ function renderState(data) {
   document.getElementById('playBtn').innerHTML = m.isPlaying ? SVG_PAUSE : SVG_PLAY;
 
   curDurSec = Math.max(0, Number(m.durSec || 0));
+  curIsPlaying = !!m.isPlaying;
   const pos = Math.max(0, Number(m.posSec || 0));
   document.getElementById('posTxt').textContent = fmtClockSec(pos);
   document.getElementById('durTxt').textContent = fmtClockSec(curDurSec);
-  document.getElementById('scrubFill').style.width = curDurSec > 0 ? (Math.min(100, (pos / curDurSec) * 100) + '%') : '0%';
+  curScrubPct = curDurSec > 0 ? Math.min(1, pos / curDurSec) : 0;
+  drawOledWave();
 
   const glow = document.getElementById('npGlow');
   if (m.albumArtB64) {
@@ -1848,23 +2110,49 @@ function renderState(data) {
     document.getElementById('brightNote').textContent = data.brightnessSupported === false ? 'External monitor (brightness unavailable)' : '';
   }
 
-  document.getElementById('telemetryTxt').textContent = `CPU ${data.cpu || 0}% · GPU ${data.gpu || 0}% · RAM ${data.ram || 0}%`;
+  const cpuV = Math.max(0, Math.min(100, data.cpu || 0));
+  const gpuV = Math.max(0, Math.min(100, data.gpu || 0));
+  const ramV = Math.max(0, Math.min(100, data.ram || 0));
+  document.getElementById('ledCpuTxt').textContent = cpuV + '%';
+  document.getElementById('ledGpuTxt').textContent = gpuV + '%';
+  document.getElementById('ledRamTxt').textContent = ramV + '%';
+  document.getElementById('ledCpuBar').style.width = cpuV + '%';
+  document.getElementById('ledGpuBar').style.width = gpuV + '%';
+  document.getElementById('ledRamBar').style.width = ramV + '%';
+  document.getElementById('ledBatBadge').textContent = data.bat ? (' · ' + data.bat + '%' + (data.batChg ? '+' : '')) : '';
   document.getElementById('appSlots').innerHTML = (data.apps || []).filter(a => a.configured).map(a =>
     `<button class="pill" style="padding:4px 9px;font-size:11px;" onclick="act('launch_app','${a.index}')">${esc(a.label || 'App')}</button>`
   ).join('');
 
   const dndBtn = document.getElementById('dndToggleBtn');
-  dndBtn.textContent = 'DND: ' + (data.dndOn ? 'ON' : 'OFF');
   dndBtn.classList.toggle('active', !!data.dndOn);
+  document.getElementById('dndSub').textContent = data.dndOn ? 'On' : 'Off';
+
   const cmBtn = document.getElementById('ctrlMuteBtn');
   cmBtn.textContent = data.muted ? 'Speaker Muted' : 'Speaker On';
   cmBtn.classList.toggle('danger', !!data.muted);
+
   const cmicBtn = document.getElementById('ctrlMicBtn');
-  cmicBtn.textContent = data.micMuted ? 'Mic Muted' : 'Mic Live';
+  cmicBtn.classList.toggle('good', !data.micMuted);
   cmicBtn.classList.toggle('danger', !!data.micMuted);
+  document.getElementById('ctrlMicSub').textContent = data.micMuted ? 'Muted' : 'Live';
+
+  const awBtn = document.getElementById('awakeTileBtn');
+  awBtn.classList.toggle('active', !!data.awakeOn);
+  document.getElementById('awakeSub').textContent = data.awakeOn ? 'On' : 'Off';
+
+  const snBtn = document.getElementById('snapTileBtn');
+  snBtn.classList.toggle('active', data.snapOn !== false);
+  document.getElementById('snapSub').textContent = data.snapOn !== false ? 'On' : 'Off';
+
+  const nlBtn = document.getElementById('nightLightBtn');
+  nlBtn.classList.toggle('danger', false);
+  nlBtn.style.borderColor = data.nightOn ? 'rgba(255,159,10,0.45)' : '';
+  nlBtn.style.color = data.nightOn ? '#FFD07A' : '';
 
   const activeOut = (data.audioDevices || []).find(d => d.active);
-  document.getElementById('outDevPill').textContent = activeOut ? activeOut.name : 'Output';
+  document.getElementById('outDevPill').textContent = activeOut ? activeOut.name : 'Audio Output';
+  document.getElementById('ctrlOutName').textContent = activeOut ? activeOut.name : 'Switch';
   document.getElementById('audioSheetList').innerHTML = (data.audioDevices || []).map(d =>
     `<button class="pill ${d.active ? 'active' : ''}" style="width:100%;justify-content:space-between;padding:11px 14px;" onclick="selectAudioDev('${esc(d.id)}')">
       <span>${esc(d.name)}</span><span class="quiet-txt">${d.active ? 'Active' : ''}</span>
@@ -1879,21 +2167,31 @@ function renderState(data) {
   const aw = data.activeWindow || {};
   document.getElementById('fgWinTitle').textContent = aw.title || 'Desktop';
 
-  document.getElementById('clipList').innerHTML = (data.clipboard || []).slice(0, 10).map((c, idx) =>
-    `<div class="tl-row">
+  document.getElementById('clipList').innerHTML = (data.clipboard || []).slice(0, 10).map((c, idx) => {
+    const rawT = c.text || '';
+    const isUrl = isLikelyUrl(rawT);
+    const hasTrack = isUrl && /[?&](utm_|fbclid|gclid|si=|igshid=)/i.test(rawT);
+    return `<div class="tl-row">
       ${c.imageB64 ? `<img class="thumb-sm" src="data:image/jpeg;base64,${c.imageB64}">` : ''}
-      <div class="tl-main"><div class="tl-txt">${esc((c.text || c.preview || 'Image').slice(0,120))}</div><div class="tl-sub">${esc(c.source || '')}</div></div>
-      <button class="btn-subtle" style="padding:6px 10px;font-size:11.5px;" onclick="copyPcClip(${idx})">Copy</button>
-    </div>`
-  ).join('') || `<div class="quiet-txt" style="padding:12px 2px;">Clipboard history empty</div>`;
+      <div class="tl-main"><div class="tl-txt">${esc((rawT || c.preview || 'Image').slice(0,120))}</div><div class="tl-sub">${esc(c.source || '')}</div></div>
+      <div style="display:flex;gap:5px;flex:0 0 auto;">
+        ${isUrl ? `<button class="btn-subtle" style="padding:5px 8px;font-size:11px;color:#7DD3FC;" onclick="openPcClipUrl(${idx})">Open</button>` : ''}
+        ${hasTrack ? `<button class="btn-subtle" style="padding:5px 8px;font-size:11px;" onclick="cleanClipLink(${idx})">Clean</button>` : ''}
+        <button class="btn-subtle" style="padding:5px 9px;font-size:11px;" onclick="copyPcClip(${idx})">Copy</button>
+      </div>
+    </div>`;
+  }).join('') || `<div class="quiet-txt" style="padding:12px 2px;">Clipboard history empty</div>`;
 
   document.getElementById('shelfList').innerHTML = (data.shelf || []).map(s =>
-    `<div class="tl-row">
-      ${s.thumbB64 ? `<img class="thumb-sm" src="data:image/jpeg;base64,${s.thumbB64}">` : ''}
-      <div class="tl-main"><div class="tl-txt">${esc(s.name)}</div><div class="tl-sub">${esc(s.size)} &middot; ${esc(s.ext)}</div></div>
-      <a class="btn-subtle" style="padding:6px 10px;font-size:11.5px;" href="/api/shelf/download?idx=${s.index}&${tokQS()}" download="${esc(s.name)}">Save</a>
+    `<div class="shelf-card">
+      <div class="shelf-thumb">${s.thumbB64 ? `<img src="data:image/jpeg;base64,${s.thumbB64}">` : `<span style="font-size:12px;font-weight:700;color:#7DD3FC;letter-spacing:0.06em;">${esc((s.ext || 'FILE').toUpperCase())}</span>`}</div>
+      <div style="min-width:0;">
+        <div class="tl-txt" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(s.name)}</div>
+        <div class="tl-sub" style="font-size:10.5px;">${esc(s.size)}</div>
+      </div>
+      <a class="btn-subtle" style="width:100%;text-align:center;padding:6px 8px;font-size:11px;" href="/api/shelf/download?idx=${s.index}&${tokQS()}" download="${esc(s.name)}">Save</a>
     </div>`
-  ).join('') || `<div class="quiet-txt" style="padding:12px 2px;">PC Shelf empty</div>`;
+  ).join('') || `<div class="quiet-txt" style="grid-column:span 2;padding:12px 2px;">PC Shelf empty</div>`;
 
   document.getElementById('mixerList').innerHTML = (data.mixerApps || []).map(a =>
     `<div class="tl-row" style="flex-direction:column;align-items:stretch;gap:6px;">
