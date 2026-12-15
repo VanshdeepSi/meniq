@@ -229,6 +229,14 @@ namespace OpenPixel.UI
                 : Math.Clamp(2.0f + idleWidthFactor * 2.5f + (idleWidthFactor > 1.0f ? (idleWidthFactor - 1.0f) * 4.5f : 0.0f), 2.0f, 14.0f);
             float targetPillW = normalPillW + (idleBaseW - normalPillW) * slimT;
             float targetPillH = normalPillH + (idleBaseH - normalPillH) * slimT;
+            float hoverBloom01 = (!state.IslandOpen && !state.ToastActive)
+                ? Math.Clamp(state.HoverBloomSpring.Value / 100.0f, 0.0f, 1.0f)
+                : 0.0f;
+            if (hoverBloom01 > 0.005f)
+            {
+                targetPillW += 12.0f * hoverBloom01;
+                targetPillH += 1.5f * hoverBloom01;
+            }
 
             // Morph pill width & height smoothly on a shared spring.
             // Temporarily expand the pill horizontally when an active toast/notification message
@@ -506,23 +514,46 @@ namespace OpenPixel.UI
 
                 // 5. Expanded Card Content when open
                 // Keep the top tab strip steady across tab switches (never blink out with PanelSpring).
-                float openAlpha = Math.Clamp((openFactor01 - 0.3f) / 0.5f, 0.0f, 1.0f);
+                float openAlpha = state.IslandOpen
+                    ? Math.Clamp((openFactor01 - 0.30f) / 0.55f, 0.0f, 1.0f)
+                    : Math.Clamp((openFactor01 - 0.52f) / 0.48f, 0.0f, 1.0f);
                 float panelAlpha = Math.Clamp(state.PanelSpring.Value / 100.0f, 0.0f, 1.0f);
                 if (openAlpha > 0.02f)
                 {
+                    float enter01 = s.ReduceMotion ? 1.0f : Math.Clamp((openFactor01 - 0.18f) / 0.82f, 0.0f, 1.0f);
+                    float slideY = -8.0f * (1.0f - enter01);
+                    float enterScale = 0.96f + 0.04f * enter01;
+                    float anchorX = left + width * 0.5f;
+                    float anchorY = top + 20.0f;
+                    var prevMatrix = r.G.Transform;
+                    if (enterScale < 0.999f || MathF.Abs(slideY) > 0.05f)
+                    {
+                        r.G.TranslateTransform(anchorX, anchorY + slideY);
+                        r.G.ScaleTransform(enterScale, enterScale);
+                        r.G.TranslateTransform(-anchorX, -anchorY);
+                    }
+
                     r.Opacity = openAlpha;
                     RenderTopTabBar(r, state, left, top, width, theme, onOpenSettings);
 
                     float bodyAlpha = openAlpha * panelAlpha;
                     if (bodyAlpha > 0.02f)
                     {
+                        float tabDir = (state.ActivePanel != state.ShownPanel ? -1.0f : 1.0f) * state.TabSwitchDir;
+                        float tabSlideX = s.ReduceMotion ? 0.0f : tabDir * 14.0f * (1.0f - panelAlpha);
+                        if (MathF.Abs(tabSlideX) > 0.05f) r.G.TranslateTransform(tabSlideX, 0.0f);
                         r.Opacity = bodyAlpha;
                         RenderActiveTabBody(r, state, left, top, width, height, theme, timeSec, onToggleDesktopWidget);
+                        if (MathF.Abs(tabSlideX) > 0.05f) r.G.TranslateTransform(-tabSlideX, 0.0f);
                     }
                     r.Opacity = 1.0f;
+                    r.G.Transform = prevMatrix;
                 }
 
                 // Crisp 1.25px specular gradient rim shine along the notch edges across all themes
+                float pillHoverRim = (!state.IslandOpen && !state.ToastActive)
+                    ? Math.Clamp(state.HoverBloomSpring.Value / 100.0f, 0.0f, 1.0f) * 58.0f
+                    : 0.0f;
                 if (s.HigherContrast)
                 {
                     using var rimPen = new Pen(Color.FromArgb(155, 255, 255, 255), 2.2f);
@@ -530,15 +561,16 @@ namespace OpenPixel.UI
                 }
                 else
                 {
+                    int rimTopA = Math.Min(255, (drewGlass ? 82 : (s.Theme == SurfaceTheme.Black || s.Theme == SurfaceTheme.PureBlack ? 26 : 72)) + (int)pillHoverRim);
                     Color rimTop = theme.IsLight
-                        ? Color.FromArgb(60, 12, 12, 14)
-                        : (drewGlass ? Color.FromArgb(82, 255, 255, 255)
+                        ? Color.FromArgb(Math.Min(255, 60 + (int)(pillHoverRim * 0.5f)), 12, 12, 14)
+                        : (drewGlass ? Color.FromArgb(rimTopA, 255, 255, 255)
                             : (s.Theme == SurfaceTheme.Black || s.Theme == SurfaceTheme.PureBlack
-                                ? Color.FromArgb(26, 255, 255, 255)
-                                : Color.FromArgb(72, theme.Edge.R, theme.Edge.G, theme.Edge.B)));
+                                ? Color.FromArgb(rimTopA, 255, 255, 255)
+                                : Color.FromArgb(rimTopA, theme.Edge.R, theme.Edge.G, theme.Edge.B)));
                     Color rimBot = theme.IsLight
                         ? Color.FromArgb(22, 12, 12, 14)
-                        : Color.FromArgb(drewGlass ? 22 : 18, theme.Edge.R, theme.Edge.G, theme.Edge.B);
+                        : Color.FromArgb(Math.Min(255, (drewGlass ? 22 : 18) + (int)(pillHoverRim * 0.35f)), theme.Edge.R, theme.Edge.G, theme.Edge.B);
                     using var rimGrad = new LinearGradientBrush(
                         new RectangleF(left - 20.0f, top, width + 40.0f, Math.Max(4.0f, height)),
                         rimTop, rimBot, 90.0f);
@@ -768,6 +800,19 @@ namespace OpenPixel.UI
                 return target;
             }
             return val;
+        }
+
+        private static float GetPressScale(GlobalAppState state, string hitId, float hoverT = 0.0f)
+        {
+            float baseScale = 1.0f + 0.04f * hoverT;
+            if (state.Settings.ReduceMotion || string.IsNullOrEmpty(hitId) ||
+                !string.Equals(state.LastPressedHitId, hitId, StringComparison.Ordinal))
+                return baseScale;
+            long age = ConfigManager.GetTickMs() - state.LastPressedAtMs;
+            if (age < 0 || age > 120) return baseScale;
+            float u = age / 120.0f;
+            float pressDip = MathF.Sin(u * MathF.PI) * 0.05f;
+            return baseScale - pressDip;
         }
 
         private static Color LerpCol(Color a, Color b, float t)
@@ -1861,7 +1906,7 @@ namespace OpenPixel.UI
                         14.0f, Color.FromArgb((int)(22 * tabHov), theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B));
                 }
 
-                float iconSz = t.IconName == "discord" ? 15.0f : 16.5f;
+                float iconSz = (t.IconName == "discord" ? 15.0f : 16.5f) * GetPressScale(state, t.HitId, tabHov);
                 float iconCx = t.IsActive ? (drawX + 18.0f) : (drawX + t.Width * 0.5f);
                 float iconCy = barY + tabH * 0.5f;
                 Color iconCol = t.IsActive
@@ -1926,7 +1971,8 @@ namespace OpenPixel.UI
                 r.FillRoundedRect(new RectangleF(gearRect.X + 1.0f, gearRect.Y + 1.0f, gearRect.Width - 2.0f, gearRect.Height - 2.0f),
                     15.0f, Color.FromArgb((int)(28 * gearHov), theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B));
             }
-            r.DrawLucideIcon("settings", gearRect.X + gearRect.Width * 0.5f, gearRect.Y + gearRect.Height * 0.5f, 16.0f,
+            r.DrawLucideIcon("settings", gearRect.X + gearRect.Width * 0.5f, gearRect.Y + gearRect.Height * 0.5f,
+                16.0f * GetPressScale(state, "tab-settings", gearHov),
                 Color.FromArgb((int)(145 + 100 * gearHov), theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B), 1.8f);
             r.AddHitRegion("tab-settings", gearRect, onOpenSettings);
 

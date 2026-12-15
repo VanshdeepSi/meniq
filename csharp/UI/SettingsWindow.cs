@@ -1206,7 +1206,8 @@ namespace OpenPixel.UI
                     Color rowText = active
                         ? Color.FromArgb(255, 245, 245, 247)
                         : Mix(Color.FromArgb(255, 168, 168, 174), Color.FromArgb(255, 240, 240, 242), lift);
-                    DrawSidebarIcon(icon, row.X + 18, row.Y + navH * 0.5f, 12.5f, rowText);
+                    float iconHoverScale = active ? 1.0f : (1.0f + 0.04f * hoverT);
+                    DrawSidebarIcon(icon, row.X + 18, row.Y + navH * 0.5f, 12.5f * iconHoverScale, rowText);
                     _renderer.DrawTextStr(label, new RectangleF(row.X + 36, row.Y, row.Width - 52, navH), 11.0f, active, rowText);
 
                     var capCat = cat;

@@ -915,13 +915,16 @@ namespace OpenPixel
                 _state.MicPeakLevel = _state.MicPeakSmoothed;
                 if (_state.MicPeakSmoothed > 0.01f) moving = true;
 
-                float speed = _state.Settings.MotionSpeed == MotionSpeed.Calm ? 0.72f
-                            : (_state.Settings.MotionSpeed == MotionSpeed.Quick ? 1.45f : 1.0f);
-                bool red = _state.Settings.ReduceMotion;
+                float speed = _state.Settings.MotionSpeed == MotionSpeed.Calm ? 0.78f
+                            : (_state.Settings.MotionSpeed == MotionSpeed.Quick ? 1.32f : 1.05f);
+                bool red = _state.Settings.ReduceMotion || PowerAndDisplayProfile.IsBatteryLowPowerActive(_state) && _state.Settings.MotionSpeed == MotionSpeed.Calm;
                 SpringSpec openSpec = _state.IslandOpen ? SpringPresets.Open : SpringPresets.Close;
                 moving |= _state.OpenSpring.Step(dt, in openSpec, speed, red);
                 moving |= _state.FadeSpring.Step(dt, in SpringPresets.Fade, speed, red);
                 moving |= _state.PanelSpring.Step(dt, in SpringPresets.Panel, speed, red);
+                bool wantHoverBloom = !_state.IslandOpen && _state.PointerInsideIsland && !_state.ToastActive;
+                _state.HoverBloomSpring.SetTarget(wantHoverBloom ? 100.0f : 0.0f, red);
+                moving |= _state.HoverBloomSpring.Step(dt, in SpringPresets.Bloom, speed, red);
 
                 // Match the reference island.js: fade outgoing tab out quickly, swap ShownPanel,
                 // smoothly spring both CardWidthSpring and CardHeightSpring in lockstep, and fade in.
@@ -1052,7 +1055,7 @@ namespace OpenPixel
                 }
                 moving |= _state.IsThemeBlending;
 
-                float hoverLerp = red ? 1.0f : 1.0f - MathF.Exp(-dt * 12.0f * speed);
+                float hoverLerp = red ? 1.0f : 1.0f - MathF.Exp(-dt * 18.0f * speed);
                 foreach (var kv in _state.HoverTargets)
                 {
                     _state.HoverAlphas.TryGetValue(kv.Key, out float cur);
@@ -1065,6 +1068,8 @@ namespace OpenPixel
                     else moving = true;
                     _state.HoverAlphas[kv.Key] = next;
                 }
+                if ((ConfigManager.GetTickMs() - _state.LastPressedAtMs) < 130)
+                    moving = true;
             }
 
             RenderIslandNow();
@@ -1631,6 +1636,7 @@ namespace OpenPixel
                 if (!insideNow) return;
                 _state.PointerInsideIsland = true;
                 _hoverCloseTimer.Stop();
+                StartAnimTimer();
                 if (!_state.IslandOpen)
                 {
                     int delayMs = (int)(Math.Clamp(_state.Settings.HoverOpenDelaySec, 0.0f, 1.5f) * 1000.0f);
@@ -1699,6 +1705,7 @@ namespace OpenPixel
             _state.PointerDipX = -1000;
             _state.PointerDipY = -1000;
             _hoverOpenTimer.Stop();
+            StartAnimTimer();
             if (_state.IslandOpen) _hoverCloseTimer.Start();
         }
 
@@ -1956,6 +1963,11 @@ namespace OpenPixel
             else
             {
                 string clickedId = _renderer.HoverId(e.X, e.Y) ?? "";
+                if (!string.IsNullOrEmpty(clickedId))
+                {
+                    _state.LastPressedHitId = clickedId;
+                    _state.LastPressedAtMs = ConfigManager.GetTickMs();
+                }
                 try
                 {
                     bool hitScrub = _state.ActivePanel == PanelId.Music &&

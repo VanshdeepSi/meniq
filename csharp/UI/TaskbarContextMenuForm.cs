@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -44,6 +45,8 @@ namespace OpenPixel.UI
         private int _hoverIdx = -1;
         private bool _closingOrDismissed;
         private Action _onDismissed;
+        private readonly System.Windows.Forms.Timer _popTimer = new() { Interval = 8 };
+        private long _openedTicks;
 
         private IntPtr _memDc = IntPtr.Zero;
         private IntPtr _hBmp = IntPtr.Zero;
@@ -71,6 +74,13 @@ namespace OpenPixel.UI
             KeyPreview = true;
             StartPosition = FormStartPosition.Manual;
             Bounds = new Rectangle(-32000, -32000, 1, 1);
+            _popTimer.Tick += (_, _) =>
+            {
+                if (IsDisposed || !Visible || _closingOrDismissed) { _popTimer.Stop(); return; }
+                RenderNow();
+                if (Stopwatch.GetElapsedTime(_openedTicks).TotalSeconds >= 0.145)
+                    _popTimer.Stop();
+            };
         }
 
         protected override CreateParams CreateParams
@@ -91,6 +101,7 @@ namespace OpenPixel.UI
             _closingOrDismissed = false;
             _scale = Math.Clamp(scale, 0.8f, 2.5f);
             _onDismissed = onDismissed;
+            _openedTicks = Stopwatch.GetTimestamp();
 
             float maxTextW = 148.0f;
             float totalH = PadY * 2.0f;
@@ -134,6 +145,7 @@ namespace OpenPixel.UI
 
             RenderNow();
             if (!Visible) Show();
+            if (!_state.Settings.ReduceMotion) _popTimer.Start();
             Win32Layered.SetWindowPos(Handle, new IntPtr(-1), px, py, physW, physH, 0x0040); // SWP_SHOWWINDOW
             if (!Win32Layered.SetForegroundWindow(Handle))
             {
@@ -152,6 +164,7 @@ namespace OpenPixel.UI
         {
             if (_closingOrDismissed) return;
             _closingOrDismissed = true;
+            _popTimer.Stop();
             _hoverIdx = -1;
             _dwmBacking.HideBacking();
             if (Visible) Hide();
@@ -278,6 +291,17 @@ namespace OpenPixel.UI
 
             float lw = w / _scale;
             float lh = h / _scale;
+            float popT = _state.Settings.ReduceMotion
+                ? 1.0f
+                : SpringPresets.CubicEaseOut(Math.Clamp((float)Stopwatch.GetElapsedTime(_openedTicks).TotalSeconds / 0.145f, 0.0f, 1.0f));
+            if (popT < 0.999f)
+            {
+                float popScale = 0.94f + 0.06f * popT;
+                float slideY = 8.0f * (1.0f - popT);
+                canvas.Translate(lw * 0.5f, lh * 0.5f + slideY);
+                canvas.Scale(popScale, popScale);
+                canvas.Translate(-lw * 0.5f, -lh * 0.5f);
+            }
             ThemeSpec theme = ThemeSpec.Get(_state.Settings.Theme);
             bool light = theme.IsLight;
 
@@ -522,6 +546,7 @@ namespace OpenPixel.UI
         {
             if (disposing)
             {
+                _popTimer.Dispose();
                 ReleaseDib();
                 _dwmBacking.Dispose();
                 _fillPaint.Dispose();

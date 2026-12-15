@@ -844,6 +844,7 @@ namespace OpenPixel.UI
             _procWallpaper = null;
             LyricsWindowManager.CloseAll();
             try { _taskbarForm?.Close(); _taskbarForm?.Dispose(); } catch { }
+            _taskbarForm = null;
             try { _lyricsDrawer?.Close(); _lyricsDrawer?.Dispose(); } catch { }
             try { _chatDrawer?.Close(); _chatDrawer?.Dispose(); } catch { }
             try { _webWindow?.Close(); _webWindow?.Dispose(); } catch { }
@@ -1290,6 +1291,7 @@ namespace OpenPixel.UI
         private SKShader _cachedOuterRimShader;
         private SKColor _cachedOuterTopCol, _cachedOuterBotCol;
         private float _cachedOuterTopY = float.NaN, _cachedOuterBotY = float.NaN;
+        private bool _disposed;
 
         private static readonly SKTypeface TfUiReg = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Normal) ?? SKTypeface.Default;
         private static readonly SKTypeface TfUiBold = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold) ?? SKTypeface.Default;
@@ -1321,6 +1323,7 @@ namespace OpenPixel.UI
         private float _waveTargetAmp = 0.0f;
         private float _hideSlide01 = 0.0f;
         private float _hideSlideTarget = 0.0f;
+        private readonly Spring _hideSlideSpring = new(0.0f);
 
         private readonly Dictionary<string, float> _animValues = new();
         private readonly Dictionary<string, float> _animTargets = new();
@@ -1648,7 +1651,7 @@ namespace OpenPixel.UI
         private bool AreTaskbarAnimationsSettled()
         {
             if (_paintPending) return false;
-            if (MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f) return false;
+            if (MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f || !_hideSlideSpring.IsSettled()) return false;
             if (MathF.Abs(_waveAmp - _waveTargetAmp) >= 0.02f) return false;
             if (_mouseX > 0.0f && MathF.Abs(_mouseX - _waveX) > 0.25f) return false;
             foreach (KeyValuePair<string, float> pair in _animTargets)
@@ -1684,14 +1687,11 @@ namespace OpenPixel.UI
             }
 
             bool slideMoved = false;
-            float slideAlpha = 1.0f - MathF.Exp(-dt * 24.0f);
-            float slideNext = _hideSlide01 + (_hideSlideTarget - _hideSlide01) * slideAlpha;
-            if (MathF.Abs(slideNext - _hideSlideTarget) < 0.004f)
-            {
-                if (MathF.Abs(_hideSlide01 - _hideSlideTarget) > 0.001f) slideMoved = true;
-                slideNext = _hideSlideTarget;
-            }
-            else slideMoved = true;
+            _hideSlideSpring.SetTarget(_hideSlideTarget * 100.0f, _state.Settings.ReduceMotion);
+            bool slideStepMoved = _hideSlideSpring.Step(dt, in SpringPresets.DockSlide, 1.0f, _state.Settings.ReduceMotion);
+            float slideNext = Math.Clamp(_hideSlideSpring.Value / 100.0f, 0.0f, 1.0f);
+            if (slideStepMoved || MathF.Abs(slideNext - _hideSlide01) > 0.0005f)
+                slideMoved = true;
             _hideSlide01 = slideNext;
 
             float waveAlpha = 1.0f - MathF.Exp(-dt * 14.0f);
@@ -3038,17 +3038,23 @@ namespace OpenPixel.UI
             string pinKey = TaskbarApps.GetCanonicalPinKey(app);
             string animKey = !string.IsNullOrEmpty(pinKey) ? "pin-" + pinKey : "win-" + app.Window.ToInt64();
             float hover = forceHoverScale >= 0.0f ? forceHoverScale : Animate(animKey, proximity);
-            float mag = (_state.Settings.TaskbarDockMagnification ? 10.5f : 3.5f) * hover;
+            float mag = (_state.Settings.TaskbarDockMagnification ? iconBase * 0.24f : 3.2f) * hover;
             float nudge = (_state.Settings.TaskbarDockMagnification && dockHovered && dist > 1.0f && dist < macRadius)
                 ? MathF.Sign(signedDx) * MathF.Sin(MathF.PI * cosT) * 3.8f * Math.Clamp(_waveAmp / 6.5f, 0.0f, 1.0f)
                 : 0.0f;
-            float liftY = mag * 0.72f;
+            float liftY = 5.0f * hover + (_state.Settings.TaskbarDockMagnification ? mag * 0.15f : 0.0f);
             float drawXBase = slot.X + shiftX + nudge;
+
+            if (hover > 0.03f && _state.Settings.TaskbarDockMagnification)
+            {
+                _skFillPaint.Color = new SKColor(app.Accent.R, app.Accent.G, app.Accent.B, (byte)(52 * hover));
+                canvas.DrawOval(drawXBase + slot.Width * 0.5f, slot.Bottom - 2.5f, iconBase * (0.42f + 0.14f * hover), 2.8f, _skFillPaint);
+            }
 
             SKImage skIcon = AppIcons.ForTaskbarAppSkiaCached(app, NotifyAppsUpdated);
             if (skIcon != null)
             {
-                float side = iconBase + mag * 1.15f;
+                float side = iconBase + mag;
                 float ix = drawXBase + (slot.Width - side) * 0.5f;
                 float iy = slot.Y + (slot.Height - side) * 0.5f - liftY - 1.0f;
                 canvas.DrawImage(skIcon, new SKRect(ix, iy, ix + side, iy + side), HighSampling, _skImgPaint);
@@ -3098,6 +3104,7 @@ namespace OpenPixel.UI
             if (_cachedRimShader != null && _cachedRimTopCol == topCol && _cachedRimBotCol == botCol &&
                 MathF.Abs(_cachedRimTopY - topY) < 0.1f && MathF.Abs(_cachedRimBotY - botY) < 0.1f)
                 return _cachedRimShader;
+            _skRimPaint.Shader = null;
             _cachedRimShader?.Dispose();
             _cachedRimShader = SKShader.CreateLinearGradient(new SKPoint(0, topY), new SKPoint(0, botY), new[] { topCol, botCol }, SKShaderTileMode.Clamp);
             _cachedRimTopCol = topCol; _cachedRimBotCol = botCol; _cachedRimTopY = topY; _cachedRimBotY = botY;
@@ -3109,6 +3116,7 @@ namespace OpenPixel.UI
             if (_cachedOuterRimShader != null && _cachedOuterTopCol == topCol && _cachedOuterBotCol == botCol &&
                 MathF.Abs(_cachedOuterTopY - topY) < 0.1f && MathF.Abs(_cachedOuterBotY - botY) < 0.1f)
                 return _cachedOuterRimShader;
+            _skOuterRimPaint.Shader = null;
             _cachedOuterRimShader?.Dispose();
             _cachedOuterRimShader = SKShader.CreateLinearGradient(new SKPoint(0, topY), new SKPoint(0, botY), new[] { topCol, botCol }, SKShaderTileMode.Clamp);
             _cachedOuterTopCol = topCol; _cachedOuterBotCol = botCol; _cachedOuterTopY = topY; _cachedOuterBotY = botY;
@@ -4001,8 +4009,9 @@ namespace OpenPixel.UI
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing)
+            if (disposing && !_disposed)
             {
+                _disposed = true;
                 if (_tbFgHook != IntPtr.Zero) { try { UnhookWinEvent(_tbFgHook); } catch { } _tbFgHook = IntPtr.Zero; }
                 if (_tbMinHook != IntPtr.Zero) { try { UnhookWinEvent(_tbMinHook); } catch { } _tbMinHook = IntPtr.Zero; }
                 if (_tbObjHook != IntPtr.Zero) { try { UnhookWinEvent(_tbObjHook); } catch { } _tbObjHook = IntPtr.Zero; }
@@ -4183,6 +4192,8 @@ namespace OpenPixel.UI
         private readonly DwmGlassBackingForm _dwmBacking = new();
         private readonly List<WindowCard> _cards = new();
         private readonly System.Windows.Forms.Timer _outsideDismissTimer = new() { Interval = 32 };
+        private readonly System.Windows.Forms.Timer _popTimer = new() { Interval = 8 };
+        private long _popOpenedTicks;
         private bool _wasMouseBtnDown;
         private long _popupShownAtMs;
         private PopupMode _mode = PopupMode.Label;
@@ -4233,6 +4244,28 @@ namespace OpenPixel.UI
                 }
                 _wasMouseBtnDown = down;
             };
+            _popTimer.Tick += (_, _) =>
+            {
+                if (IsDisposed || !Visible) { _popTimer.Stop(); return; }
+                float popT = GetPopProgress();
+                if (_mode == PopupMode.Windows)
+                {
+                    for (int i = 0; i < _cards.Count; ++i)
+                    {
+                        WindowCard c = _cards[i];
+                        if (c.DwmThumbId != IntPtr.Zero && DwmQueryThumbnailSourceSize(c.DwmThumbId, out PSIZE sz) == 0)
+                            UpdateCardThumbnailRect(c, sz);
+                    }
+                }
+                RenderNow();
+                if (popT >= 0.999f) _popTimer.Stop();
+            };
+        }
+
+        private float GetPopProgress()
+        {
+            if (_state.Settings.ReduceMotion || _popOpenedTicks == 0) return 1.0f;
+            return SpringPresets.CubicEaseOut(Math.Clamp((float)Stopwatch.GetElapsedTime(_popOpenedTicks).TotalSeconds / 0.145f, 0.0f, 1.0f));
         }
 
         [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vKey);
@@ -4307,8 +4340,10 @@ namespace OpenPixel.UI
                 if (!Visible) Show();
             }
             _popupShownAtMs = Environment.TickCount64;
+            _popOpenedTicks = Stopwatch.GetTimestamp();
             _wasMouseBtnDown = false;
             if (!_outsideDismissTimer.Enabled) _outsideDismissTimer.Start();
+            if (!_state.Settings.ReduceMotion) _popTimer.Start();
 
             RenderNow();
         }
@@ -4343,6 +4378,11 @@ namespace OpenPixel.UI
             ApplyPopupBounds(logicalW, logicalH);
             if (!Visible) Show();
             _popupShownAtMs = Environment.TickCount64;
+            if (!Visible)
+            {
+                _popOpenedTicks = Stopwatch.GetTimestamp();
+                if (!_state.Settings.ReduceMotion) _popTimer.Start();
+            }
             _wasMouseBtnDown = false;
             if (!_outsideDismissTimer.Enabled) _outsideDismissTimer.Start();
             RenderNow();
@@ -4351,6 +4391,7 @@ namespace OpenPixel.UI
         public void HidePopup()
         {
             _outsideDismissTimer.Stop();
+            _popTimer.Stop();
             UnregisterAllThumbnails();
             _cards.Clear();
             _app = null;
@@ -4437,13 +4478,22 @@ namespace OpenPixel.UI
         private void UpdateCardThumbnailRect(WindowCard card, PSIZE srcSz)
         {
             if (card.DwmThumbId == IntPtr.Zero) return;
+            float popT = GetPopProgress();
+            float popScale = 0.94f + 0.06f * popT;
+            float popOffsetY = 8.0f * (1.0f - popT);
+            float lw = Width / _scale;
+            float lh = Height / _scale;
             float availW = card.ThumbRect.Width * _scale;
             float availH = card.ThumbRect.Height * _scale;
             float fit = Math.Min(availW / Math.Max(1, srcSz.cx), availH / Math.Max(1, srcSz.cy));
-            float dw = Math.Max(8.0f, srcSz.cx * fit);
-            float dh = Math.Max(8.0f, srcSz.cy * fit);
-            int left = (int)MathF.Round(card.ThumbRect.X * _scale + (availW - dw) * 0.5f);
-            int top = (int)MathF.Round(card.ThumbRect.Y * _scale + (availH - dh) * 0.5f);
+            float dw = Math.Max(8.0f, srcSz.cx * fit) * popScale;
+            float dh = Math.Max(8.0f, srcSz.cy * fit) * popScale;
+            float cx = card.ThumbRect.X + card.ThumbRect.Width * 0.5f;
+            float cy = card.ThumbRect.Y + card.ThumbRect.Height * 0.5f;
+            float tx = lw * 0.5f + (cx - lw * 0.5f) * popScale;
+            float ty = lh * 0.5f + popOffsetY + (cy - lh * 0.5f) * popScale;
+            int left = (int)MathF.Round(tx * _scale - dw * 0.5f);
+            int top = (int)MathF.Round(ty * _scale - dh * 0.5f);
 
             var props = new DWM_THUMBNAIL_PROPERTIES
             {
@@ -4455,7 +4505,7 @@ namespace OpenPixel.UI
                     right = left + (int)MathF.Round(dw),
                     bottom = top + (int)MathF.Round(dh)
                 },
-                opacity = 255,
+                opacity = (byte)Math.Clamp((int)MathF.Round(255.0f * popT), 12, 255),
                 fVisible = true,
                 fSourceClientAreaOnly = false
             };
@@ -4512,6 +4562,17 @@ namespace OpenPixel.UI
 
             float lw = Width / _scale;
             float lh = Height / _scale;
+            float popT = GetPopProgress();
+            var prevMat = _renderer.G.Transform;
+            if (popT < 0.999f)
+            {
+                float popScale = 0.94f + 0.06f * popT;
+                float slideY = 8.0f * (1.0f - popT);
+                _renderer.G.TranslateTransform(lw * 0.5f, lh * 0.5f + slideY);
+                _renderer.G.ScaleTransform(popScale, popScale);
+                _renderer.G.TranslateTransform(-lw * 0.5f, -lh * 0.5f);
+                _renderer.Opacity = Math.Clamp(popT, 0.05f, 1.0f);
+            }
             ThemeSpec theme = ThemeSpec.Get(_state.Settings.Theme);
             bool light = theme.IsLight;
             Color outerBg = light ? Color.FromArgb(244, 242, 244, 248) : Color.FromArgb(236, 14, 15, 20);
@@ -4634,6 +4695,8 @@ namespace OpenPixel.UI
                 _renderer.DrawTextStr(_label, new RectangleF(8, 5, lw - 16, lh - 10), 9.2f, false, ink, hAlign: StringAlignment.Center);
             }
 
+            _renderer.Opacity = 1.0f;
+            _renderer.G.Transform = prevMat;
             _renderer.EndLayeredFrame(Handle, Location, 255);
             if (wantsHwGlass)
             {
@@ -4766,6 +4829,7 @@ namespace OpenPixel.UI
             if (disposing)
             {
                 _outsideDismissTimer.Dispose();
+                _popTimer.Dispose();
                 _dwmBacking.Dispose();
                 UnregisterAllThumbnails();
                 _cards.Clear();

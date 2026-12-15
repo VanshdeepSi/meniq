@@ -567,6 +567,10 @@ namespace OpenPixel.Core
         public string HoveredHitId = "";
         public long HoveredHitSinceMs = 0;
         public RectangleF HoveredHitRect = RectangleF.Empty;
+        public string LastPressedHitId = "";
+        public long LastPressedAtMs = 0;
+        public readonly Spring HoverBloomSpring = new(0.0f);
+        public int TabSwitchDir = 1;
 
         // Top nav sliding Liquid Glass highlight pill springs + horizontal scroll state
         public readonly Spring TabPillXSpring = new(0.0f);
@@ -586,6 +590,17 @@ namespace OpenPixel.Core
             InlineInputText = "";
             InlineInputKind = NotchInputKind.None;
             PreviousPanel = ActivePanel;
+            var order = Settings?.PanelOrder;
+            if (order != null)
+            {
+                int oldIdx = order.IndexOf(PreviousPanel);
+                int newIdx = order.IndexOf(pid);
+                TabSwitchDir = (oldIdx >= 0 && newIdx >= 0 && newIdx < oldIdx) ? -1 : 1;
+            }
+            else
+            {
+                TabSwitchDir = (int)pid < (int)PreviousPanel ? -1 : 1;
+            }
             ActivePanel = pid;
             TabBarEnsureVisible = true;
             if (Settings.ReduceMotion)
