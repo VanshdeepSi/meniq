@@ -1502,10 +1502,17 @@ namespace OpenPixel.UI
                                 WindowsSystemHooks.ApplyDemoMusicMockup(_state);
                                 NotifyChanged();
                             });
-                        ToggleCard("Hide from screenshots and recordings", "Optional privacy mode: hides meniq windows from screenshots, OBS, and screen shares when enabled (off by default).", paneX, ref py, paneW,
+                        ToggleCard("Hide from screenshots and recordings", "Optional privacy mode: hides meniq notch from screenshots, OBS, Snipping Tool & screen shares (off by default).", paneX, ref py, paneW,
                             s.HideFromScreenshots, "hideshots", cardBg, hairline, contentTheme, () =>
                             {
                                 s.HideFromScreenshots = !s.HideFromScreenshots;
+                                WindowsSystemHooks.ApplyCaptureAffinityToOwnedWindows(_state);
+                                NotifyChanged();
+                            });
+                        ToggleCard("Also hide custom taskbar & widgets in screenshots", "Excludes bottom taskbar, desktop widgets & floating lyrics when Hide from screenshots is enabled.", paneX, ref py, paneW,
+                            s.HideTaskbarAndWidgetsInScreenshots, "hidetaskbarwidgets", cardBg, hairline, contentTheme, () =>
+                            {
+                                s.HideTaskbarAndWidgetsInScreenshots = !s.HideTaskbarAndWidgetsInScreenshots;
                                 WindowsSystemHooks.ApplyCaptureAffinityToOwnedWindows(_state);
                                 NotifyChanged();
                             });
@@ -2089,6 +2096,12 @@ namespace OpenPixel.UI
                     {
                         Section("WIDGETS", paneX, ref py, contentTheme);
                         s.IslandWidgets ??= new List<string> { "calendar", "focus", "weather", "stats" };
+                        ToggleRow("Edit desktop widgets layout", _state.WidgetsEditMode ? "Drag or resize any widget, then click Done" : "Turn on move handles and corner resize grips", paneX, ref py, paneW,
+                            _state.WidgetsEditMode, "wedit-mode", contentTheme, () =>
+                            {
+                                AuxiliaryWindows.SetWidgetsEditMode(_state, !_state.WidgetsEditMode);
+                                NotifyChanged();
+                            });
                         FlatToggleRow(
                             "Individual widget tabs in the notch",
                             "Give each widget its own full-size tab/page inside the Widgets panel instead of grouping 4 into a 2x2 grid.",
@@ -2313,6 +2326,20 @@ namespace OpenPixel.UI
                     case SettingsCategory.Gaming:
                     {
                         Section("FULLSCREEN GAME OVERLAY", paneX, ref py, contentTheme);
+                        ToggleCard("Hide notch while gaming", "Automatically hides the notch and stops animation loops during fullscreen/borderless games (restores on Alt+Tab).", paneX, ref py, paneW,
+                            s.HideNotchWhileGaming, "hidegaming", cardBg, hairline, contentTheme, () =>
+                            {
+                                s.HideNotchWhileGaming = !s.HideNotchWhileGaming;
+                                WindowsSystemHooks.RequestUiWake();
+                                NotifyChanged();
+                            });
+                        ToggleCard("Hide notch in all fullscreen apps", "Also hides the notch during YouTube fullscreen, VLC, or fullscreen browsers.", paneX, ref py, paneW,
+                            s.HideNotchInAllFullscreenApps, "hideallfs", cardBg, hairline, contentTheme, () =>
+                            {
+                                s.HideNotchInAllFullscreenApps = !s.HideNotchInAllFullscreenApps;
+                                WindowsSystemHooks.RequestUiWake();
+                                NotifyChanged();
+                            });
                         ToggleCard("Enable game overlay", "Off hides meniq completely in fullscreen games", paneX, ref py, paneW,
                             s.GameOverlayMasterEnabled, "overlay", cardBg, hairline, contentTheme, () =>
                             {

@@ -315,7 +315,9 @@ namespace OpenPixel.Services
             bool isShelfList = path.Equals("/api/shelf", StringComparison.OrdinalIgnoreCase);
             bool isAudioSel = path.Equals("/api/audio/select", StringComparison.OrdinalIgnoreCase);
             bool isMixerSet = path.Equals("/api/mixer/set", StringComparison.OrdinalIgnoreCase);
-            bool isTplApply = path.Equals("/api/template/apply", StringComparison.OrdinalIgnoreCase);
+            bool isTplApply = path.Equals("/api/template/apply", StringComparison.OrdinalIgnoreCase) ||
+                              path.Equals("/api/templates/apply", StringComparison.OrdinalIgnoreCase);
+            bool isTplUndo = path.Equals("/api/template/undo", StringComparison.OrdinalIgnoreCase);
             bool isShot = path.Equals("/api/shot", StringComparison.OrdinalIgnoreCase) ||
                           path.Equals("/api/screenshot", StringComparison.OrdinalIgnoreCase);
             bool isDisconnect = path.Equals("/api/disconnect", StringComparison.OrdinalIgnoreCase);
@@ -329,12 +331,14 @@ namespace OpenPixel.Services
             bool isMediaRemote = path.Equals("/api/media/remote", StringComparison.OrdinalIgnoreCase);
             bool isWinAct = path.Equals("/api/window/action", StringComparison.OrdinalIgnoreCase);
 
-            if (!isClipboard && !isShelfDl && !isShelfList && !isAudioSel && !isMixerSet && !isTplApply &&
+            if (!isClipboard && !isShelfDl && !isShelfList && !isAudioSel && !isMixerSet && !isTplApply && !isTplUndo &&
                 !isShot && !isDisconnect && !isShelfMutate && !isPowerAct && !isPowerTimer && !isBrightness &&
                 !isDnd && !isMediaRemote && !isWinAct)
                 return false;
 
-            if (!IsTokenValid(state, qParams, bearer, xTok, remoteIp))
+            bool isLoopbackHost = remoteIp == "127.0.0.1" || remoteIp == "::1" || remoteIp == "::ffff:127.0.0.1";
+            bool allowLoopbackTemplate = (isTplApply || isTplUndo) && isLoopbackHost;
+            if (!allowLoopbackTemplate && !IsTokenValid(state, qParams, bearer, xTok, remoteIp))
             {
                 resp = ("401 Unauthorized", "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"needToken\":true}"), "");
                 return true;
@@ -467,24 +471,21 @@ namespace OpenPixel.Services
                 return true;
             }
 
+            if (isTplUndo)
+            {
+                bool undone = false;
+                IslandMainForm.InvokeOnUiThread(() => undone = DesktopTemplateService.UndoLastTemplate(state));
+                if (undone) BroadcastSnapshot(state, "template");
+                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes($"{{\"ok\":{(undone ? "true" : "false")}}}"), "Cache-Control: no-store\r\n");
+                return true;
+            }
+
             if (isTplApply)
             {
                 string tplId = ExtractJsonString(qParams, bodyUtf8, "id");
-                bool ok = false;
-                if (!string.IsNullOrWhiteSpace(tplId))
-                {
-                    foreach (var t in DesktopTemplateService.GetBuiltInTemplates())
-                    {
-                        if (string.Equals(t.Id, tplId, StringComparison.OrdinalIgnoreCase))
-                        {
-                            DesktopTemplateService.ApplyTemplate(state, t, recordUndo: true);
-                            ok = true;
-                            break;
-                        }
-                    }
-                }
-                if (ok) BroadcastSnapshot(state, "template");
-                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes($"{{\"ok\":{(ok ? "true" : "false")}}}"), "Cache-Control: no-store\r\n");
+                DesktopTemplateService.ApplyTemplateFromHubPayloadAsync(state, tplId, bodyUtf8);
+                BroadcastSnapshot(state, "template");
+                resp = ("200 OK", "application/json", Encoding.UTF8.GetBytes("{\"ok\":true,\"queued\":true}"), "Cache-Control: no-store\r\n");
                 return true;
             }
 

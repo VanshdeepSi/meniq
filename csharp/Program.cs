@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Pipes;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -19,6 +20,28 @@ namespace OpenPixel
 {
     public sealed class IslandMainForm : Form
     {
+        public static IslandMainForm ActiveInstance { get; private set; }
+        public static int UiThreadId { get; private set; } = -1;
+
+        public static void InvokeOnUiThread(Action action)
+        {
+            if (action == null) return;
+            var inst = ActiveInstance;
+            if (inst == null || inst.IsDisposed || !inst.IsHandleCreated)
+            {
+                action();
+                return;
+            }
+            if (Environment.CurrentManagedThreadId == UiThreadId)
+            {
+                action();
+                return;
+            }
+            try { inst.Invoke(action); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
         private readonly GlobalAppState _state = GlobalAppState.Instance;
         private readonly LiquidGlassRenderer _renderer = new();
         private SettingsWindow _settingsWindow;
@@ -92,6 +115,8 @@ namespace OpenPixel
 
         public IslandMainForm(bool forceOnboarding = false)
         {
+            ActiveInstance = this;
+            UiThreadId = Environment.CurrentManagedThreadId;
             _forceOnboarding = forceOnboarding;
             Text = $"meniq {AutoUpdater.CurrentVersion}";
             FormBorderStyle = FormBorderStyle.None;
@@ -144,9 +169,11 @@ namespace OpenPixel
                                prevDesk != _state.IsDesktopForeground;
                 if (changed)
                 {
-                    bool gameHide = _state.IsFullscreenGameActive &&
-                                    (!_state.Settings.GameOverlayMasterEnabled ||
-                                     _state.Settings.GameOverlayMode == GameOverlayMode.OffHideCompletely);
+                    bool gameHide = (_state.IsFullscreenGameActive &&
+                                     (_state.Settings.HideNotchWhileGaming ||
+                                      !_state.Settings.GameOverlayMasterEnabled ||
+                                      _state.Settings.GameOverlayMode == GameOverlayMode.OffHideCompletely)) ||
+                                    (_state.IsAnyFullscreenApp && _state.Settings.HideNotchInAllFullscreenApps);
                     bool hiddenForFs = gameHide && !_state.IslandOpen && !_state.ToastActive;
                     if (!hiddenForFs && !_state.IslandHidden)
                     {
@@ -250,9 +277,11 @@ namespace OpenPixel
                         CollapseIslandNow();
                     }
                 }
-                bool gameHide = _state.IsFullscreenGameActive &&
-                                (!_state.Settings.GameOverlayMasterEnabled ||
-                                 _state.Settings.GameOverlayMode == GameOverlayMode.OffHideCompletely);
+                bool gameHide = (_state.IsFullscreenGameActive &&
+                                 (_state.Settings.HideNotchWhileGaming ||
+                                  !_state.Settings.GameOverlayMasterEnabled ||
+                                  _state.Settings.GameOverlayMode == GameOverlayMode.OffHideCompletely)) ||
+                                (_state.IsAnyFullscreenApp && _state.Settings.HideNotchInAllFullscreenApps);
                 bool hiddenForFs = gameHide && !_state.IslandOpen && !_state.ToastActive;
 
                 if (windowStateChanged)
@@ -882,10 +911,8 @@ namespace OpenPixel
                     if (_state.Media.IsPlaying)
                     {
                         _state.MarqueeSec += dt;
-                        // Smooth per-frame playback clock so Spotify lyrics stay millisecond-synced
-                        _state.Media.PositionSec += dt;
-                        if (_state.Media.DurationSec > 0.1)
-                            _state.Media.PositionSec = Math.Min(_state.Media.PositionSec, _state.Media.DurationSec);
+                        // Strict monotonic phase-locked clock (no double-incrementing!)
+                        _state.Media.AdvanceMonotonicClock();
                         WindowsSystemHooks.UpdateActiveLyricIndexLocked(_state);
                     }
                     int curLyr = _state.Media.ActiveLyricIndex;
@@ -1136,8 +1163,11 @@ namespace OpenPixel
             // fullscreen game with Game Overlay turned off. Never hide over normal apps (Files,
             // browsers, etc.) so hovering the top slim strip always wakes the notch!
             bool fsHidden = !_state.IslandOpen && !_state.ToastActive &&
-                            _state.IsFullscreenGameActive &&
-                            (!_state.Settings.GameOverlayMasterEnabled || _state.Settings.GameOverlayMode == GameOverlayMode.OffHideCompletely);
+                            ((_state.IsFullscreenGameActive &&
+                              (_state.Settings.HideNotchWhileGaming ||
+                               !_state.Settings.GameOverlayMasterEnabled ||
+                               _state.Settings.GameOverlayMode == GameOverlayMode.OffHideCompletely)) ||
+                             (_state.IsAnyFullscreenApp && _state.Settings.HideNotchInAllFullscreenApps));
             if (_state.IslandHidden || fsHidden)
             {
                 if (Visible) Hide();
@@ -1203,8 +1233,17 @@ namespace OpenPixel
             const int WM_POWERBROADCAST = 0x0218;
             const int PBT_APMPOWERSTATUSCHANGE = 0x000A;
             const int WM_DISPLAYCHANGE = 0x007E;
+            const int WM_QUERYENDSESSION = 0x0011;
+            const int WM_ENDSESSION = 0x0016;
             const int HTTRANSPARENT = -1;
             const int HTCLIENT = 1;
+
+            if (m.Msg == WM_QUERYENDSESSION || m.Msg == WM_ENDSESSION)
+            {
+                try { ConfigManager.SaveAtomic(_state); } catch { }
+                base.WndProc(ref m);
+                return;
+            }
 
             if (m.Msg == WM_POWERBROADCAST && m.WParam.ToInt32() == PBT_APMPOWERSTATUSCHANGE)
             {
@@ -2976,16 +3015,45 @@ namespace OpenPixel
                 if (args[i] == "--uri" && i + 1 < args.Length)
                 {
                     string uriArg = args[++i];
-                    if (TryForwardCliLoopbackCommand("/uri?url=" + Uri.EscapeDataString(uriArg)))
+                    if (TrySendIpcPipeCommand("URI:" + uriArg))
                         return 0;
                     startupConvertPath = "URI:" + uriArg;
                 }
             }
 
             // If launched from Downloads/Desktop as a standalone single-file EXE, automatically
-            // install into %LOCALAPPDATA%\Programs\OpenPixel, register Start Menu + Auto-Startup, and relaunch.
+            // install into %LOCALAPPDATA%\Programs\meniq, register Start Menu + Auto-Startup, and relaunch.
             if (WindowsAppInstaller.TryAutoInstallAndRelaunch(args))
                 return 0;
+
+            bool bypassSingleInstance = Array.Exists(args, a =>
+                a == "--self-test" || a == "--install" || a == "--uninstall" ||
+                a == "--render-test" || a == "--widget-test" || a == "--glass-test" ||
+                a == "--hud-test" || a == "--idle-test" || a == "--qr-test");
+
+            Mutex singleInstanceMutex = null;
+            CancellationTokenSource ipcCts = null;
+            if (!bypassSingleInstance)
+            {
+                singleInstanceMutex = new Mutex(true, @"Global\meniq_single_instance", out bool isFirstInstance);
+                if (!isFirstInstance)
+                {
+                    try { singleInstanceMutex.Dispose(); } catch { }
+                    string cmdPayload = "SHOW";
+                    if (!string.IsNullOrWhiteSpace(startupConvertPath))
+                    {
+                        cmdPayload = startupConvertPath.StartsWith("URI:", StringComparison.Ordinal)
+                            ? startupConvertPath
+                            : "CONVERT:" + startupConvertPath;
+                    }
+                    if (TrySendIpcPipeCommand(cmdPayload))
+                        return 0;
+
+                    if (startupConvertPath != null && !startupConvertPath.StartsWith("URI:", StringComparison.Ordinal))
+                        TryForwardCliLoopbackCommand("/convert?path=" + Uri.EscapeDataString(startupConvertPath));
+                    return 0;
+                }
+            }
 
             var state = GlobalAppState.Instance;
             PowerAndDisplayProfile.EnsureZeroEcoQoSThrottling();
@@ -2994,6 +3062,11 @@ namespace OpenPixel
             WindowsSystemHooks.Initialize(state);
             PowerAndDisplayProfile.RefreshDisplayRefreshRate(state);
 
+            if (!bypassSingleInstance)
+            {
+                ipcCts = StartNamedPipeIpcServer(state);
+            }
+
             // Explorer's Shift-only "Convert with meniq" verb hands us a file.
             // Try the already-running island before opening our own loopback port,
             // otherwise we would forward the request to ourselves.
@@ -3001,6 +3074,8 @@ namespace OpenPixel
                 !startupConvertPath.StartsWith("URI:", StringComparison.Ordinal) &&
                 TryForwardCliLoopbackCommand("/convert?path=" + Uri.EscapeDataString(startupConvertPath)))
             {
+                ipcCts?.Cancel();
+                singleInstanceMutex?.Dispose();
                 return 0;
             }
 
@@ -3030,12 +3105,70 @@ namespace OpenPixel
             }
             Application.Run(mainForm);
 
+            try { ipcCts?.Cancel(); ipcCts?.Dispose(); } catch { }
             AmbientSoundService.Stop();
             LocalNetworkServers.Stop();
             MeniqTunnelAndFirewall.Shutdown(state);
             ConfigManager.SaveAtomic(state);
             MultiScriptTextRenderer.ShutdownCaches();
+            try { singleInstanceMutex?.ReleaseMutex(); singleInstanceMutex?.Dispose(); } catch { }
             return 0;
+        }
+
+        private const string IpcPipeName = "meniq_ipc_pipe";
+
+        private static bool TrySendIpcPipeCommand(string message)
+        {
+            try
+            {
+                using var client = new NamedPipeClientStream(".", IpcPipeName, PipeDirection.Out);
+                client.Connect(450);
+                using var sw = new StreamWriter(client, Encoding.UTF8) { AutoFlush = true };
+                sw.WriteLine(message ?? "SHOW");
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static CancellationTokenSource StartNamedPipeIpcServer(GlobalAppState state)
+        {
+            var cts = new CancellationTokenSource();
+            var th = new Thread(() =>
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    try
+                    {
+                        using var server = new NamedPipeServerStream(IpcPipeName, PipeDirection.In, 4,
+                            PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                        server.WaitForConnectionAsync(cts.Token).GetAwaiter().GetResult();
+                        using var sr = new StreamReader(server, Encoding.UTF8);
+                        string line = sr.ReadLine() ?? "";
+                        if (!string.IsNullOrWhiteSpace(line))
+                        {
+                            if (line.StartsWith("URI:", StringComparison.Ordinal))
+                            {
+                                string uri = line.Substring(4);
+                                DesktopTemplateService.InstallTemplateFromUriAsync(state, uri);
+                            }
+                            else if (line.StartsWith("CONVERT:", StringComparison.Ordinal))
+                            {
+                                string p = line.Substring(8);
+                                IslandMainForm.InvokeOnUiThread(() => IslandMainForm.ShowConverterForPath(p));
+                            }
+                            else if (line == "SHOW")
+                            {
+                                IslandMainForm.InvokeOnUiThread(() => IslandMainForm.ActiveInstance?.OpenIslandNow());
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch { Thread.Sleep(80); }
+                }
+            })
+            { IsBackground = true, Name = "meniq-ipc-pipe" };
+            th.Start();
+            return cts;
         }
 
         private static bool TryForwardCliLoopbackCommand(string relativePathAndQuery)

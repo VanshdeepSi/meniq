@@ -123,11 +123,34 @@ namespace OpenPixel.UI
         private Point _dragStartScreen;
         private Rectangle _dragStartBounds;
 
+        private const int GWL_HWNDPARENT = -8;
         private const int GWL_EXSTYLE = -20;
+        private const long WS_EX_TOPMOST = 0x00000008L;
         private const long WS_EX_LAYERED = 0x00080000L;
         private const long WS_EX_TRANSPARENT = 0x00000020L;
         private const long WS_EX_TOOLWINDOW = 0x00000080L;
         private const long WS_EX_NOACTIVATE = 0x08000000L;
+        private const int WM_WINDOWPOSCHANGING = 0x0046;
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_NOZORDER = 0x0004;
+        private const uint SWP_NOACTIVATE = 0x0010;
+        private static readonly IntPtr HWND_BOTTOM = new(1);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WINDOWPOS
+        {
+            public IntPtr hwnd;
+            public IntPtr hwndInsertAfter;
+            public int x;
+            public int y;
+            public int cx;
+            public int cy;
+            public uint flags;
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
 
         [DllImport("shell32.dll")]
         private static extern int SHQueryUserNotificationState(out int pquns);
@@ -139,7 +162,8 @@ namespace OpenPixel.UI
 
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
-            TopMost = !desktopLayerMode && !headLess;
+            var cfgInit = state?.Settings?.LyricsStudio;
+            TopMost = !desktopLayerMode && !headLess && cfgInit?.WindowLayerMode == LyricsWindowLayerMode.AlwaysOnTop;
             StartPosition = FormStartPosition.Manual;
 
             if (!headLess)
@@ -237,10 +261,26 @@ namespace OpenPixel.UI
                         Win32Layered.SetWindowLongPtr(Handle, GWL_EXSTYLE, new IntPtr(targetEx));
 
                     Rectangle targetBounds = ComputeInitialBounds();
-                    if (_desktopLayer)
+                    LyricsWindowLayerMode layerMode = _desktopLayer ? LyricsWindowLayerMode.WallpaperLayer : cfg.WindowLayerMode;
+                    if (_desktopLayer || layerMode == LyricsWindowLayerMode.WallpaperLayer)
                     {
+                        TopMost = false;
                         if (Bounds != targetBounds) Bounds = targetBounds;
-                        DesktopLayer.Attach(Handle, asWallpaper: false, targetBounds: targetBounds);
+                        bool attached = DesktopLayer.Attach(Handle, asWallpaper: false, targetBounds: targetBounds);
+                        if (!attached)
+                        {
+                            // Win11 24H2 fallback: strictly DesktopBehindApps, NEVER TopMost!
+                            PinStrictlyBehindApps();
+                        }
+                    }
+                    else if (layerMode == LyricsWindowLayerMode.AlwaysOnTop)
+                    {
+                        if (Bounds != targetBounds && !_dragging && !_resizing)
+                            Bounds = targetBounds;
+                        if (Win32Layered.GetParent(Handle) != IntPtr.Zero)
+                            DesktopLayer.Detach(Handle);
+                        Win32Layered.SetWindowLongPtr(Handle, GWL_HWNDPARENT, IntPtr.Zero);
+                        TopMost = true;
                     }
                     else
                     {
@@ -248,10 +288,14 @@ namespace OpenPixel.UI
                             Bounds = targetBounds;
                         if (Win32Layered.GetParent(Handle) != IntPtr.Zero)
                             DesktopLayer.Detach(Handle);
-                        TopMost = true;
+                        PinStrictlyBehindApps();
                     }
 
                     if (!Visible) Show();
+                    if (!_desktopLayer && layerMode == LyricsWindowLayerMode.DesktopBehindApps)
+                    {
+                        Win32Layered.SetWindowPos(Handle, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    }
                     RenderNowLocked();
                 }
             }
@@ -511,8 +555,8 @@ namespace OpenPixel.UI
                 RenderNow();
                 return;
             }
-            if (_hits.OffsetMinusRect.Contains(e.Location)) { WindowsSystemHooks.NudgeTrackLyricsOffset(_state, -50); RenderNow(); return; }
-            if (_hits.OffsetPlusRect.Contains(e.Location)) { WindowsSystemHooks.NudgeTrackLyricsOffset(_state, +50); RenderNow(); return; }
+            if (_hits.OffsetMinusRect.Contains(e.Location)) { WindowsSystemHooks.NudgeTrackLyricsOffset(_state, -100); RenderNow(); return; }
+            if (_hits.OffsetPlusRect.Contains(e.Location)) { WindowsSystemHooks.NudgeTrackLyricsOffset(_state, +100); RenderNow(); return; }
 
             if (!cfg.FloatingLocked && e.X >= Width - 22 && e.Y >= Height - 22)
             {
@@ -594,6 +638,41 @@ namespace OpenPixel.UI
                 Capture = false;
                 ConfigManager.SaveAtomic(_state);
             }
+        }
+
+        private void PinStrictlyBehindApps()
+        {
+            TopMost = false;
+            long ex = Win32Layered.GetWindowLongPtr(Handle, GWL_EXSTYLE).ToInt64();
+            if ((ex & WS_EX_TOPMOST) != 0)
+            {
+                Win32Layered.SetWindowLongPtr(Handle, GWL_EXSTYLE, new IntPtr(ex & ~WS_EX_TOPMOST));
+            }
+            IntPtr progman = FindWindow("Progman", null);
+            if (progman != IntPtr.Zero && Win32Layered.GetWindowLongPtr(Handle, GWL_HWNDPARENT) != progman)
+            {
+                Win32Layered.SetWindowLongPtr(Handle, GWL_HWNDPARENT, progman);
+            }
+            Win32Layered.SetWindowPos(Handle, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_WINDOWPOSCHANGING && !_desktopLayer &&
+                (_state?.Settings?.LyricsStudio?.WindowLayerMode ?? LyricsWindowLayerMode.DesktopBehindApps) == LyricsWindowLayerMode.DesktopBehindApps)
+            {
+                try
+                {
+                    var wp = Marshal.PtrToStructure<WINDOWPOS>(m.LParam);
+                    if ((wp.flags & SWP_NOZORDER) == 0 && wp.hwndInsertAfter != HWND_BOTTOM)
+                    {
+                        wp.hwndInsertAfter = HWND_BOTTOM;
+                        Marshal.StructureToPtr(wp, m.LParam, false);
+                    }
+                }
+                catch { }
+            }
+            base.WndProc(ref m);
         }
 
         protected override void Dispose(bool disposing)

@@ -202,43 +202,72 @@ namespace OpenPixel.Services
             }
         }
 
+        public static string EnsureNativeWallpaperFormat(string imagePath, string preferredOutDir = null)
+        {
+            if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath)) return "";
+            string ext = Path.GetExtension(imagePath).ToLowerInvariant();
+            if (ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".bmp")
+                return imagePath;
+
+            try
+            {
+                string convDir = !string.IsNullOrWhiteSpace(preferredOutDir)
+                    ? preferredOutDir
+                    : Path.Combine(ConfigManager.GetAppDataDirectory(), "wallpapers");
+                Directory.CreateDirectory(convDir);
+                string jpgOut = Path.Combine(convDir, Path.GetFileNameWithoutExtension(imagePath) + "_native.jpg");
+                if (!File.Exists(jpgOut))
+                {
+                    using var img = SKImage.FromEncodedData(imagePath);
+                    if (img != null)
+                    {
+                        using SKData jpgData = img.Encode(SKEncodedImageFormat.Jpeg, 98);
+                        if (jpgData != null)
+                        {
+                            using var fs = File.Create(jpgOut);
+                            jpgData.SaveTo(fs);
+                            fs.Flush(flushToDisk: true);
+                        }
+                    }
+                }
+                return File.Exists(jpgOut) ? jpgOut : imagePath;
+            }
+            catch { return imagePath; }
+        }
+
         public static bool ApplyImageFile(GlobalAppState state, string imagePath, int targetMonitor = -1)
         {
             if (state == null || string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath)) return false;
             try
             {
-                string resolved = imagePath;
-                if (Path.GetExtension(imagePath).Equals(".webp", StringComparison.OrdinalIgnoreCase))
-                {
-                    string convDir = Path.Combine(ConfigManager.GetAppDataDirectory(), "wallpapers");
-                    Directory.CreateDirectory(convDir);
-                    string bmpOut = Path.Combine(convDir, Path.GetFileNameWithoutExtension(imagePath) + "_win.png");
-                    if (!File.Exists(bmpOut))
-                    {
-                        using var img = SKImage.FromEncodedData(imagePath);
-                        if (img != null)
-                        {
-                            using SKData pngData = img.Encode(SKEncodedImageFormat.Png, 100);
-                            if (pngData != null)
-                            {
-                                using var fs = File.Create(bmpOut);
-                                pngData.SaveTo(fs);
-                            }
-                        }
-                    }
-                    if (File.Exists(bmpOut)) resolved = bmpOut;
-                }
+                string resolved = EnsureNativeWallpaperFormat(imagePath);
 
-                ApplyStyle(state.Settings.WallpaperFit);
+                ApplyStyle(string.IsNullOrWhiteSpace(state.Settings.WallpaperFit) ? "fill" : state.Settings.WallpaperFit);
+                bool appliedCom = false;
                 if (targetMonitor >= 0)
                 {
-                    if (!TrySetMonitorWallpaper(targetMonitor, resolved))
-                        SystemParametersInfo(0x0014, 0, resolved, 0x01 | 0x02);
+                    appliedCom = TrySetMonitorWallpaper(targetMonitor, resolved);
                 }
                 else
                 {
-                    SystemParametersInfo(0x0014, 0, resolved, 0x01 | 0x02);
+                    try
+                    {
+                        var dw = (IDesktopWallpaper)new DesktopWallpaperCom();
+                        uint count = dw.GetMonitorDevicePathCount();
+                        for (uint i = 0; i < count; ++i)
+                        {
+                            string monId = dw.GetMonitorDevicePathAt(i);
+                            if (!string.IsNullOrEmpty(monId))
+                            {
+                                dw.SetWallpaper(monId, resolved);
+                                appliedCom = true;
+                            }
+                        }
+                    }
+                    catch { appliedCom = false; }
                 }
+                if (!appliedCom)
+                    SystemParametersInfo(0x0014, 0, resolved, 0x01 | 0x02);
 
                 lock (state.SyncRoot)
                 {

@@ -244,23 +244,53 @@ namespace OpenPixel.Services
         // Every visible window the app owns (island, taskbar, WorkerW desktop widgets, settings)
         // must carry the same capture-exclusion affinity as the glass surface.
         private static bool? _lastExcludeDecision;
+        private static bool? _lastExcludeExtraDecision;
+        private static bool _captureFallbackActive;
+
+        private static bool IsSnippingToolForeground()
+        {
+            try
+            {
+                IntPtr fg = Win32Layered.GetForegroundWindow();
+                if (fg == IntPtr.Zero) return false;
+                Win32Layered.GetWindowThreadProcessId(fg, out uint pid);
+                if (pid == 0) return false;
+                using var proc = Process.GetProcessById((int)pid);
+                string exe = (proc.ProcessName ?? "").ToLowerInvariant();
+                return exe.Contains("snippingtool") || exe.Contains("screenclippinghost") || exe.Contains("screensketch");
+            }
+            catch { return false; }
+        }
+
+        private static bool ShouldExcludeWindowHandle(GlobalAppState state, IntPtr hwnd)
+        {
+            if (state == null || hwnd == IntPtr.Zero) return false;
+            IntPtr notchHwnd = IslandMainForm.ActiveInstance != null && !IslandMainForm.ActiveInstance.IsDisposed && IslandMainForm.ActiveInstance.IsHandleCreated
+                ? IslandMainForm.ActiveInstance.Handle
+                : IntPtr.Zero;
+            bool isNotch = notchHwnd != IntPtr.Zero && hwnd == notchHwnd;
+            lock (state.SyncRoot)
+            {
+                if (!state.Settings.HideFromScreenshots) return false;
+                return isNotch || state.Settings.HideTaskbarAndWidgetsInScreenshots;
+            }
+        }
 
         public static void ApplyCaptureAffinityToOwnedWindows(GlobalAppState state)
         {
             uint ownPid = (uint)Environment.ProcessId;
 
-            // The answer can flip while the process runs (the screenshot setting is
-            // toggled, or Snipping Tool starts and stops capturing), so every window
-            // gets told again whenever it does.
             bool exclude = ShouldExcludeFromCapture(state);
-            if (_lastExcludeDecision != exclude)
+            bool excludeExtra;
+            lock (state.SyncRoot) excludeExtra = state.Settings.HideTaskbarAndWidgetsInScreenshots;
+            if (_lastExcludeDecision != exclude || _lastExcludeExtraDecision != excludeExtra)
             {
                 _lastExcludeDecision = exclude;
+                _lastExcludeExtraDecision = excludeExtra;
                 _affinityApplied.Clear();
             }
 
-            // 1. Update ONLY visible top-level windows owned by this process (notch, taskbar, settings).
-            // Never call SetWindowDisplayAffinity on hidden/unshown WinForms windows — DWM composites a white ghost box at (0,0)!
+            // 1. Update visible top-level windows owned by this process (notch, taskbar, floating lyrics, settings).
             Win32Layered.EnumWindows((hwnd, _) =>
             {
                 Win32Layered.GetWindowThreadProcessId(hwnd, out uint pid);
@@ -271,7 +301,7 @@ namespace OpenPixel.Services
                 return true;
             }, IntPtr.Zero);
 
-            // 2. Also update WorkerW-parented child windows (DesktopWidgetForm), which EnumWindows skips!
+            // 2. Also update WorkerW-parented / owned windows (DesktopWidgetForm), which EnumWindows skips!
             IntPtr[] extra;
             lock (_registeredOwnedWindows)
             {
@@ -285,13 +315,40 @@ namespace OpenPixel.Services
                     ApplyWindowCaptureAffinity(hwnd, state);
                 }
             }
+
+            // 3. Fallback guard if WDA_EXCLUDEFROMCAPTURE fails on older builds when Snipping Tool is active
+            if (exclude && IsSnippingToolForeground())
+            {
+                if (!_captureFallbackActive)
+                {
+                    _captureFallbackActive = true;
+                    IslandMainForm.InvokeOnUiThread(() =>
+                    {
+                        var main = IslandMainForm.ActiveInstance;
+                        if (main != null && !main.IsDisposed && main.Visible &&
+                            !Win32Layered.SetWindowDisplayAffinity(main.Handle, Win32Layered.WDA_EXCLUDEFROMCAPTURE))
+                        {
+                            main.Hide();
+                        }
+                    });
+                }
+            }
+            else if (_captureFallbackActive)
+            {
+                _captureFallbackActive = false;
+                IslandMainForm.InvokeOnUiThread(() =>
+                {
+                    var main = IslandMainForm.ActiveInstance;
+                    if (main != null && !main.IsDisposed && !state.IslandHidden)
+                    {
+                        main.RenderIslandNow();
+                    }
+                });
+            }
         }
 
         public static bool ShouldExcludeFromCapture(GlobalAppState state)
         {
-            // Keep everything (notch, widgets, taskbar, wallpaper) visible in screenshots, OBS,
-            // and Discord by default, without ever freezing Liquid Glass or disabling auto-hide.
-            SkiaLiquidGlass.FreezeBackdropCapture = false;
             lock (state.SyncRoot)
             {
                 return state.Settings.HideFromScreenshots;
@@ -301,7 +358,7 @@ namespace OpenPixel.Services
         public static void ApplyWindowCaptureAffinity(IntPtr hwnd, GlobalAppState state)
         {
             if (hwnd == IntPtr.Zero || !Win32Layered.IsWindow(hwnd)) return;
-            bool exclude = ShouldExcludeFromCapture(state);
+            bool exclude = ShouldExcludeWindowHandle(state, hwnd);
             Win32Layered.SetWindowDisplayAffinity(hwnd, exclude ? Win32Layered.WDA_EXCLUDEFROMCAPTURE : Win32Layered.WDA_NONE);
         }
 
@@ -1521,10 +1578,13 @@ namespace OpenPixel.Services
 
                 double durSec = 0.0;
                 double posSec = 0.0;
+                string anchorSig = "";
                 if (timeline != null)
                 {
                     durSec = Math.Max(0.0, (timeline.EndTime - timeline.StartTime).TotalSeconds);
-                    double basePos = Math.Max(0.0, (timeline.Position - timeline.StartTime).TotalSeconds);
+                    double rawBasePos = Math.Max(0.0, (timeline.Position - timeline.StartTime).TotalSeconds);
+                    anchorSig = $"{timeline.LastUpdatedTime.UtcTicks}:{Math.Round(rawBasePos, 2)}:{Math.Round(durSec, 1)}";
+                    double basePos = rawBasePos;
                     if (isPlaying && timeline.LastUpdatedTime != default)
                     {
                         basePos += Math.Max(0.0, (DateTimeOffset.UtcNow - timeline.LastUpdatedTime).TotalSeconds);
@@ -1603,25 +1663,7 @@ namespace OpenPixel.Services
                         oldIcon?.Dispose();
                     }
 
-                    state.Media.DurationSec = durSec;
-                    // Smooth anti-jitter SMTC sync: never let stale Spotify SMTC polls yank PositionSec
-                    // backwards and make lyrics jump around. Hard-snap only on track change, pause, or real seek (>2.2s).
-                    double prevPos = state.Media.PositionSec;
-                    double deltaPos = posSec - prevPos;
-                    if (trackChanged || !isPlaying || prevPos <= 0.05 || Math.Abs(deltaPos) > 2.2)
-                    {
-                        state.Media.PositionSec = posSec;
-                        state.Media.PositionSampleTicks = Stopwatch.GetTimestamp();
-                    }
-                    else if (deltaPos > 0.25)
-                    {
-                        state.Media.PositionSec = prevPos + deltaPos * 0.35;
-                        state.Media.PositionSampleTicks = Stopwatch.GetTimestamp();
-                    }
-                    else if (isPlaying && state.Media.PositionSampleTicks == 0)
-                    {
-                        state.Media.PositionSampleTicks = Stopwatch.GetTimestamp();
-                    }
+                    state.Media.NudgeOrSnapFromSmtc(posSec, durSec, isPlaying, anchorSig, trackKey, trackChanged, playStateChanged);
                     state.PlaySpring.SetTarget(isPlaying ? 100.0f : 0.0f, state.Settings.ReduceMotion);
 
                     if (newArt != null)
@@ -2089,7 +2131,7 @@ namespace OpenPixel.Services
             lock (state.SyncRoot)
             {
                 if (state.Media.DurationSec > 0.1) clamped = Math.Clamp(clamped, 0.0, state.Media.DurationSec);
-                state.Media.PositionSec = clamped;
+                state.Media.ResetClock(clamped, state.Media.IsPlaying, $"seek:{Math.Round(clamped, 2)}", state.Media.LastClockTrackKey);
                 UpdateActiveLyricIndexLocked(state);
             }
             GlobalSystemMediaTransportControlsSession sess;
@@ -4464,16 +4506,10 @@ namespace OpenPixel.Services
 
             lock (state.SyncRoot)
             {
-                // Advance unknown-duration SMTC elapsed position smoothly between SMTC events
-                // PositionSec is now smoothly advanced at 60-120fps on the animation tick;
-                // only advance here as a 1Hz fallback when the animation timer is paused.
-                if (state.Media.HasSession && state.Media.IsPlaying && !state.IslandOpen && !state.Settings.ShowLyricsOnRestingNotch)
+                // Sync PositionSec cleanly from the single monotonic clock anchor (zero double-incrementing)
+                if (state.Media.HasSession && state.Media.IsPlaying)
                 {
-                    state.Media.PositionSec += 1.0;
-                    if (state.Media.DurationSec > 0.1)
-                    {
-                        state.Media.PositionSec = Math.Min(state.Media.PositionSec, state.Media.DurationSec);
-                    }
+                    state.Media.AdvanceMonotonicClock();
                     UpdateActiveLyricIndexLocked(state);
                 }
 

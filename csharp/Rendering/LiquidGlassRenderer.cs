@@ -740,73 +740,49 @@ namespace OpenPixel.Rendering
 
             if (blurArt != null && expandedRibbed)
             {
-                // Exact reference island.js effect: 6 squeezed/distorted vertical ribbed cover strips
-                // swaying gently across the music card background!
-                const int cols = 6;
-                float sway = MathF.Sin(timeSec / 2.6f) * 0.8f;
-                float drawLeft = left - 18.0f;
-                float drawTop = top - 10.0f;
-                float drawW = width + 36.0f;
-                float drawH = height + 20.0f;
-                float colW = drawW / cols;
-                float srcSliceW = blurArt.Width / (float)cols;
+                // Continuous silky full-bleed ambient blur cover wash (zero vertical box strips or seams)
+                float drawLeft = left - 28.0f;
+                float drawTop = top - 20.0f;
+                float drawW = width + 56.0f;
+                float drawH = height + 40.0f;
 
                 using var ia = new ImageAttributes();
-                ia.SetColorMatrix(new ColorMatrix { Matrix33 = a });
-                for (int c = 0; c < cols; ++c)
-                {
-                    // Each vertical rib squeezes and refracts a slightly shifted band of the album art
-                    float ribShift = ((c % 2 == 0) ? 1.0f : -1.0f) * sway * 4.5f;
-                    float sx = Math.Clamp(c * srcSliceW * 0.82f + (blurArt.Width * 0.09f) + ribShift, 0.0f, blurArt.Width - srcSliceW * 0.65f);
-                    float sw = Math.Min(srcSliceW * 1.15f, blurArt.Width - sx);
-                    var dest = new Rectangle(
-                        (int)MathF.Floor(drawLeft + c * colW),
-                        (int)MathF.Floor(drawTop),
-                        (int)MathF.Ceiling(colW) + 1,
-                        (int)MathF.Ceiling(drawH));
-                    _g.DrawImage(blurArt, dest, sx, 0.0f, sw, blurArt.Height, GraphicsUnit.Pixel, ia);
-                }
-
-                // Soft blurred full-cover glow layer on top (alpha 0.42)
-                using var iaGlow = new ImageAttributes();
-                iaGlow.SetColorMatrix(new ColorMatrix { Matrix33 = 0.42f * a });
+                ia.SetColorMatrix(new ColorMatrix { Matrix33 = 0.72f * a });
+                ia.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
                 _g.DrawImage(blurArt,
                     new Rectangle((int)drawLeft, (int)drawTop, (int)drawW, (int)drawH),
-                    0, 0, blurArt.Width, blurArt.Height, GraphicsUnit.Pixel, iaGlow);
+                    0, 0, blurArt.Width, blurArt.Height, GraphicsUnit.Pixel, ia);
 
-                // Smoothly animated flowing gradient wash + drifting aurora orbs across the Music tab
+                // Multi-stop smooth radial + diagonal ambient color wash blended cleanly to deep obsidian
                 Color dom = BoostMusicTint(_albumDomColor);
                 Color sec = BoostMusicTint(_albumSecColor);
-                float angle = (timeSec * 22.0f) % 360.0f;
+                float driftX = MathF.Sin(timeSec * 0.42f) * (drawW * 0.08f);
+                float driftY = MathF.Cos(timeSec * 0.35f) * (drawH * 0.06f);
                 var gradRect = new RectangleF(drawLeft, drawTop, drawW, drawH);
                 using (var animGrad = new LinearGradientBrush(
                     gradRect,
-                    Color.FromArgb((int)(112 * a), dom.R, dom.G, dom.B),
-                    Color.FromArgb((int)(96 * a), sec.R, sec.G, sec.B),
-                    angle))
+                    Color.FromArgb((int)(148 * a), dom.R, dom.G, dom.B),
+                    Color.FromArgb((int)(164 * a), sec.R, sec.G, sec.B),
+                    (timeSec * 14.0f) % 360.0f))
                 {
                     _g.FillRectangle(animGrad, gradRect);
                 }
-
-                // Two softly drifting radial gradient orbs for living depth
-                void DrawAuroraOrb(float cx, float cy, float rx, float ry, Color col, int alpha)
+                using (var orbPath = new GraphicsPath())
                 {
-                    var orbRect = new RectangleF(cx - rx, cy - ry, rx * 2.0f, ry * 2.0f);
-                    using var path = new GraphicsPath();
-                    path.AddEllipse(orbRect);
-                    using var pgb = new PathGradientBrush(path)
+                    orbPath.AddEllipse(drawLeft + drawW * 0.08f + driftX, drawTop + drawH * 0.04f + driftY, drawW * 0.75f, drawH * 0.75f);
+                    using var pgb = new PathGradientBrush(orbPath)
                     {
-                        CenterColor = Color.FromArgb(Math.Clamp((int)(alpha * a), 0, 255), col.R, col.G, col.B),
-                        SurroundColors = new[] { Color.FromArgb(0, col.R, col.G, col.B) }
+                        CenterColor = Color.FromArgb((int)(92 * a), sec.R, sec.G, sec.B),
+                        SurroundColors = new[] { Color.FromArgb(0, sec.R, sec.G, sec.B) }
                     };
-                    _g.FillPath(pgb, path);
+                    _g.FillRectangle(pgb, gradRect);
                 }
-                float orb1X = left + width * (0.28f + 0.24f * MathF.Sin(timeSec * 0.55f));
-                float orb1Y = top + height * (0.35f + 0.25f * MathF.Cos(timeSec * 0.43f));
-                float orb2X = left + width * (0.72f + 0.22f * MathF.Cos(timeSec * 0.48f));
-                float orb2Y = top + height * (0.65f + 0.24f * MathF.Sin(timeSec * 0.39f));
-                DrawAuroraOrb(orb1X, orb1Y, width * 0.42f, height * 0.68f, dom, 108);
-                DrawAuroraOrb(orb2X, orb2Y, width * 0.40f, height * 0.64f, sec, 96);
+                using var obsidianScrim = new LinearGradientBrush(
+                    gradRect,
+                    Color.FromArgb((int)(145 * a), 8, 9, 13),
+                    Color.FromArgb((int)(185 * a), 8, 9, 13),
+                    LinearGradientMode.Vertical);
+                _g.FillRectangle(obsidianScrim, gradRect);
             }
             else if (blurArt != null)
             {

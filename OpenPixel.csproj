@@ -14,6 +14,9 @@
     <Description>meniq - Dynamic Island, Taskbar, Widgets, Link &amp; Lyrics Suite for Windows</Description>
     <RootNamespace>OpenPixel</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <TieredCompilation>true</TieredCompilation>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <NoWarn>CA1416;WFO1000</NoWarn>

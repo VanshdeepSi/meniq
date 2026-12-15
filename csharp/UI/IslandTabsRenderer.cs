@@ -122,8 +122,9 @@ namespace OpenPixel.UI
 
         public static string FormatTimeSec(double sec)
         {
-            int total = Math.Max(0, (int)sec);
-            return $"{total / 60}:{(total % 60):D2}";
+            if (double.IsNaN(sec) || double.IsInfinity(sec) || sec <= 0.0) return "0:00";
+            var ts = TimeSpan.FromSeconds(Math.Floor(sec));
+            return $"{(int)ts.TotalMinutes}:{ts.Seconds:D2}";
         }
 
         public static void GetTargetCardSize(GlobalAppState state, PanelId shownPanel, out float targetCardW, out float targetCardH)
@@ -392,12 +393,12 @@ namespace OpenPixel.UI
                     }
                     else if (drewGlass && collapsedShape)
                     {
-                        // Subtle translucent tint on the blurred idle glass strip (no heavy black scrim, no flat white)
+                        // Subtle translucent smoked obsidian tint on blurred idle glass strip
                         Color idleTint = s.Theme switch
                         {
                             SurfaceTheme.CandyGlass => Color.FromArgb(62, 218, 92, 170),
-                            SurfaceTheme.Acrylic    => Color.FromArgb(56, 28, 32, 42),
-                            _                       => Color.FromArgb(24, 255, 255, 255)
+                            SurfaceTheme.Acrylic    => Color.FromArgb(140, 12, 14, 20),
+                            _                       => theme.IsLight ? Color.FromArgb(32, 255, 255, 255) : Color.FromArgb(165, 10, 12, 16)
                         };
                         r.FillRoundedRect(new RectangleF(left - 20, top - 20, width + 40, height + 40), 1.0f, idleTint);
                     }
@@ -407,9 +408,9 @@ namespace OpenPixel.UI
                 {
                     Color surfaceFill = s.Theme switch
                     {
-                        SurfaceTheme.LiquidGlass => Color.FromArgb(145, 210, 220, 236),
+                        SurfaceTheme.LiquidGlass => theme.IsLight ? Color.FromArgb(200, 232, 236, 244) : Color.FromArgb(204, 10, 12, 16),
                         SurfaceTheme.CandyGlass  => Color.FromArgb(185, 212, 88, 168),
-                        SurfaceTheme.Acrylic     => Color.FromArgb(175, 42, 46, 58),
+                        SurfaceTheme.Acrylic     => Color.FromArgb(198, 18, 21, 28),
                         _                        => theme.Fill
                     };
                     if (state.IsFullscreenGameActive && !state.IslandOpen && !s.GameStripShowBackground)

@@ -78,6 +78,23 @@ namespace OpenPixel.UI
 
         public static bool HasDesktopWidget(WidgetType type) => _widgets.Exists(w => !w.IsDisposed && w.WidgetType == type);
 
+        public static bool HasActiveMediaWidget() =>
+            _widgets.Exists(w => !w.IsDisposed &&
+                (w.WidgetType == WidgetType.NowPlaying ||
+                 w.WidgetType == WidgetType.VinylPlayer ||
+                 w.WidgetType == WidgetType.AlbumCard));
+
+        public static void SetWidgetsEditMode(GlobalAppState state, bool enabled)
+        {
+            if (state == null) return;
+            state.WidgetsEditMode = enabled && !state.Settings.LockDesktopWidgets;
+            if (state.WidgetsEditMode)
+                WidgetsEditBarForm.ShowBar(state);
+            else
+                WidgetsEditBarForm.HideBar();
+            ForceRepaintAllWidgets(state);
+        }
+
         public static void ToggleDesktopWidget(GlobalAppState state, WidgetType type)
         {
             DesktopWidgetForm existing = _widgets.Find(w => w.WidgetType == type);

@@ -194,6 +194,10 @@ namespace OpenPixel.Core
         public bool ShowObsRecPill { get; set; } = true;
 
         // 8. Gaming (DISABLEABLE GAME OVERLAY: Master Toggle + Off/SlimStrip/Normal)
+        public bool HideTaskbarAndWidgetsInScreenshots { get; set; } = false;
+        public bool HideNotchWhileGaming { get; set; } = true;
+        public bool HideNotchInAllFullscreenApps { get; set; } = false;
+        public int SmtcAudioLatencyCompensationMs { get; set; } = -150;
         public bool GameOverlayMasterEnabled { get; set; } = true;
         public GameOverlayMode GameOverlayMode { get; set; } = GameOverlayMode.SlimStrip;
         public bool GameStripShowFps { get; set; } = true;
@@ -754,6 +758,7 @@ namespace OpenPixel.Core
         public string PowerTimerMode = "";
         public int PowerTimerRemainingSec = 0;
         public bool DoNotDisturbEnabled = false;
+        public bool WidgetsEditMode = false;
         public string PcCertFingerprint = "";
         public string ActivePairingCode = "";
         public long PairingCodeExpireMs = 0;
@@ -993,30 +998,110 @@ namespace OpenPixel.Core
         // and removes any legacy "OpenPixel" / "OpenPixelUltimate" / "AuraDesk" Run entries.
         public static void ApplyLaunchAtStartup(bool enabled)
         {
+            string exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+                exe = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
+            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+                exe = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Programs", "meniq", "meniq.exe");
+
             try
             {
                 using Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
                     @"Software\Microsoft\Windows\CurrentVersion\Run");
-                if (key == null) return;
-                key.DeleteValue("OpenPixel", false);
-                key.DeleteValue("OpenPixelUltimate", false);
-                key.DeleteValue("AuraDesk", false);
-                if (enabled)
+                if (key != null)
                 {
-                    string exe = Environment.ProcessPath;
-                    if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
-                        exe = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
-                    if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
-                        exe = Path.Combine(
-                            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                            "Programs", "meniq", "meniq.exe");
-                    if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
+                    key.DeleteValue("OpenPixel", false);
+                    key.DeleteValue("OpenPixelUltimate", false);
+                    key.DeleteValue("AuraDesk", false);
+                    if (enabled && !string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
                         key.SetValue("meniq", "\"" + exe + "\"");
+                    else
+                        key.DeleteValue("meniq", false);
                 }
-                else
+            }
+            catch { }
+
+            // Register zero-delay Task Scheduler logon task (meniq_FastStart) asynchronously so Windows
+            // launches meniq immediately after sign-in even on battery without Registry Run startup throttling.
+            if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
+            {
+                string exeCopy = exe;
+                System.Threading.Tasks.Task.Run(() => RegisterFastStartScheduledTask(enabled, exeCopy));
+            }
+        }
+
+        private static void RegisterFastStartScheduledTask(bool enabled, string exePath)
+        {
+            try
+            {
+                if (!enabled)
                 {
-                    key.DeleteValue("meniq", false);
+                    var delPsi = new System.Diagnostics.ProcessStartInfo("schtasks.exe", "/Delete /TN \"meniq_FastStart\" /F")
+                    {
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    };
+                    using var p = System.Diagnostics.Process.Start(delPsi);
+                    p?.WaitForExit(3000);
+                    return;
                 }
+
+                string escapedExe = System.Security.SecurityElement.Escape(exePath);
+                string escapedDir = System.Security.SecurityElement.Escape(Path.GetDirectoryName(exePath) ?? "");
+                string userId = System.Security.SecurityElement.Escape($"{Environment.UserDomainName}\\{Environment.UserName}");
+                string xml = $"""
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>meniq Instant Logon Startup</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{userId}</UserId>
+      <Delay>PT0S</Delay>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{userId}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>false</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>4</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{escapedExe}</Command>
+      <WorkingDirectory>{escapedDir}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+""";
+                string xmlPath = Path.Combine(GetAppDataDirectory(), "meniq_faststart.xml");
+                Directory.CreateDirectory(GetAppDataDirectory());
+                File.WriteAllText(xmlPath, xml, System.Text.Encoding.Unicode);
+                var createPsi = new System.Diagnostics.ProcessStartInfo("schtasks.exe", $"/Create /TN \"meniq_FastStart\" /XML \"{xmlPath}\" /F")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                };
+                using var cp = System.Diagnostics.Process.Start(createPsi);
+                cp?.WaitForExit(4000);
             }
             catch { }
         }
@@ -1073,13 +1158,17 @@ namespace OpenPixel.Core
             try
             {
                 string path = GetConfigFilePath();
-                if (File.Exists(path))
+                string bakPath = path + ".bak";
+                foreach (string candidate in new[] { path, bakPath })
                 {
-                    string json = File.ReadAllText(path);
-                    if (!string.IsNullOrWhiteSpace(json))
+                    if (!File.Exists(candidate)) continue;
+                    string json = "";
+                    try { json = File.ReadAllText(candidate); } catch { }
+                    if (string.IsNullOrWhiteSpace(json)) continue;
+                    AppSettings loaded = null;
+                    try { loaded = JsonSerializer.Deserialize<AppSettings>(json); } catch { }
+                    if (loaded == null) continue;
                     {
-                        var loaded = JsonSerializer.Deserialize<AppSettings>(json);
-                        if (loaded != null)
                         {
                             lock (state.SyncRoot)
                             {
@@ -1161,6 +1250,7 @@ namespace OpenPixel.Core
                                 SyncSettingsToLauncherSlots(state);
                             }
                             loadedSettings = true;
+                            break;
                         }
                     }
                 }
@@ -1414,7 +1504,9 @@ namespace OpenPixel.Core
             try
             {
                 string finalPath = GetConfigFilePath();
+                Directory.CreateDirectory(Path.GetDirectoryName(finalPath));
                 string tmpPath = finalPath + ".tmp";
+                string bakPath = finalPath + ".bak";
                 string json;
                 lock (state.SyncRoot)
                 {
@@ -1423,8 +1515,21 @@ namespace OpenPixel.Core
                     SyncLauncherSlotsToSettings(state);
                     json = JsonSerializer.Serialize(state.Settings, new JsonSerializerOptions { WriteIndented = true });
                 }
-                File.WriteAllText(tmpPath, json);
-                File.Move(tmpPath, finalPath, overwrite: true);
+                byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(json);
+                using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(utf8, 0, utf8.Length);
+                    fs.Flush(flushToDisk: true);
+                }
+                if (File.Exists(finalPath))
+                {
+                    try { File.Replace(tmpPath, finalPath, bakPath, ignoreMetadataErrors: true); }
+                    catch { File.Move(tmpPath, finalPath, overwrite: true); }
+                }
+                else
+                {
+                    File.Move(tmpPath, finalPath, overwrite: true);
+                }
                 SaveClipboardPinsAtomic(state);
                 SaveRemindersAtomic(state);
                 return true;

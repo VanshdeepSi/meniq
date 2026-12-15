@@ -334,119 +334,294 @@ namespace OpenPixel.Services
             File.WriteAllText(path, JsonSerializer.Serialize(spec, JsonOpts), Encoding.UTF8);
         }
 
+        private static readonly object ApplyGate = new();
+        public static string PendingUndoTemplateName { get; private set; } = "";
+
         public static void ApplyTemplate(GlobalAppState state, DesktopTemplateSpec spec, bool recordUndo = true)
         {
             if (state == null || spec == null) return;
-            try
+            IslandMainForm.InvokeOnUiThread(() => ApplyTemplateOnUiThread(state, spec, recordUndo));
+        }
+
+        private static void ApplyTemplateOnUiThread(GlobalAppState state, DesktopTemplateSpec spec, bool recordUndo)
+        {
+            lock (ApplyGate)
             {
-                if (recordUndo)
+                bool prevFreeze = SkiaLiquidGlass.FreezeBackdropCapture;
+                try
                 {
-                    DesktopTemplateSpec undo = CaptureCurrentAsTemplate(state, "_undo_previous");
-                    File.WriteAllText(UndoSnapshotPath, JsonSerializer.Serialize(undo, JsonOpts), Encoding.UTF8);
-                }
+                    SkiaLiquidGlass.FreezeBackdropCapture = true;
+                    state.WidgetsEditMode = false;
 
-                Rectangle wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
-                var s = state.Settings;
-
-                // 1. Apply Notch & Surface Theme
-                if (spec.Notch != null)
-                {
-                    s.Shape = spec.Notch.Shape;
-                    s.Theme = spec.Notch.Theme;
-                    s.GlassBlurRadius = Math.Clamp(spec.Notch.GlassBlurRadius, 0.0f, 40.0f);
-                    s.AccentColorArgb = spec.Notch.AccentColorArgb;
-                    s.NotchAutoHide = spec.Notch.NotchAutoHide;
-                    state.SnapThemeBlend(s.Theme);
-                    state.NotchSpring.Snap(s.Shape == IslandShape.Notch ? 100.0f : 0.0f);
-                }
-
-                // 2. Apply Taskbar Preferences
-                if (spec.Taskbar != null)
-                {
-                    s.BottomTaskbarEnabled = spec.Taskbar.Enabled;
-                    s.TaskbarAutoHideMaximized = spec.Taskbar.AutoHideMaximized;
-                    s.TaskbarDockMagnification = spec.Taskbar.DockMagnification;
-                }
-
-                // 3. Apply Wallpaper (Procedural OR Built-In WebP OR Custom)
-                if (spec.Wallpaper != null)
-                {
-                    if (spec.Wallpaper.ProceduralTheme > 0)
+                    if (recordUndo)
                     {
-                        s.LiveVideoWallpaperEnabled = false;
-                        s.ProceduralWallpaperTheme = spec.Wallpaper.ProceduralTheme;
-                        s.ActiveBuiltInWallpaper = "";
-                        AuxiliaryWindows.UpdateLiveVideoWallpaper(state);
-                        AuxiliaryWindows.UpdateProceduralWallpaper(state);
+                        DesktopTemplateSpec undo = CaptureCurrentAsTemplate(state, "_undo_previous");
+                        File.WriteAllText(UndoSnapshotPath, JsonSerializer.Serialize(undo, JsonOpts), Encoding.UTF8);
+                        PendingUndoTemplateName = spec.Name ?? "template";
                     }
-                    else
+
+                    Rectangle wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+                    var s = state.Settings;
+
+                    // 1. Apply Notch & Surface Theme
+                    if (spec.Notch != null)
                     {
-                        s.ProceduralWallpaperTheme = 0;
-                        AuxiliaryWindows.UpdateProceduralWallpaper(state);
-                        if (!string.IsNullOrWhiteSpace(spec.Wallpaper.BuiltInWallpaperName))
+                        s.Shape = spec.Notch.Shape;
+                        s.Theme = spec.Notch.Theme;
+                        s.GlassBlurRadius = Math.Clamp(spec.Notch.GlassBlurRadius, 0.0f, 40.0f);
+                        s.AccentColorArgb = spec.Notch.AccentColorArgb;
+                        s.NotchAutoHide = spec.Notch.NotchAutoHide;
+                        state.SnapThemeBlend(s.Theme);
+                        state.NotchSpring.Snap(s.Shape == IslandShape.Notch ? 100.0f : 0.0f);
+                    }
+
+                    // 2. Apply Taskbar Preferences
+                    if (spec.Taskbar != null)
+                    {
+                        s.BottomTaskbarEnabled = spec.Taskbar.Enabled;
+                        s.TaskbarAutoHideMaximized = spec.Taskbar.AutoHideMaximized;
+                        s.TaskbarDockMagnification = spec.Taskbar.DockMagnification;
+                    }
+
+                    // 3. Apply Wallpaper (Procedural OR Built-In WebP/JPG OR Custom converted natively to JPG/PNG)
+                    if (spec.Wallpaper != null)
+                    {
+                        string wpDestDir = Path.Combine(ConfigManager.GetTemplatesDirectory(s), SanitizeSlug(spec.Id));
+                        if (spec.Wallpaper.ProceduralTheme > 0)
                         {
-                            string wpPath = GetBuiltInWallpaperPath(spec.Wallpaper.BuiltInWallpaperName);
-                            s.ActiveBuiltInWallpaper = spec.Wallpaper.BuiltInWallpaperName;
-                            if (File.Exists(wpPath)) WallpaperService.ApplyImageFile(state, wpPath);
+                            s.LiveVideoWallpaperEnabled = false;
+                            s.ProceduralWallpaperTheme = spec.Wallpaper.ProceduralTheme;
+                            s.ActiveBuiltInWallpaper = "";
+                            AuxiliaryWindows.UpdateLiveVideoWallpaper(state);
+                            AuxiliaryWindows.UpdateProceduralWallpaper(state);
                         }
-                        else if (!string.IsNullOrWhiteSpace(spec.Wallpaper.CustomWallpaperPath) && File.Exists(spec.Wallpaper.CustomWallpaperPath))
+                        else
                         {
-                            WallpaperService.ApplyImageFile(state, spec.Wallpaper.CustomWallpaperPath);
+                            s.ProceduralWallpaperTheme = 0;
+                            AuxiliaryWindows.UpdateProceduralWallpaper(state);
+                            if (!string.IsNullOrWhiteSpace(spec.Wallpaper.BuiltInWallpaperName))
+                            {
+                                string wpPath = GetBuiltInWallpaperPath(spec.Wallpaper.BuiltInWallpaperName);
+                                s.ActiveBuiltInWallpaper = spec.Wallpaper.BuiltInWallpaperName;
+                                if (File.Exists(wpPath))
+                                {
+                                    string nativeWp = WallpaperService.EnsureNativeWallpaperFormat(wpPath, wpDestDir);
+                                    WallpaperService.ApplyImageFile(state, nativeWp);
+                                }
+                            }
+                            else if (!string.IsNullOrWhiteSpace(spec.Wallpaper.CustomWallpaperPath) && File.Exists(spec.Wallpaper.CustomWallpaperPath))
+                            {
+                                string nativeWp = WallpaperService.EnsureNativeWallpaperFormat(spec.Wallpaper.CustomWallpaperPath, wpDestDir);
+                                WallpaperService.ApplyImageFile(state, nativeWp);
+                            }
                         }
                     }
-                }
 
-                // 4. Apply Normalized Multi-Resolution Widgets (Zero overlap clamping)
-                var pinList = new List<WidgetPinRecord>();
-                if (spec.Widgets != null)
-                {
-                    foreach (var tw in spec.Widgets)
+                    // 4. Apply Normalized Multi-Resolution Widgets (Zero overlap clamping)
+                    var pinList = new List<WidgetPinRecord>();
+                    if (spec.Widgets != null)
                     {
-                        if (tw == null) continue;
-                        int px = wa.Left + (int)Math.Round(Math.Clamp(tw.NormX, 0.0, 0.92) * wa.Width);
-                        int py = wa.Top + (int)Math.Round(Math.Clamp(tw.NormY, 0.0, 0.88) * wa.Height);
-                        pinList.Add(new WidgetPinRecord
+                        foreach (var tw in spec.Widgets)
                         {
-                            Type = tw.Type,
-                            X = px,
-                            Y = py,
-                            ScalePercent = Math.Clamp(tw.ScalePercent > 0 ? tw.ScalePercent : 100, 60, 200),
-                            StyleMode = tw.StyleMode,
-                            OpacityPercent = tw.OpacityPercent > 0 ? Math.Clamp(tw.OpacityPercent, 35, 100) : 100,
-                            GlassBlurOverride = tw.GlassBlurOverride,
-                            CornerRadiusDip = tw.CornerRadiusDip > 1.0f ? tw.CornerRadiusDip : 22.0f,
-                            CustomAccentArgb = tw.CustomAccentArgb
+                            if (tw == null) continue;
+                            int px = wa.Left + (int)Math.Round(Math.Clamp(tw.NormX, 0.0, 0.92) * wa.Width);
+                            int py = wa.Top + (int)Math.Round(Math.Clamp(tw.NormY, 0.0, 0.88) * wa.Height);
+                            pinList.Add(new WidgetPinRecord
+                            {
+                                Type = tw.Type,
+                                X = px,
+                                Y = py,
+                                ScalePercent = Math.Clamp(tw.ScalePercent > 0 ? tw.ScalePercent : 100, 60, 200),
+                                StyleMode = tw.StyleMode,
+                                OpacityPercent = tw.OpacityPercent > 0 ? Math.Clamp(tw.OpacityPercent, 35, 100) : 100,
+                                GlassBlurOverride = tw.GlassBlurOverride,
+                                CornerRadiusDip = tw.CornerRadiusDip > 1.0f ? tw.CornerRadiusDip : 22.0f,
+                                CustomAccentArgb = tw.CustomAccentArgb
+                            });
+                        }
+                    }
+                    AuxiliaryWindows.ApplySavedWidgetRecords(state, pinList);
+
+                    // 5. Apply Lyrics Studio Preset & Canvas Placement (always behind open windows by default)
+                    s.LyricsStudio ??= new LyricsStudioSettings();
+                    if (spec.Lyrics != null)
+                    {
+                        s.LyricsStudio.ApplyPreset(spec.Lyrics.Preset);
+                        s.LyricsStudio.WindowLayerMode = LyricsWindowLayerMode.DesktopBehindApps;
+                        s.LyricsStudio.FloatingEnabled = spec.Lyrics.FloatingEnabled;
+                        s.LyricsStudio.DesktopLayerLyricsEnabled = spec.Lyrics.DesktopLayerEnabled;
+                        s.LyricsStudio.FloatingLayout = spec.Lyrics.FloatingLayout;
+                        s.LyricsStudio.ShowTranslation = spec.Lyrics.ShowTranslation;
+                        s.LyricsStudio.ShowRomanization = spec.Lyrics.ShowRomanization;
+                        s.LyricsStudio.FloatingW = Math.Clamp((int)Math.Round(spec.Lyrics.NormW * wa.Width), 320, Math.Max(360, wa.Width - 40));
+                        s.LyricsStudio.FloatingH = Math.Clamp((int)Math.Round(spec.Lyrics.NormH * wa.Height), 96, Math.Max(130, wa.Height - 40));
+                        s.LyricsStudio.FloatingX = wa.Left + (int)Math.Round(Math.Clamp(spec.Lyrics.NormX, 0.0, 0.85) * wa.Width);
+                        s.LyricsStudio.FloatingY = wa.Top + (int)Math.Round(Math.Clamp(spec.Lyrics.NormY, 0.0, 0.85) * wa.Height);
+                    }
+
+                    s.ActiveDesktopTemplateId = spec.Id;
+                    AuxiliaryWindows.UpdateBottomTaskbar(state);
+                    LyricsWindowManager.SyncAll(state);
+                    ConfigManager.SaveAtomic(state);
+
+                    long nowMs = ConfigManager.GetTickMs();
+                    lock (state.SyncRoot)
+                    {
+                        state.ToastPopupType = TopPopupType.Notice;
+                        state.ToastTitle = $"Applied \"{spec.Name}\"";
+                        state.ToastSubtitle = recordUndo ? "Desktop template live · Undo in Settings -> Templates" : "Restored previous setup";
+                        state.ToastAccent = Color.FromArgb(255, 56, 214, 255);
+                        state.ToastIsReminder = false;
+                        state.ToastStartMs = nowMs;
+                        state.ToastExpireMs = nowMs + 4200;
+                        state.ToastActive = true;
+                    }
+                    WindowsSystemHooks.RequestUiWake();
+
+                    // Wait 160ms for DWM wallpaper settle then perform a single clean glass backdrop refresh
+                    _ = System.Threading.Tasks.Task.Run(async () =>
+                    {
+                        try { await System.Threading.Tasks.Task.Delay(160).ConfigureAwait(false); } catch { }
+                        SkiaLiquidGlass.FreezeBackdropCapture = false;
+                        IslandMainForm.InvokeOnUiThread(() =>
+                        {
+                            AuxiliaryWindows.UpdateBottomTaskbar(state);
+                            AuxiliaryWindows.ForceRepaintAllWidgets(state);
+                            IslandMainForm.ActiveInstance?.RenderIslandNow();
                         });
-                    }
+                    });
                 }
-                AuxiliaryWindows.ApplySavedWidgetRecords(state, pinList);
-
-                // 5. Apply Lyrics Studio Preset & Canvas Placement
-                s.LyricsStudio ??= new LyricsStudioSettings();
-                if (spec.Lyrics != null)
+                catch (Exception ex)
                 {
-                    s.LyricsStudio.ApplyPreset(spec.Lyrics.Preset);
-                    s.LyricsStudio.FloatingEnabled = spec.Lyrics.FloatingEnabled;
-                    s.LyricsStudio.DesktopLayerLyricsEnabled = spec.Lyrics.DesktopLayerEnabled;
-                    s.LyricsStudio.FloatingLayout = spec.Lyrics.FloatingLayout;
-                    s.LyricsStudio.ShowTranslation = spec.Lyrics.ShowTranslation;
-                    s.LyricsStudio.ShowRomanization = spec.Lyrics.ShowRomanization;
-                    s.LyricsStudio.FloatingW = Math.Clamp((int)Math.Round(spec.Lyrics.NormW * wa.Width), 320, Math.Max(360, wa.Width - 40));
-                    s.LyricsStudio.FloatingH = Math.Clamp((int)Math.Round(spec.Lyrics.NormH * wa.Height), 96, Math.Max(130, wa.Height - 40));
-                    s.LyricsStudio.FloatingX = wa.Left + (int)Math.Round(Math.Clamp(spec.Lyrics.NormX, 0.0, 0.85) * wa.Width);
-                    s.LyricsStudio.FloatingY = wa.Top + (int)Math.Round(Math.Clamp(spec.Lyrics.NormY, 0.0, 0.85) * wa.Height);
+                    SkiaLiquidGlass.FreezeBackdropCapture = prevFreeze;
+                    ConfigManager.LogCrash("DesktopTemplateService.ApplyTemplateOnUiThread", ex);
                 }
+            }
+        }
 
-                s.ActiveDesktopTemplateId = spec.Id;
-                AuxiliaryWindows.UpdateBottomTaskbar(state);
-                LyricsWindowManager.SyncAll(state);
-                ConfigManager.SaveAtomic(state);
-                WindowsSystemHooks.RequestUiWake();
-            }
-            catch (Exception ex)
+        public static void ApplyTemplateFromHubPayloadAsync(GlobalAppState state, string idHint, string jsonBody)
+        {
+            if (state == null) return;
+            System.Threading.Tasks.Task.Run(async () =>
             {
-                ConfigManager.LogCrash("DesktopTemplateService.ApplyTemplate", ex);
+                try
+                {
+                    DesktopTemplateSpec chosen = null;
+                    if (!string.IsNullOrWhiteSpace(jsonBody) && jsonBody.TrimStart().StartsWith("{"))
+                    {
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(jsonBody);
+                            if (doc.RootElement.TryGetProperty("template", out var tplEl) && tplEl.ValueKind == JsonValueKind.Object)
+                                chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(tplEl.GetRawText(), JsonOpts);
+                            else
+                                chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(jsonBody, JsonOpts);
+                        }
+                        catch { }
+                    }
+                    if (chosen == null && !string.IsNullOrWhiteSpace(idHint))
+                    {
+                        foreach (var bt in GetBuiltInTemplates())
+                        {
+                            if (string.Equals(bt.Id, idHint, StringComparison.OrdinalIgnoreCase))
+                            {
+                                chosen = bt;
+                                break;
+                            }
+                        }
+                    }
+                    if (chosen == null && !string.IsNullOrWhiteSpace(idHint))
+                    {
+                        await FetchFromHubAndApplyAsync(state, idHint).ConfigureAwait(false);
+                        return;
+                    }
+                    if (chosen == null) return;
+                    if (string.IsNullOrWhiteSpace(chosen.Id)) chosen.Id = SanitizeSlug(chosen.Name);
+                    await ResolveRemoteWallpaperAndApplyAsync(state, chosen).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    ConfigManager.LogCrash("DesktopTemplateService.ApplyTemplateFromHubPayloadAsync", ex);
+                }
+            });
+        }
+
+        private static async System.Threading.Tasks.Task FetchFromHubAndApplyAsync(GlobalAppState state, string tplId)
+        {
+            DesktopTemplateSpec chosen = null;
+            string hubBase = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
+            string[] bases = hubBase.Contains("localhost", StringComparison.OrdinalIgnoreCase)
+                ? new[] { hubBase, hubBase.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase) }
+                : new[] { hubBase };
+            foreach (string b in bases)
+            {
+                try
+                {
+                    using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+                    string json = await http.GetStringAsync($"{b}/templates/{Uri.EscapeDataString(tplId)}.meniqtemplate").ConfigureAwait(false);
+                    chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(json, JsonOpts);
+                    if (chosen != null) { state.Settings.MeniqHubUrl = b; break; }
+                }
+                catch { }
             }
+            if (chosen != null)
+            {
+                if (string.IsNullOrWhiteSpace(chosen.Id)) chosen.Id = SanitizeSlug(chosen.Name);
+                await ResolveRemoteWallpaperAndApplyAsync(state, chosen).ConfigureAwait(false);
+            }
+        }
+
+        private static async System.Threading.Tasks.Task ResolveRemoteWallpaperAndApplyAsync(GlobalAppState state, DesktopTemplateSpec chosen)
+        {
+            string safeDir = Path.Combine(ConfigManager.GetTemplatesDirectory(state.Settings), SanitizeSlug(chosen.Id));
+            string hubRoot = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
+            if (chosen.Wallpaper != null && chosen.Wallpaper.ProceduralTheme <= 0 && !string.IsNullOrWhiteSpace(chosen.Wallpaper.CustomWallpaperPath))
+            {
+                string wpRef = chosen.Wallpaper.CustomWallpaperPath.Trim();
+                string resolvedUrl = wpRef.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || wpRef.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                    ? wpRef
+                    : (wpRef.StartsWith("/", StringComparison.Ordinal) ? hubRoot + wpRef : "");
+                if (!string.IsNullOrWhiteSpace(resolvedUrl))
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(safeDir);
+                        string ext = Path.GetExtension(new Uri(resolvedUrl).AbsolutePath);
+                        if (string.IsNullOrWhiteSpace(ext) || ext.Length > 5) ext = ".jpg";
+                        string rawLocalWp = Path.Combine(safeDir, SanitizeSlug(chosen.Id) + ext);
+                        if (!File.Exists(rawLocalWp))
+                        {
+                            string[] wpUrls = resolvedUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase)
+                                ? new[] { resolvedUrl, resolvedUrl.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase) }
+                                : new[] { resolvedUrl };
+                            foreach (string wu in wpUrls)
+                            {
+                                try
+                                {
+                                    using var wpHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(18) };
+                                    wpHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "meniq/1.0");
+                                    byte[] imgBytes = await wpHttp.GetByteArrayAsync(wu).ConfigureAwait(false);
+                                    if (imgBytes != null && imgBytes.Length > 1024)
+                                    {
+                                        File.WriteAllBytes(rawLocalWp, imgBytes);
+                                        break;
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                        if (File.Exists(rawLocalWp))
+                        {
+                            chosen.Wallpaper.CustomWallpaperPath = WallpaperService.EnsureNativeWallpaperFormat(rawLocalWp, safeDir);
+                        }
+                    }
+                    catch { }
+                }
+            }
+            string savedFile = Path.Combine(safeDir, SanitizeSlug(chosen.Name) + ".meniqtemplate");
+            try { File.WriteAllText(savedFile, JsonSerializer.Serialize(chosen, JsonOpts), Encoding.UTF8); } catch { }
+            ApplyTemplate(state, chosen, recordUndo: true);
+            MeniqLinkProtocol.BroadcastSnapshot(state, "template");
         }
 
         public static bool UndoLastTemplate(GlobalAppState state)
@@ -579,70 +754,7 @@ namespace OpenPixel.Services
 
                     if (chosen == null) return;
                     if (string.IsNullOrWhiteSpace(chosen.Id)) chosen.Id = SanitizeSlug(chosen.Name);
-
-                    string safeDir = ConfigManager.GetTemplatesDirectory(state.Settings);
-                    string hubRoot = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
-                    if (chosen.Wallpaper != null && chosen.Wallpaper.ProceduralTheme <= 0 && !string.IsNullOrWhiteSpace(chosen.Wallpaper.CustomWallpaperPath))
-                    {
-                        string wpRef = chosen.Wallpaper.CustomWallpaperPath.Trim();
-                        string resolvedUrl = wpRef.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || wpRef.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-                            ? wpRef
-                            : (wpRef.StartsWith("/", StringComparison.Ordinal) ? hubRoot + wpRef : "");
-                        if (!string.IsNullOrWhiteSpace(resolvedUrl))
-                        {
-                            try
-                            {
-                                Directory.CreateDirectory(safeDir);
-                                string ext = Path.GetExtension(new Uri(resolvedUrl).AbsolutePath);
-                                if (string.IsNullOrWhiteSpace(ext) || ext.Length > 5) ext = ".webp";
-                                string localWp = Path.Combine(safeDir, SanitizeSlug(chosen.Id) + ext);
-                                if (!File.Exists(localWp))
-                                {
-                                    string[] wpUrls = resolvedUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase)
-                                        ? new[] { resolvedUrl, resolvedUrl.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase) }
-                                        : new[] { resolvedUrl };
-                                    foreach (string wu in wpUrls)
-                                    {
-                                        try
-                                        {
-                                            using var wpHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-                                            wpHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "meniq/1.0");
-                                            byte[] imgBytes = await wpHttp.GetByteArrayAsync(wu).ConfigureAwait(false);
-                                            if (imgBytes != null && imgBytes.Length > 1024)
-                                            {
-                                                File.WriteAllBytes(localWp, imgBytes);
-                                                break;
-                                            }
-                                        }
-                                        catch { }
-                                    }
-                                }
-                                if (File.Exists(localWp))
-                                    chosen.Wallpaper.CustomWallpaperPath = localWp;
-                            }
-                            catch { }
-                        }
-                    }
-
-                    string savedFile = Path.Combine(safeDir, SanitizeSlug(chosen.Name) + ".meniqtemplate");
-                    try { File.WriteAllText(savedFile, JsonSerializer.Serialize(chosen, JsonOpts), Encoding.UTF8); } catch { }
-
-                    ApplyTemplate(state, chosen, recordUndo: true);
-                    MeniqLinkProtocol.BroadcastSnapshot(state, "template");
-                    lock (state.SyncRoot)
-                    {
-                        long nowMs = ConfigManager.GetTickMs();
-                        state.ToastPopupType = TopPopupType.Notice;
-                        state.ToastTitle = "Template Applied";
-                        state.ToastSubtitle = chosen.Name;
-                        state.ToastAccent = Color.FromArgb(255, 43, 228, 234);
-                        state.ToastAppName = "meniq Hub";
-                        state.ToastIsReminder = false;
-                        state.ToastStartMs = nowMs;
-                        state.ToastExpireMs = nowMs + 3400;
-                        state.ToastActive = true;
-                    }
-                    WindowsSystemHooks.RequestUiWake();
+                    await ResolveRemoteWallpaperAndApplyAsync(state, chosen).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {

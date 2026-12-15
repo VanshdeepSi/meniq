@@ -318,15 +318,14 @@ namespace OpenPixel.Rendering
             SKSurface postSurf = usePost ? _shaders.EnsurePostSceneSurface(w, h) : null;
             SKCanvas canvas = postSurf != null ? postSurf.Canvas : destCanvas;
 
-            // 1. Background (transparent canvas keeps clear alpha with optional soft legibility backing strip)
+            // 1. Background (floating canvas renders pure borderless typography; hover shows subtle outline)
             _shaders.DrawBackground(canvas, w, h, timeSec, beatEnergy, c1, c2, c3, c4, cfg, batterySaverActive, transparentCanvas);
-            if (transparentCanvas)
+            if (transparentCanvas && showToolbarChrome)
             {
-                float backA = cfg.FloatingLayout == LyricsLayoutTemplate.CompactStrip ? 140 : 120;
                 float r = Math.Clamp(cfg.AlbumArtCornerRadius, 12.0f, 26.0f);
-                using var glassBg = new SKPaint { Color = new SKColor(12, 13, 18, (byte)backA), IsAntialias = true };
+                using var glassBg = new SKPaint { Color = new SKColor(10, 12, 16, 86), IsAntialias = true };
                 canvas.DrawRoundRect(new SKRect(1, 1, w - 1, h - 1), r, r, glassBg);
-                using var glassRim = new SKPaint { Color = new SKColor(255, 255, 255, (byte)(showToolbarChrome ? 78 : 34)), IsAntialias = true, IsStroke = true, StrokeWidth = 1.0f };
+                using var glassRim = new SKPaint { Color = new SKColor(255, 255, 255, 58), IsAntialias = true, IsStroke = true, StrokeWidth = 1.0f };
                 canvas.DrawRoundRect(new SKRect(1, 1, w - 1, h - 1), r, r, glassRim);
             }
 
@@ -490,18 +489,18 @@ namespace OpenPixel.Rendering
                 rightX = lkR.Left - gap;
             }
 
-            // Timing offset nudge & source badge (fullscreen or wide floating)
-            if (isFullscreen || w >= 390)
+            // Timing offset nudge & source badge (fullscreen or floating hover)
+            if (isFullscreen || w >= 260)
             {
                 float leftX = isFullscreen && monitorCount > 1 ? 136.0f : (isFullscreen ? 24.0f : 10.0f);
-                if (!string.IsNullOrEmpty(providerName) && leftX + 180.0f < rightX)
+                if (!string.IsNullOrEmpty(providerName) && leftX + 200.0f < rightX)
                 {
                     SKFont pf = GetFont(SkMono, isFullscreen ? 10.5f : 8.5f);
                     string badge = offsetMs != 0
                         ? $"{providerName} · {(offsetMs > 0 ? "+" : "")}{offsetMs}ms"
                         : providerName;
                     float bw = pf.MeasureText(badge) + 16.0f;
-                    if (leftX + bw + 66.0f < rightX)
+                    if (leftX + bw + 86.0f < rightX)
                     {
                         var br = new SKRect(leftX, topY, leftX + bw, topY + btnH);
                         _fillPaint.Color = new SKColor(255, 255, 255, 26);
@@ -511,11 +510,11 @@ namespace OpenPixel.Rendering
                     }
                 }
 
-                if (leftX + 58.0f < rightX)
+                if (leftX + 74.0f < rightX)
                 {
-                    float nw = isFullscreen ? 28.0f : 22.0f;
-                    DrawPillButton("-", new RectangleF(leftX, topY, nw, btnH), false, false, out RectangleF mr);
-                    DrawPillButton("+", new RectangleF(mr.Right + 4.0f, topY, nw, btnH), false, false, out RectangleF pr);
+                    float nw = isFullscreen ? 42.0f : 36.0f;
+                    DrawPillButton("-0.1s", new RectangleF(leftX, topY, nw, btnH), false, false, out RectangleF mr);
+                    DrawPillButton("+0.1s", new RectangleF(mr.Right + 4.0f, topY, nw, btnH), false, false, out RectangleF pr);
                     if (hits != null) { hits.OffsetMinusRect = mr; hits.OffsetPlusRect = pr; }
                 }
             }
@@ -682,7 +681,7 @@ namespace OpenPixel.Rendering
                 : Math.Clamp(cfg.FontSize * (isFullscreen ? 1.0f : 0.72f), 14.0f, 54.0f);
 
             bool hasAuxAny = (cfg.ShowTranslation || cfg.ShowRomanization) && !isCompact;
-            float rowPitch = baseFontSize * Math.Clamp(cfg.LineSpacing, 1.05f, 2.2f) * (hasAuxAny ? 1.48f : 1.18f) + (isCompact ? 12.0f : 22.0f);
+            float rowPitch = baseFontSize * Math.Clamp(cfg.LineSpacing, 1.1f, 2.2f) * (hasAuxAny ? 1.56f : 1.28f) + (isCompact ? 14.0f : 24.0f);
             float centerY = lyricsRect.Top + lyricsRect.Height * (isCompact ? 0.50f : 0.43f);
             float fadeBand = MathF.Min(isCompact ? 34.0f : 120.0f, lyricsRect.Height * 0.24f);
 

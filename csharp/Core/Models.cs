@@ -523,11 +523,19 @@ namespace OpenPixel.Core
         public List<LyricSyllable> Syllables { get; set; } = new();
     }
 
+    public enum LyricsWindowLayerMode
+    {
+        DesktopBehindApps = 0,
+        WallpaperLayer = 1,
+        AlwaysOnTop = 2
+    }
+
     public sealed class LyricsStudioSettings
     {
         public LyricsPresetId Preset { get; set; } = LyricsPresetId.AppleLiquidGlass;
         public LyricsLayoutTemplate FullscreenLayout { get; set; } = LyricsLayoutTemplate.LeftArtRightLyrics;
         public LyricsLayoutTemplate FloatingLayout { get; set; } = LyricsLayoutTemplate.CompactStrip;
+        public LyricsWindowLayerMode WindowLayerMode { get; set; } = LyricsWindowLayerMode.DesktopBehindApps;
 
         public bool FloatingEnabled { get; set; } = false;
         public bool FloatingClickThrough { get; set; } = false;
@@ -738,6 +746,12 @@ namespace OpenPixel.Core
         public double PositionSec { get; set; } = 0.0;
         public double DurationSec { get; set; } = 0.0;
         [JsonIgnore] public long PositionSampleTicks { get; set; } = 0;
+        [JsonIgnore] public double AnchorPosSec { get; set; } = 0.0;
+        [JsonIgnore] public long AnchorTicks { get; set; } = 0;
+        [JsonIgnore] public double ClockRate { get; set; } = 1.0;
+        [JsonIgnore] public string SmtcAnchorSignature { get; set; } = "";
+        [JsonIgnore] public double MonotonicPosSec { get; set; } = 0.0;
+        [JsonIgnore] public string LastClockTrackKey { get; set; } = "";
         public Color DominantColor { get; set; } = Color.FromArgb(255, 78, 179, 255);
         public Color SecondaryColor { get; set; } = Color.FromArgb(255, 26, 122, 240);
         [JsonIgnore] public Bitmap AlbumArt { get; set; }
@@ -750,16 +764,123 @@ namespace OpenPixel.Core
         public bool LyricsHasRomanization { get; set; } = false;
         public bool LyricsFetching { get; set; } = false;
 
+        public void ResetClock(double posSec, bool isPlaying, string anchorSig = "", string trackKey = "")
+        {
+            double clamped = DurationSec > 0.1 ? Math.Clamp(posSec, 0.0, DurationSec) : Math.Max(0.0, posSec);
+            AnchorPosSec = clamped;
+            AnchorTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+            PositionSampleTicks = AnchorTicks;
+            ClockRate = 1.0;
+            MonotonicPosSec = clamped;
+            PositionSec = clamped;
+            if (!string.IsNullOrEmpty(anchorSig)) SmtcAnchorSignature = anchorSig;
+            if (!string.IsNullOrEmpty(trackKey)) LastClockTrackKey = trackKey;
+        }
+
+        public double AdvanceMonotonicClock()
+        {
+            if (!HasSession)
+            {
+                ClockRate = 1.0;
+                return PositionSec;
+            }
+            if (!IsPlaying)
+            {
+                ClockRate = 1.0;
+                double frozen = DurationSec > 0.1 ? Math.Clamp(MonotonicPosSec, 0.0, DurationSec) : Math.Max(0.0, MonotonicPosSec);
+                PositionSec = frozen;
+                return frozen;
+            }
+            if (AnchorTicks == 0)
+            {
+                AnchorPosSec = MonotonicPosSec;
+                AnchorTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                PositionSampleTicks = AnchorTicks;
+            }
+            double elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(AnchorTicks).TotalSeconds;
+            if (elapsed < 0.0) elapsed = 0.0;
+            double est = AnchorPosSec + elapsed * ClockRate;
+            if (DurationSec > 0.1) est = Math.Clamp(est, 0.0, DurationSec);
+            // Strict forward-only monotonic progression while playing on the same track
+            if (est >= MonotonicPosSec)
+            {
+                MonotonicPosSec = est;
+            }
+            else
+            {
+                est = MonotonicPosSec;
+            }
+            PositionSec = est;
+            return est;
+        }
+
+        public void NudgeOrSnapFromSmtc(double smtcPosSec, double durationSec, bool isPlaying, string anchorSig, string trackKey, bool trackChanged, bool playStateChanged)
+        {
+            DurationSec = durationSec;
+            IsPlaying = isPlaying;
+
+            bool keyChanged = trackChanged || !string.Equals(LastClockTrackKey, trackKey, StringComparison.Ordinal);
+            if (keyChanged || !isPlaying || AnchorTicks == 0 || playStateChanged)
+            {
+                if (keyChanged)
+                {
+                    ResetClock(smtcPosSec, isPlaying, anchorSig, trackKey);
+                    return;
+                }
+                if (!isPlaying)
+                {
+                    // Pause: keep whichever is newer if SMTC jumped >1.8s (user sought while paused), else freeze cleanly
+                    double cur = MonotonicPosSec;
+                    double target = Math.Abs(smtcPosSec - cur) > 1.8 ? smtcPosSec : cur;
+                    ResetClock(target, false, anchorSig, trackKey);
+                    return;
+                }
+                // Resumed playing: continue monotonically unless SMTC indicates explicit seek (>1.8s)
+                double baseResume = Math.Abs(smtcPosSec - MonotonicPosSec) > 1.8 ? smtcPosSec : MonotonicPosSec;
+                ResetClock(baseResume, true, anchorSig, trackKey);
+                return;
+            }
+
+            // Ignore completely unchanged/stale SMTC timeline packets
+            if (!string.IsNullOrEmpty(anchorSig) && string.Equals(SmtcAnchorSignature, anchorSig, StringComparison.Ordinal))
+            {
+                AdvanceMonotonicClock();
+                return;
+            }
+            SmtcAnchorSignature = anchorSig ?? "";
+
+            double curClock = AdvanceMonotonicClock();
+            double drift = smtcPosSec - curClock;
+
+            // Real seek (>1.8s jump either forward or backward): hard snap cleanly
+            if (Math.Abs(drift) > 1.8)
+            {
+                ResetClock(smtcPosSec, true, anchorSig, trackKey);
+                return;
+            }
+
+            // Small lag behind real forward clock: ignore backwards jitter, gently nudge 0.95x..1.05x
+            if (Math.Abs(drift) <= 0.15)
+            {
+                AnchorPosSec = curClock;
+                AnchorTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                PositionSampleTicks = AnchorTicks;
+                ClockRate = 1.0;
+                return;
+            }
+
+            AnchorPosSec = curClock;
+            AnchorTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+            PositionSampleTicks = AnchorTicks;
+            // Catch up smoothly over ~10s without ever reversing direction
+            ClockRate = Math.Clamp(1.0 + drift * 0.12, 0.95, 1.05);
+        }
+
         public double GetInterpolatedPositionSec(int offsetMs = 0)
         {
-            double pos = PositionSec;
-            if (IsPlaying && PositionSampleTicks > 0)
-            {
-                double dt = System.Diagnostics.Stopwatch.GetElapsedTime(PositionSampleTicks).TotalSeconds;
-                if (dt > 0.0 && dt < 3.5)
-                    pos += dt;
-            }
-            pos += offsetMs / 1000.0;
+            double pos = AdvanceMonotonicClock();
+            int latMs = GlobalAppState.Instance?.Settings?.SmtcAudioLatencyCompensationMs ?? -150;
+            pos += (offsetMs + latMs) / 1000.0;
             if (DurationSec > 0.5)
                 pos = Math.Clamp(pos, 0.0, DurationSec);
             else if (pos < 0.0)

@@ -548,7 +548,7 @@ namespace OpenPixel.UI
                         hitBox = new RectangleF(box.X, box.Y, box.Width, Math.Clamp(usedH, 48.0f * dk, box.Height));
                     }
                     _renderer.FillRoundedRect(hitBox, 18.0f, Color.FromArgb(1, 0, 0, 0));
-                    if (_pointerInside && !_state.Settings.LockDesktopWidgets)
+                    if (_state.WidgetsEditMode && _pointerInside && !_state.Settings.LockDesktopWidgets)
                     {
                         _renderer.FillRoundedRect(hitBox, 18.0f, Color.FromArgb(14, 255, 255, 255));
                         _renderer.DrawRoundedRect(hitBox, 18.0f, Color.FromArgb(150, globalTheme.Accent.R, globalTheme.Accent.G, globalTheme.Accent.B), 1.5f);
@@ -656,8 +656,8 @@ namespace OpenPixel.UI
                     default: DrawPcStats(ink, muted, faint); break;
                 }
 
-                // Subtle interactive resize & drag affordances when hovered (unlocked widgets only; MinimalClock stays pure & buttonless)
-                if (_pointerInside && !_state.Settings.LockDesktopWidgets && WidgetType != WidgetType.MinimalClock)
+                // Interactive resize & drag affordances appear strictly when Edit Layout mode is ON
+                if (_state.WidgetsEditMode && _pointerInside && !_state.Settings.LockDesktopWidgets && WidgetType != WidgetType.MinimalClock)
                 {
                     // Crisp accent focus ring + mini widget name pill so overlapping widgets are never ambiguous
                     if (!noBackground)
@@ -800,7 +800,7 @@ namespace OpenPixel.UI
                 y += 26.0f * k;
             }
 
-            if (s.DayClockShowNowPlaying)
+            if (s.DayClockShowNowPlaying && !AuxiliaryWindows.HasActiveMediaWidget())
             {
                 Color accentCol = Color.FromArgb(s.DayClockAccentColorArgb);
                 if (accentCol.A < 30) accentCol = Color.FromArgb(255, 232, 138, 42); // warm Mond amber default
@@ -2241,7 +2241,8 @@ namespace OpenPixel.UI
 
             if (e.Button == MouseButtons.Left)
             {
-                if (!_state.Settings.LockDesktopWidgets && e.X >= Width - 32 && e.Y >= Height - 32)
+                bool canEdit = (_state.WidgetsEditMode || (ModifierKeys & Keys.Alt) != 0) && !_state.Settings.LockDesktopWidgets;
+                if (canEdit && _state.WidgetsEditMode && e.X >= Width - 16 && e.Y >= Height - 16)
                 {
                     _isResizing = true;
                     _resizeStartCursor = Cursor.Position;
@@ -2261,7 +2262,7 @@ namespace OpenPixel.UI
                 }
                 catch { }
 
-                if (_state.Settings.LockDesktopWidgets) return;
+                if (!canEdit) return;
                 Point cursor = Cursor.Position;
                 _dragOffsetX = cursor.X - _screenX;
                 _dragOffsetY = cursor.Y - _screenY;
@@ -2287,9 +2288,16 @@ namespace OpenPixel.UI
                 RenderNow();
             }
 
-            if (!_state.Settings.LockDesktopWidgets)
+            bool overButton = _renderer.TryGetHoverRegion(e.X, e.Y, out _, out _);
+            if (_state.WidgetsEditMode && !_state.Settings.LockDesktopWidgets)
             {
-                Cursor = (e.X >= Width - 32 && e.Y >= Height - 32) ? Cursors.SizeNWSE : Cursors.SizeAll;
+                if (e.X >= Width - 16 && e.Y >= Height - 16) Cursor = Cursors.SizeNWSE;
+                else if (overButton) Cursor = Cursors.Hand;
+                else Cursor = Cursors.SizeAll;
+            }
+            else if (overButton)
+            {
+                Cursor = Cursors.Hand;
             }
             else
             {
@@ -2851,6 +2859,7 @@ namespace OpenPixel.UI
         {
             int h = 14; // top + bottom pad
             h += 28;    // header
+            h += 28;    // edit layout toggle
             h += 30;    // lock toggle
             h += 44;    // scale pills
             h += 44;    // surface pills
@@ -3052,6 +3061,14 @@ namespace OpenPixel.UI
                 _renderer.AddHitRegion(id, rect, onClick);
                 y += rowH;
             }
+
+            // Edit widgets layout toggle
+            ToggleRow("wm-edit", _state.WidgetsEditMode ? "Done editing widgets" : "Edit All Widgets (Move/Resize)", _state.WidgetsEditMode, () =>
+            {
+                SafeClose();
+                if (_state.Settings.LockDesktopWidgets) _state.Settings.LockDesktopWidgets = false;
+                AuxiliaryWindows.SetWidgetsEditMode(_state, !_state.WidgetsEditMode);
+            }, rowH: 28.0f);
 
             // Lock widgets toggle
             ToggleRow("wm-lock", "Lock widgets in place", _state.Settings.LockDesktopWidgets, () =>
@@ -3284,6 +3301,104 @@ namespace OpenPixel.UI
                 if (_active == this) _active = null;
                 _renderer.Dispose();
             }
+            base.Dispose(disposing);
+        }
+    }
+
+    internal sealed class WidgetsEditBarForm : Form
+    {
+        private static WidgetsEditBarForm _inst;
+        private readonly GlobalAppState _state;
+        private readonly LiquidGlassRenderer _renderer = new();
+        private float _hoverX = -9999.0f;
+        private float _hoverY = -9999.0f;
+
+        private WidgetsEditBarForm(GlobalAppState state)
+        {
+            _state = state;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            KeyPreview = true;
+            StartPosition = FormStartPosition.Manual;
+            Size = new Size(340, 44);
+            Rectangle wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+            Location = new Point(wa.Left + (wa.Width - Width) / 2, wa.Top + 62);
+        }
+
+        protected override bool ShowWithoutActivation => true;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= 0x00080000 | 0x00000080 | 0x00000008 | 0x08000000;
+                return cp;
+            }
+        }
+
+        public static void ShowBar(GlobalAppState state)
+        {
+            if (_inst == null || _inst.IsDisposed) _inst = new WidgetsEditBarForm(state);
+            if (!_inst.Visible) _inst.Show();
+            _inst.RenderBar();
+        }
+
+        public static void HideBar()
+        {
+            try
+            {
+                if (_inst != null && !_inst.IsDisposed) { _inst.Close(); _inst.Dispose(); }
+                _inst = null;
+            }
+            catch { }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            _hoverX = e.X; _hoverY = e.Y;
+            Cursor = _renderer.TryGetHoverRegion(e.X, e.Y, out _, out _) ? Cursors.Hand : Cursors.Default;
+            RenderBar();
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left) _renderer.DispatchClick(e.X, e.Y);
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                AuxiliaryWindows.SetWidgetsEditMode(_state, false);
+                e.Handled = true;
+            }
+            base.OnKeyDown(e);
+        }
+
+        private void RenderBar()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            if (!_renderer.BeginLayeredFrame(Width, Height, 1.0f)) return;
+            _renderer.ClearHitRegions();
+            var pill = new RectangleF(1, 1, Width - 2, Height - 2);
+            _renderer.FillRoundedRect(pill, 21.0f, Color.FromArgb(236, 14, 16, 22));
+            _renderer.DrawRoundedRect(pill, 21.0f, Color.FromArgb(95, 255, 255, 255), 1.0f);
+            _renderer.DrawTextStr("Editing Widgets · Drag or resize", new RectangleF(16, 1, 218, Height - 2), 9.6f, true, Color.FromArgb(245, 246, 250));
+            var doneR = new RectangleF(Width - 88, 8, 76, Height - 16);
+            bool hov = _renderer.IsHovered(doneR, _hoverX, _hoverY);
+            _renderer.FillRoundedRect(doneR, 14.0f, hov ? Color.FromArgb(255, 68, 214, 240) : Color.FromArgb(235, 43, 210, 232));
+            _renderer.DrawTextStr("Done", doneR, 9.6f, true, Color.FromArgb(12, 14, 18), hAlign: StringAlignment.Center);
+            _renderer.AddHitRegion("done", doneR, () => AuxiliaryWindows.SetWidgetsEditMode(_state, false));
+            _renderer.EndLayeredFrame(Handle, Location, 255);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { if (_inst == this) _inst = null; _renderer.Dispose(); }
             base.Dispose(disposing);
         }
     }
