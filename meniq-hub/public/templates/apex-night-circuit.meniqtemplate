@@ -1,18 +1,18 @@
 {
-  "Id": "apex-circuit",
-  "Name": "Apex Circuit Telemetry",
-  "Description": "Carbon-fiber dark surface with precision pit-wall telemetry and crimson trim.",
+  "Id": "apex-night-circuit",
+  "Name": "Apex Night Circuit",
+  "Description": "Marina Bay night raceway paired with left pit telemetry cards and cyan specular glass.",
   "IsBuiltIn": false,
   "Wallpaper": {
-    "ProceduralTheme": 3,
+    "ProceduralTheme": 0,
     "BuiltInWallpaperName": "",
-    "CustomWallpaperPath": "/wallpapers/apex-circuit.webp"
+    "CustomWallpaperPath": "/wallpapers/f1-circuit.webp"
   },
   "Notch": {
     "Shape": 1,
     "Theme": 4,
-    "GlassBlurRadius": 14.0,
-    "AccentColorArgb": -1559482,
+    "GlassBlurRadius": 14,
+    "AccentColorArgb": -13900566,
     "NotchAutoHide": true
   },
   "Taskbar": {
@@ -25,44 +25,44 @@
       "Type": 9,
       "NormX": 0.03,
       "NormY": 0.09,
-      "ScalePercent": 102,
+      "ScalePercent": 100,
       "StyleMode": 0,
-      "OpacityPercent": 96,
+      "OpacityPercent": 92,
       "GlassBlurOverride": -1,
-      "CornerRadiusDip": 16,
-      "CustomAccentArgb": -1559482
+      "CornerRadiusDip": 14,
+      "CustomAccentArgb": 0
     },
     {
       "Type": 8,
       "NormX": 0.03,
-      "NormY": 0.3,
-      "ScalePercent": 98,
+      "NormY": 0.28,
+      "ScalePercent": 96,
       "StyleMode": 0,
-      "OpacityPercent": 95,
+      "OpacityPercent": 92,
       "GlassBlurOverride": -1,
-      "CornerRadiusDip": 16,
+      "CornerRadiusDip": 14,
       "CustomAccentArgb": 0
     },
     {
       "Type": 20,
-      "NormX": 0.76,
-      "NormY": 0.09,
+      "NormX": 0.77,
+      "NormY": 0.07,
       "ScalePercent": 112,
       "StyleMode": 3,
       "OpacityPercent": 100,
       "GlassBlurOverride": 0,
-      "CornerRadiusDip": 16,
+      "CornerRadiusDip": 14,
       "CustomAccentArgb": 0
     }
   ],
   "Lyrics": {
-    "Preset": 5,
-    "FloatingEnabled": false,
+    "Preset": 3,
+    "FloatingEnabled": true,
     "DesktopLayerEnabled": false,
     "FloatingLayout": 0,
-    "NormX": 0.25,
-    "NormY": 0.76,
-    "NormW": 0.5,
+    "NormX": 0.28,
+    "NormY": 0.78,
+    "NormW": 0.44,
     "NormH": 0.12,
     "ShowTranslation": false,
     "ShowRomanization": false

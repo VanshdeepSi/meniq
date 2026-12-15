@@ -28,6 +28,8 @@ export const DesktopSimulator: React.FC<DesktopSimulatorProps> = ({ item, onClos
   const [aspect, setAspect] = useState<'16:9' | '21:9'>('16:9');
   const [surfaceMode, setSurfaceMode] = useState<'dark' | 'light'>(item.surfaceMode);
   const [lyricsPreset, setLyricsPreset] = useState<number>(item.spec.Lyrics?.Preset ?? 0);
+  const [blurPx, setBlurPx] = useState<number>(Math.round(item.spec.Notch?.GlassBlurRadius ?? 20));
+  const [opacityPct, setOpacityPct] = useState<number>(92);
   const [appliedFlash, setAppliedFlash] = useState(false);
 
   const previewSpec: DesktopTemplateSpec = useMemo(() => {
@@ -35,10 +37,13 @@ export const DesktopSimulator: React.FC<DesktopSimulatorProps> = ({ item, onClos
       ...item.spec,
       Notch: {
         ...item.spec.Notch,
+        GlassBlurRadius: blurPx,
         Theme: surfaceMode === 'light' ? 6 : item.spec.Notch.Theme === 6 ? 0 : item.spec.Notch.Theme,
       },
       Widgets: item.spec.Widgets.map((w) => ({
         ...w,
+        OpacityPercent: w.StyleMode === 3 ? w.OpacityPercent : opacityPct,
+        GlassBlurOverride: w.StyleMode === 3 ? 0 : blurPx,
         StyleMode: surfaceMode === 'light' ? 2 : w.StyleMode === 2 ? 0 : w.StyleMode,
       })),
       Lyrics: {
@@ -46,7 +51,7 @@ export const DesktopSimulator: React.FC<DesktopSimulatorProps> = ({ item, onClos
         Preset: lyricsPreset as 0 | 1 | 2 | 3 | 4 | 5 | 6,
       },
     };
-  }, [item.spec, lyricsPreset, surfaceMode]);
+  }, [blurPx, item.spec, lyricsPreset, opacityPct, surfaceMode]);
 
   const handleApplyUri = () => {
     const absTemplateUrl = `${window.location.origin}${item.templateUrl}`;
@@ -149,11 +154,38 @@ export const DesktopSimulator: React.FC<DesktopSimulatorProps> = ({ item, onClos
               wallpaperUrl={item.wallpaperPreview}
               accentHex={item.accentHex}
               surfaceMode={surfaceMode}
+              fontFamily={item.fontFamily}
+              clockVariant={item.clockVariant}
+              blurPxOverride={blurPx}
+              opacityPctOverride={opacityPct}
               aspect={aspect}
             />
           </div>
-          <div className="mx-auto mt-3 flex max-w-5xl flex-wrap items-center justify-between gap-3 text-xs text-zinc-400">
-            <span>Tip: Hover the top Notch pill to preview expanded playback, or sweep across the bottom Dock.</span>
+          <div className="mx-auto mt-3 flex max-w-5xl flex-wrap items-center justify-between gap-4 text-xs text-zinc-400">
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="flex items-center gap-2 text-[11px] text-zinc-300">
+                <span>Glass Blur ({blurPx}px)</span>
+                <input
+                  type="range"
+                  min={4}
+                  max={36}
+                  value={blurPx}
+                  onChange={(e) => setBlurPx(Number(e.target.value))}
+                  className="w-24 accent-[#2BE4EA]"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-[11px] text-zinc-300">
+                <span>Glass Opacity ({opacityPct}%)</span>
+                <input
+                  type="range"
+                  min={45}
+                  max={100}
+                  value={opacityPct}
+                  onChange={(e) => setOpacityPct(Number(e.target.value))}
+                  className="w-24 accent-[#2BE4EA]"
+                />
+              </label>
+            </div>
             {item.creditUrl ? (
               <a
                 href={item.creditUrl}

@@ -1,0 +1,59 @@
+{
+  "Id": "kyoto-twilight-gate",
+  "Name": "Kyoto Twilight Gate",
+  "Description": "Dusk shrine lanterns paired with right-corner zen clock and glowing vinyl player card.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/kyoto-torii.webp"
+  },
+  "Notch": {
+    "Shape": 0,
+    "Theme": 3,
+    "GlassBlurRadius": 20,
+    "AccentColorArgb": -1027514,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 20,
+      "NormX": 0.76,
+      "NormY": 0.07,
+      "ScalePercent": 110,
+      "StyleMode": 3,
+      "OpacityPercent": 95,
+      "GlassBlurOverride": 0,
+      "CornerRadiusDip": 18,
+      "CustomAccentArgb": 0
+    },
+    {
+      "Type": 21,
+      "NormX": 0.04,
+      "NormY": 0.7,
+      "ScalePercent": 98,
+      "StyleMode": 0,
+      "OpacityPercent": 90,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 24,
+      "CustomAccentArgb": 0
+    }
+  ],
+  "Lyrics": {
+    "Preset": 4,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.3,
+    "NormY": 0.77,
+    "NormW": 0.42,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false
+  }
+}

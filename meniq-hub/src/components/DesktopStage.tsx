@@ -25,6 +25,10 @@ interface DesktopStageProps {
   wallpaperUrl: string;
   accentHex: string;
   surfaceMode: 'dark' | 'light';
+  fontFamily?: string;
+  clockVariant?: string;
+  blurPxOverride?: number;
+  opacityPctOverride?: number;
   aspect?: '16:9' | '21:9';
   interactiveDrag?: boolean;
   selectedWidgetIndex?: number | null;
@@ -51,6 +55,10 @@ export const DesktopStage: React.FC<DesktopStageProps> = ({
   wallpaperUrl,
   accentHex,
   surfaceMode,
+  fontFamily = '"Inter", sans-serif',
+  clockVariant = 'nebula-moon',
+  blurPxOverride,
+  opacityPctOverride,
   aspect = '16:9',
   interactiveDrag = false,
   selectedWidgetIndex = null,
@@ -96,14 +104,18 @@ export const DesktopStage: React.FC<DesktopStageProps> = ({
     const isBorderless = w.StyleMode === 3;
     const isLight = w.StyleMode === 2 || isLightGlass;
     const selected = interactiveDrag && selectedWidgetIndex === idx;
-    const baseOpacity = Math.max(0.35, Math.min(1, (w.OpacityPercent || 100) / 100));
+    const effOpacity = opacityPctOverride ?? (w.OpacityPercent || 100);
+    const baseOpacity = Math.max(0.35, Math.min(1, effOpacity / 100));
     const scale = Math.max(0.65, Math.min(1.4, (w.ScalePercent || 100) / 100));
+    const blurStyle = !isBorderless && blurPxOverride !== undefined
+      ? { backdropFilter: `blur(${blurPxOverride}px)` }
+      : undefined;
 
     const containerCls = isBorderless
       ? 'bg-transparent border-transparent shadow-none'
       : isLight
       ? 'bg-white/72 text-zinc-900 border-black/10 backdrop-blur-xl shadow-lg'
-      : 'bg-[#080A0F]/72 text-zinc-100 border-white/15 backdrop-blur-xl shadow-[0_10px_28px_rgba(0,0,0,0.45)]';
+      : 'bg-[#080A0F]/68 text-zinc-100 border-white/15 backdrop-blur-xl shadow-[0_10px_28px_rgba(0,0,0,0.45)]';
 
     const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
       if (!interactiveDrag) return;
@@ -128,12 +140,14 @@ export const DesktopStage: React.FC<DesktopStageProps> = ({
           transform: `scale(${scale})`,
           transformOrigin: 'top left',
           borderRadius: `${w.CornerRadiusDip || 20}px`,
+          fontFamily,
+          ...blurStyle,
         }}
         className={`absolute select-none border transition-shadow ${containerCls} ${
           interactiveDrag ? 'cursor-grab active:cursor-grabbing hover:ring-1 hover:ring-[#2BE4EA]/70' : ''
         } ${selected ? 'ring-2 ring-[#2BE4EA]' : ''}`}
       >
-        {renderWidgetInner(w.Type, accentHex, isLight && !isBorderless)}
+        {renderWidgetInner(w.Type, accentHex, isLight && !isBorderless, clockVariant, fontFamily)}
       </div>
     );
   };
@@ -365,34 +379,61 @@ export const DesktopStage: React.FC<DesktopStageProps> = ({
   );
 };
 
-function renderWidgetInner(type: WidgetKindId, accentHex: string, lightText: boolean) {
-  const muted = lightText ? 'text-zinc-600' : 'text-zinc-400';
+function renderWidgetInner(type: WidgetKindId, accentHex: string, lightText: boolean, clockVariant: string, fontFamily: string) {
+  const muted = lightText ? 'text-zinc-600' : 'text-zinc-300/80';
   switch (type) {
-    case 0: // DayClock + Moon
+    case 0: // DayClock + Moon or Heritage/Horizon style
       return (
-        <div className="px-4 py-2.5 text-left">
-          <div className={`flex items-center gap-1.5 text-[10px] font-medium tracking-wider uppercase ${muted}`}>
+        <div className="px-4 py-2 text-left" style={{ fontFamily }}>
+          <div className={`flex items-center gap-1.5 text-[9px] font-medium tracking-[0.2em] uppercase ${muted}`}>
             <Moon className="h-3 w-3" style={{ color: accentHex }} />
-            <span>Waxing Gibbous · 82%</span>
+            <span>{clockVariant.includes('serif') || clockVariant.includes('gold') ? 'Monday · Dusk' : 'Waxing Gibbous · 82%'}</span>
           </div>
-          <div className="text-3xl font-bold tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.45)]" style={lightText ? { color: '#111827', textShadow: 'none' } : undefined}>
-            10:42
-          </div>
-          <div className={`text-[11px] font-medium ${muted}`}>Monday, December 14</div>
-        </div>
-      );
-    case 20: // Minimal Editorial Clock
-      return (
-        <div className="px-3 py-1.5 text-left">
           <div
-            className="text-4xl font-black tracking-tighter leading-none"
-            style={{ color: lightText ? '#09090b' : '#ffffff' }}
+            className={`leading-none mt-1 ${
+              clockVariant.includes('serif') || clockVariant.includes('gold') || clockVariant.includes('alpenglow')
+                ? 'text-4xl font-semibold italic tracking-normal'
+                : clockVariant === 'horizon-wide'
+                ? 'text-3xl font-light tracking-[0.22em]'
+                : 'text-3xl font-bold tracking-tight'
+            } text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.6)]`}
+            style={lightText ? { color: '#111827', textShadow: 'none' } : undefined}
           >
             22:42
           </div>
-          <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.2em]" style={{ color: accentHex }}>
-            Matchday · Night
-          </div>
+          <div className={`mt-1 text-[10px] font-medium ${muted}`}>December 14, 2026</div>
+        </div>
+      );
+    case 20: // Custom Editorial / Orbital / Scoreboard Clock
+      return (
+        <div className="px-3.5 py-2 text-left" style={{ fontFamily }}>
+          {clockVariant === 'orbital-corner' ? (
+            <>
+              <div className="text-[9px] uppercase tracking-[0.26em] opacity-70" style={{ color: accentHex }}>CASSINI · ORBIT</div>
+              <div className="text-4xl font-light tracking-[-0.04em] leading-none text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.7)]">22<span className="opacity-45">:</span>42</div>
+            </>
+          ) : clockVariant === 'poster-sky' || clockVariant === 'scoreboard-mono' ? (
+            <>
+              <div className="text-4xl font-bold uppercase tracking-tight leading-none drop-shadow-[0_2px_14px_rgba(0,0,0,0.75)]" style={{ color: '#ffffff' }}>
+                22<span style={{ color: accentHex }}>.</span>42
+              </div>
+              <div className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.24em]" style={{ color: accentHex }}>
+                {clockVariant === 'scoreboard-mono' ? 'MATCHDAY · FLOODLIT' : 'STADIUM · NIGHT'}
+              </div>
+            </>
+          ) : (
+            <>
+              <div
+                className="text-3xl font-bold tracking-tight leading-none"
+                style={{ color: lightText ? '#09090b' : '#ffffff' }}
+              >
+                22:42
+              </div>
+              <div className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.2em]" style={{ color: accentHex }}>
+                Mon 14 Dec
+              </div>
+            </>
+          )}
         </div>
       );
     case 9: // Telemetry Rings

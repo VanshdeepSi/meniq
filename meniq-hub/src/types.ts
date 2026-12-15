@@ -1,13 +1,27 @@
 export type HubCategory =
   | 'Discover'
-  | 'Astronomy'
-  | 'Sports & Editorial'
-  | 'Minimal & Glass'
-  | 'Music & Shaders'
+  | 'Space & Cosmos'
+  | 'Sports & Matchday'
+  | 'Monuments & Heritage'
+  | 'Epic Landscapes'
   | 'Template Builder'
   | 'How to Install';
 
 export type WidgetKindId = 0 | 3 | 4 | 8 | 9 | 14 | 20 | 21 | 22;
+
+export type ClockVisualVariant =
+  | 'orbital-corner'
+  | 'horizon-wide'
+  | 'nebula-moon'
+  | 'scoreboard-mono'
+  | 'poster-sky'
+  | 'pit-telemetry'
+  | 'serif-heritage'
+  | 'gold-serif'
+  | 'vermilion-zen'
+  | 'sky-alpenglow'
+  | 'nordic-clean'
+  | 'fuji-calm';
 
 export interface TemplateWidgetSpec {
   Type: WidgetKindId;
@@ -22,7 +36,7 @@ export interface TemplateWidgetSpec {
 }
 
 export interface TemplateWallpaperSpec {
-  ProceduralTheme: number; // 0 = Image, 1 = AuroraSilk, 2 = ObsidianMesh, 3 = CarbonMinimal, 4 = SunsetGrain, 5 = DeepOcean, 6 = AlbumChameleon
+  ProceduralTheme: number;
   BuiltInWallpaperName: string;
   CustomWallpaperPath: string;
 }
@@ -77,7 +91,9 @@ export interface HubTemplateItem {
   wallpaperPreview: string;
   accentHex: string;
   surfaceMode: 'dark' | 'light';
-  shaderHint: string;
+  fontFamily: string;
+  clockVariant: ClockVisualVariant;
+  badgeText: string;
   templateUrl: string;
   spec: DesktopTemplateSpec;
 }
@@ -109,12 +125,6 @@ export function hexToArgbInt32(hex: string): number {
   if (clean.length !== 6) return -13900566;
   const unsigned = (0xff000000 | parseInt(clean, 16)) >>> 0;
   return unsigned > 0x7fffffff ? unsigned - 0x100000000 : unsigned;
-}
-
-export function argbInt32ToHex(argb: number): string {
-  if (!argb) return '#2BE4EA';
-  const hex = (argb >>> 0).toString(16).padStart(8, '0').slice(2);
-  return `#${hex.toUpperCase()}`;
 }
 
 export function downloadMeniqTemplate(spec: DesktopTemplateSpec, filenameSlug?: string): void {

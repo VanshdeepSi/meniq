@@ -1,18 +1,18 @@
 {
-  "Id": "pillars-of-creation",
-  "Name": "Pillars of Creation",
-  "Description": "Cosmic editorial typography with Moon-Phase sky clock and silver rim glass.",
+  "Id": "golden-sarovar-night",
+  "Name": "Golden Sarovar",
+  "Description": "Illuminated golden reflection over calm Sarovar with serif clock and Gurmukhi/Romanized lyrics.",
   "IsBuiltIn": false,
   "Wallpaper": {
     "ProceduralTheme": 0,
     "BuiltInWallpaperName": "",
-    "CustomWallpaperPath": "/wallpapers/pillars-creation.webp"
+    "CustomWallpaperPath": "/wallpapers/golden-temple-night.webp"
   },
   "Notch": {
     "Shape": 1,
-    "Theme": 5,
-    "GlassBlurRadius": 22.0,
-    "AccentColorArgb": -2300172,
+    "Theme": 0,
+    "GlassBlurRadius": 24,
+    "AccentColorArgb": -670639,
     "NotchAutoHide": true
   },
   "Taskbar": {
@@ -23,24 +23,24 @@
   "Widgets": [
     {
       "Type": 0,
-      "NormX": 0.72,
-      "NormY": 0.09,
+      "NormX": 0.04,
+      "NormY": 0.06,
       "ScalePercent": 110,
-      "StyleMode": 0,
-      "OpacityPercent": 90,
-      "GlassBlurOverride": -1,
-      "CornerRadiusDip": 22,
+      "StyleMode": 3,
+      "OpacityPercent": 96,
+      "GlassBlurOverride": 0,
+      "CornerRadiusDip": 20,
       "CustomAccentArgb": 0
     },
     {
-      "Type": 3,
-      "NormX": 0.72,
-      "NormY": 0.27,
-      "ScalePercent": 95,
+      "Type": 14,
+      "NormX": 0.74,
+      "NormY": 0.08,
+      "ScalePercent": 94,
       "StyleMode": 0,
-      "OpacityPercent": 90,
+      "OpacityPercent": 84,
       "GlassBlurOverride": -1,
-      "CornerRadiusDip": 22,
+      "CornerRadiusDip": 20,
       "CustomAccentArgb": 0
     }
   ],
@@ -54,6 +54,6 @@
     "NormW": 0.42,
     "NormH": 0.13,
     "ShowTranslation": false,
-    "ShowRomanization": false
+    "ShowRomanization": true
   }
 }

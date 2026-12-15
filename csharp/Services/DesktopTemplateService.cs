@@ -592,18 +592,30 @@ namespace OpenPixel.Services
                         {
                             try
                             {
-                                string wpDir = Path.Combine(safeDir, "Wallpapers");
-                                Directory.CreateDirectory(wpDir);
+                                Directory.CreateDirectory(safeDir);
                                 string ext = Path.GetExtension(new Uri(resolvedUrl).AbsolutePath);
                                 if (string.IsNullOrWhiteSpace(ext) || ext.Length > 5) ext = ".webp";
-                                string localWp = Path.Combine(wpDir, SanitizeSlug(chosen.Id) + ext);
+                                string localWp = Path.Combine(safeDir, SanitizeSlug(chosen.Id) + ext);
                                 if (!File.Exists(localWp))
                                 {
-                                    using var wpHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-                                    wpHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "meniq/1.0");
-                                    byte[] imgBytes = await wpHttp.GetByteArrayAsync(resolvedUrl).ConfigureAwait(false);
-                                    if (imgBytes != null && imgBytes.Length > 1024)
-                                        File.WriteAllBytes(localWp, imgBytes);
+                                    string[] wpUrls = resolvedUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase)
+                                        ? new[] { resolvedUrl, resolvedUrl.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase) }
+                                        : new[] { resolvedUrl };
+                                    foreach (string wu in wpUrls)
+                                    {
+                                        try
+                                        {
+                                            using var wpHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+                                            wpHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "meniq/1.0");
+                                            byte[] imgBytes = await wpHttp.GetByteArrayAsync(wu).ConfigureAwait(false);
+                                            if (imgBytes != null && imgBytes.Length > 1024)
+                                            {
+                                                File.WriteAllBytes(localWp, imgBytes);
+                                                break;
+                                            }
+                                        }
+                                        catch { }
+                                    }
                                 }
                                 if (File.Exists(localWp))
                                     chosen.Wallpaper.CustomWallpaperPath = localWp;

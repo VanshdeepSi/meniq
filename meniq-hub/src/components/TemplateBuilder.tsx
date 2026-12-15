@@ -22,8 +22,8 @@ const PROCEDURAL_THEMES = [
 ];
 
 export const TemplateBuilder: React.FC = () => {
-  const [name, setName] = useState('My Custom Obsidian Setup');
-  const [wallpaperUrl, setWallpaperUrl] = useState('/wallpapers/obsidian-meniscus.webp');
+  const [name, setName] = useState('Cassini Obsidian Custom');
+  const [wallpaperUrl, setWallpaperUrl] = useState('/wallpapers/saturn-rings.webp');
   const [proceduralTheme, setProceduralTheme] = useState<number>(0);
   const [surfaceMode, setSurfaceMode] = useState<'dark' | 'light'>('dark');
   const [accentHex, setAccentHex] = useState('#2BE4EA');

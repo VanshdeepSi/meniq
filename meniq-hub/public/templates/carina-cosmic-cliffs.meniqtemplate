@@ -1,7 +1,7 @@
 {
   "Id": "carina-cosmic-cliffs",
   "Name": "Carina Cosmic Cliffs",
-  "Description": "Deep nebula gold vista with minimal clock, Moon phase, and floating glass lyrics.",
+  "Description": "James Webb Space Telescope Cosmic Cliffs with Moon Phase clock, sky readout, and glass lyrics.",
   "IsBuiltIn": false,
   "Wallpaper": {
     "ProceduralTheme": 0,
@@ -11,7 +11,7 @@
   "Notch": {
     "Shape": 1,
     "Theme": 0,
-    "GlassBlurRadius": 22.0,
+    "GlassBlurRadius": 22,
     "AccentColorArgb": -874414,
     "NotchAutoHide": true
   },
@@ -24,11 +24,22 @@
     {
       "Type": 0,
       "NormX": 0.04,
-      "NormY": 0.08,
-      "ScalePercent": 115,
+      "NormY": 0.07,
+      "ScalePercent": 112,
       "StyleMode": 3,
       "OpacityPercent": 100,
       "GlassBlurOverride": 0,
+      "CornerRadiusDip": 20,
+      "CustomAccentArgb": 0
+    },
+    {
+      "Type": 3,
+      "NormX": 0.79,
+      "NormY": 0.08,
+      "ScalePercent": 94,
+      "StyleMode": 0,
+      "OpacityPercent": 90,
+      "GlassBlurOverride": -1,
       "CornerRadiusDip": 20,
       "CustomAccentArgb": 0
     },
@@ -49,9 +60,9 @@
     "FloatingEnabled": true,
     "DesktopLayerEnabled": false,
     "FloatingLayout": 0,
-    "NormX": 0.27,
-    "NormY": 0.77,
-    "NormW": 0.46,
+    "NormX": 0.28,
+    "NormY": 0.78,
+    "NormW": 0.44,
     "NormH": 0.12,
     "ShowTranslation": false,
     "ShowRomanization": true

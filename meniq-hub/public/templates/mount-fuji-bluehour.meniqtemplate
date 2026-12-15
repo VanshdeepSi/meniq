@@ -1,0 +1,59 @@
+{
+  "Id": "mount-fuji-bluehour",
+  "Name": "Fuji Blue Hour",
+  "Description": "Lake Kawaguchi view with bright frosted calendar, corner time, and crisp Editorial Minimal lyrics.",
+  "IsBuiltIn": false,
+  "Wallpaper": {
+    "ProceduralTheme": 0,
+    "BuiltInWallpaperName": "",
+    "CustomWallpaperPath": "/wallpapers/mount-fuji-dusk.webp"
+  },
+  "Notch": {
+    "Shape": 1,
+    "Theme": 6,
+    "GlassBlurRadius": 20,
+    "AccentColorArgb": -10443270,
+    "NotchAutoHide": true
+  },
+  "Taskbar": {
+    "Enabled": true,
+    "AutoHideMaximized": false,
+    "DockMagnification": true
+  },
+  "Widgets": [
+    {
+      "Type": 4,
+      "NormX": 0.04,
+      "NormY": 0.08,
+      "ScalePercent": 94,
+      "StyleMode": 2,
+      "OpacityPercent": 90,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 18,
+      "CustomAccentArgb": 0
+    },
+    {
+      "Type": 0,
+      "NormX": 0.74,
+      "NormY": 0.7,
+      "ScalePercent": 106,
+      "StyleMode": 2,
+      "OpacityPercent": 90,
+      "GlassBlurOverride": -1,
+      "CornerRadiusDip": 18,
+      "CustomAccentArgb": 0
+    }
+  ],
+  "Lyrics": {
+    "Preset": 2,
+    "FloatingEnabled": true,
+    "DesktopLayerEnabled": false,
+    "FloatingLayout": 0,
+    "NormX": 0.28,
+    "NormY": 0.77,
+    "NormW": 0.44,
+    "NormH": 0.12,
+    "ShowTranslation": false,
+    "ShowRomanization": false
+  }
+}

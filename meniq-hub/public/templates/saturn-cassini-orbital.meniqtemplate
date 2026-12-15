@@ -1,18 +1,18 @@
 {
-  "Id": "phantom-galaxy-m74",
-  "Name": "Phantom Galaxy (M74)",
-  "Description": "Spiral cosmic field with centered telemetry rings, deep translucent dock, and Ambient Dream lyrics.",
+  "Id": "saturn-cassini-orbital",
+  "Name": "Cassini Orbital",
+  "Description": "Backlit Saturn rings with corner orbital clock, system telemetry, and floating Apple Liquid Glass lyrics.",
   "IsBuiltIn": false,
   "Wallpaper": {
     "ProceduralTheme": 0,
     "BuiltInWallpaperName": "",
-    "CustomWallpaperPath": "/wallpapers/phantom-m74.webp"
+    "CustomWallpaperPath": "/wallpapers/saturn-rings.webp"
   },
   "Notch": {
-    "Shape": 0,
+    "Shape": 1,
     "Theme": 0,
-    "GlassBlurRadius": 24.0,
-    "AccentColorArgb": -4813569,
+    "GlassBlurRadius": 20,
+    "AccentColorArgb": -1519710,
     "NotchAutoHide": true
   },
   "Taskbar": {
@@ -24,10 +24,10 @@
     {
       "Type": 20,
       "NormX": 0.04,
-      "NormY": 0.08,
-      "ScalePercent": 105,
+      "NormY": 0.07,
+      "ScalePercent": 112,
       "StyleMode": 3,
-      "OpacityPercent": 96,
+      "OpacityPercent": 95,
       "GlassBlurOverride": 0,
       "CornerRadiusDip": 18,
       "CustomAccentArgb": 0
@@ -35,24 +35,24 @@
     {
       "Type": 9,
       "NormX": 0.77,
-      "NormY": 0.09,
-      "ScalePercent": 96,
+      "NormY": 0.08,
+      "ScalePercent": 94,
       "StyleMode": 0,
-      "OpacityPercent": 92,
+      "OpacityPercent": 86,
       "GlassBlurOverride": -1,
-      "CornerRadiusDip": 22,
+      "CornerRadiusDip": 20,
       "CustomAccentArgb": 0
     }
   ],
   "Lyrics": {
-    "Preset": 4,
+    "Preset": 0,
     "FloatingEnabled": true,
     "DesktopLayerEnabled": false,
-    "FloatingLayout": 1,
-    "NormX": 0.25,
-    "NormY": 0.74,
-    "NormW": 0.5,
-    "NormH": 0.14,
+    "FloatingLayout": 0,
+    "NormX": 0.28,
+    "NormY": 0.79,
+    "NormW": 0.44,
+    "NormH": 0.11,
     "ShowTranslation": false,
     "ShowRomanization": false
   }

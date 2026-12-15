@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "fetch-wallpapers": "node scripts/fetch-wallpapers.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },
