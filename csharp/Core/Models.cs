@@ -14,7 +14,7 @@ namespace OpenPixel.Core
         public const float CardWTerminal = 640.0f;
         public const float CardWGitHub = 680.0f;
         public const float FlareR = 14.0f;
-        public const float TopOffsetIsland = 9.0f;
+        public const float TopOffsetIsland = 8.0f;
         public const float TopOffsetNotch = 0.0f;
 
         public static void GetTargetDisplayWorkDip(int monitorIndex, out float workW, out float workH, out float dpiScale)
@@ -46,20 +46,20 @@ namespace OpenPixel.Core
             out float pillW, out float pillH,
             out float openW, out float openH)
         {
-            pillW = Math.Clamp(workW * 0.145f, 198.0f, 320.0f);
-            pillH = Math.Clamp(workH * 0.044f, 34.0f, 44.0f);
-            openW = Math.Clamp(workW * 0.34f, 448.0f, 640.0f);
-            openH = Math.Clamp(workH * 0.24f, 182.0f, 280.0f);
+            pillW = Math.Clamp(workW * 0.132f, 192.0f, 222.0f);
+            pillH = Math.Clamp(workH * 0.036f, 34.0f, 36.5f);
+            openW = Math.Clamp(workW * 0.34f, 480.0f, 540.0f);
+            openH = Math.Clamp(workH * 0.24f, 172.0f, 268.0f);
         }
 
-        public const float HMusic = 190.0f;
+        public const float HMusic = 180.0f;
         public const float HChat = 184.0f;
         public const float HShelf = 224.0f;
         public const float HLauncher = 204.0f;
-        public const float HCalls = 216.0f;
+        public const float HCalls = 192.0f;
         public const float HWidgets = 252.0f;
         public const float HClipboard = 240.0f;
-        public const float HControls = 250.0f;
+        public const float HControls = 258.0f;
         public const float HNotifications = 274.0f;
         public const float HWeb = 262.0f;
         public const float HTerminal = 402.0f;
@@ -69,7 +69,7 @@ namespace OpenPixel.Core
         public const float HDiscord = 282.0f;
         public const float HFiles = 318.0f;
         public const float HWallpapers = 316.0f;
-        public const float HMemory = 324.0f;
+        public const float HMemory = 336.0f;
     }
 
     public enum IslandShape { Island = 0, Notch = 1 }
@@ -294,12 +294,12 @@ namespace OpenPixel.Core
 
         private static readonly ThemeSpec[] Specs = new[]
         {
-            // 0: Liquid Glass (DEFAULT OUT OF THE BOX)
+            // 0: Liquid Glass (Obsidian optical glass — crystal clear, zero milky glare)
             new ThemeSpec
             {
                 Name = "Liquid Glass",
-                Fill = Color.FromArgb(135, 18, 20, 30),
-                Edge = Color.FromArgb(68, 255, 255, 255),
+                Fill = Color.FromArgb(118, 8, 10, 15),
+                Edge = Color.FromArgb(52, 255, 255, 255),
                 Accent = Color.FromArgb(255, 255, 255, 255),
                 TextPrimary = Color.FromArgb(255, 244, 242, 238),
                 TextMuted = Color.FromArgb(255, 206, 203, 196),
@@ -312,8 +312,8 @@ namespace OpenPixel.Core
             new ThemeSpec
             {
                 Name = "Candy glass",
-                Fill = Color.FromArgb(130, 52, 26, 58),
-                Edge = Color.FromArgb(92, 255, 210, 240),
+                Fill = Color.FromArgb(148, 42, 16, 48),
+                Edge = Color.FromArgb(88, 255, 198, 236),
                 Accent = Color.FromArgb(255, 255, 158, 207),
                 TextPrimary = Color.FromArgb(255, 248, 242, 246),
                 TextMuted = Color.FromArgb(255, 225, 195, 218),
@@ -322,26 +322,26 @@ namespace OpenPixel.Core
                 IsGlass = true,
                 IsLight = false
             },
-            // 2: Windows 11 Acrylic
+            // 2: Windows 11 Frosted Obsidian Acrylic
             new ThemeSpec
             {
                 Name = "Acrylic",
-                Fill = Color.FromArgb(196, 22, 22, 26),
-                Edge = Color.FromArgb(38, 255, 255, 255),
+                Fill = Color.FromArgb(184, 11, 14, 21),
+                Edge = Color.FromArgb(46, 255, 255, 255),
                 Accent = Color.FromArgb(255, 255, 255, 255),
                 TextPrimary = Color.FromArgb(255, 244, 242, 238),
                 TextMuted = Color.FromArgb(255, 204, 201, 194),
                 TextFaint = Color.FromArgb(255, 156, 154, 148),
                 DefaultBar = ProgressBarStyle.Wave,
-                IsGlass = false,
+                IsGlass = true,
                 IsLight = false
             },
-            // 3: Black
+            // 3: Black (Deep charcoal matte — distinct from Pure Black)
             new ThemeSpec
             {
                 Name = "Black",
-                Fill = Color.FromArgb(255, 11, 11, 12),
-                Edge = Color.FromArgb(22, 255, 255, 255),
+                Fill = Color.FromArgb(255, 16, 17, 21),
+                Edge = Color.FromArgb(28, 255, 255, 255),
                 Accent = Color.FromArgb(255, 255, 255, 255),
                 TextPrimary = Color.FromArgb(255, 244, 242, 238),
                 TextMuted = Color.FromArgb(255, 204, 201, 194),
@@ -364,12 +364,12 @@ namespace OpenPixel.Core
                 IsGlass = false,
                 IsLight = false
             },
-            // 5: Graphite
+            // 5: Graphite (Machined Slate)
             new ThemeSpec
             {
                 Name = "Graphite",
-                Fill = Color.FromArgb(255, 28, 28, 30),
-                Edge = Color.FromArgb(22, 255, 255, 255),
+                Fill = Color.FromArgb(255, 42, 45, 54),
+                Edge = Color.FromArgb(40, 255, 255, 255),
                 Accent = Color.FromArgb(255, 255, 255, 255),
                 TextPrimary = Color.FromArgb(255, 244, 242, 238),
                 TextMuted = Color.FromArgb(255, 204, 201, 194),

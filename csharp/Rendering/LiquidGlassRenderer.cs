@@ -522,7 +522,7 @@ namespace OpenPixel.Rendering
             int alpha = (int)MathF.Round(minAlpha + (maxAlpha - minAlpha) * smooth);
             Color veil = surfaceTheme == SurfaceTheme.CandyGlass
                 ? Color.FromArgb(alpha, 26, 10, 24)
-                : Color.FromArgb(alpha, 10, 11, 15);
+                : Color.FromArgb(alpha, 8, 10, 15);
             FillRoundedRect(rect, radius, veil);
             GlassLegibilityShadow = true;
         }

@@ -153,7 +153,7 @@ namespace OpenPixel.UI
                     _scratchG,
                     screenBounds,
                     0, 0, dipW, dipH,
-                    MathF.Max(8.0f, blurRadiusPx),
+                    Math.Clamp(blurRadiusPx, 0.0f, 40.0f),
                     theme,
                     cornerRadiusDip,
                     flarePadDip,
@@ -217,14 +217,14 @@ namespace OpenPixel.UI
             }
             else if (spec.IsGlass || theme == SurfaceTheme.Acrylic)
             {
-                topCol = new SKColor(26, 28, 36, 224);
-                botCol = new SKColor(14, 15, 21, 238);
+                topCol = new SKColor(16, 19, 27, 232);
+                botCol = new SKColor(8, 10, 15, 242);
             }
             else
             {
                 Color f = spec.Fill;
-                topCol = new SKColor(f.R, f.G, f.B, 238);
-                botCol = new SKColor((byte)Math.Max(0, f.R - 6), (byte)Math.Max(0, f.G - 6), (byte)Math.Max(0, f.B - 4), 245);
+                topCol = new SKColor(f.R, f.G, f.B, 250);
+                botCol = new SKColor((byte)Math.Max(0, f.R - 3), (byte)Math.Max(0, f.G - 3), (byte)Math.Max(0, f.B - 2), 252);
             }
 
             using (var grad = SKShader.CreateLinearGradient(
@@ -236,14 +236,14 @@ namespace OpenPixel.UI
                 c.DrawRect(0, 0, w, h, p);
             }
 
-            // Subtle upper frosted sheen
+            // Subtle upper specular obsidian rim sheen (~5%) — zero milky top bar
             using (var sheen = SKShader.CreateLinearGradient(
-                new SKPoint(0, 0), new SKPoint(0, h * 0.48f),
-                new[] { new SKColor(255, 255, 255, (byte)(spec.IsLight ? 45 : 20)), new SKColor(255, 255, 255, 0) },
+                new SKPoint(0, 0), new SKPoint(0, h * 0.42f),
+                new[] { new SKColor(255, 255, 255, (byte)(spec.IsLight ? 36 : 11)), new SKColor(255, 255, 255, 0) },
                 SKShaderTileMode.Clamp))
             using (var sp = new SKPaint { Shader = sheen, BlendMode = SKBlendMode.Plus })
             {
-                c.DrawRect(0, 0, w, h * 0.48f, sp);
+                c.DrawRect(0, 0, w, h * 0.42f, sp);
             }
 
             surf.Flush();

@@ -322,6 +322,7 @@ namespace OpenPixel.Core
         public string HotkeyWallpaperPicker { get; set; } = "Ctrl+Alt+W";
         public string WallpaperFolder { get; set; } = "";
         public string WallpaperFit { get; set; } = "Fill";
+        public bool CleanMicEnabled { get; set; } = true;
         public int WallpaperRotationMinutes { get; set; } = 0;
         public int WallpaperIndex { get; set; } = 0;
         public long WallpaperLastChangeMs { get; set; } = 0;

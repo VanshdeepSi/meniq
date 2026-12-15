@@ -353,10 +353,7 @@ namespace OpenPixel.UI
             if (Visible) RequestRender();
         }
 
-        private bool WantsSettingsHardwareDwmGlass(AppSettings s)
-            => (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic)
-               && !s.DrawWithProcessor
-               && !PowerAndDisplayProfile.IsBatteryLowPowerActive(_state);
+        private bool WantsSettingsHardwareDwmGlass(AppSettings s) => false;
 
         private static uint GetSettingsDwmTint(AppSettings s) => s.Theme switch
         {
@@ -961,14 +958,16 @@ namespace OpenPixel.UI
                 Color winFill = s.Theme switch
                 {
                     SurfaceTheme.PureBlack => Color.FromArgb(255, 0, 0, 0),
+                    SurfaceTheme.Black => Color.FromArgb(255, 16, 17, 21),
                     SurfaceTheme.PureWhite => Color.FromArgb(255, 246, 246, 244),
-                    SurfaceTheme.Graphite => Color.FromArgb(255, 24, 24, 26),
-                    SurfaceTheme.CandyGlass => Color.FromArgb(255, 28, 13, 25),
-                    SurfaceTheme.Rose => Color.FromArgb(255, 28, 15, 20),
-                    SurfaceTheme.Lavender => Color.FromArgb(255, 20, 17, 30),
-                    SurfaceTheme.Peach => Color.FromArgb(255, 30, 19, 14),
-                    SurfaceTheme.Sakura => Color.FromArgb(255, 31, 16, 23),
-                    _ => Color.FromArgb(255, 11, 11, 12)
+                    SurfaceTheme.Graphite => Color.FromArgb(255, 38, 41, 49),
+                    SurfaceTheme.CandyGlass => Color.FromArgb(255, 30, 14, 34),
+                    SurfaceTheme.Acrylic => Color.FromArgb(255, 14, 17, 24),
+                    SurfaceTheme.Rose => Color.FromArgb(255, 34, 15, 24),
+                    SurfaceTheme.Lavender => Color.FromArgb(255, 22, 18, 36),
+                    SurfaceTheme.Peach => Color.FromArgb(255, 34, 21, 16),
+                    SurfaceTheme.Sakura => Color.FromArgb(255, 33, 16, 25),
+                    _ => Color.FromArgb(255, 8, 10, 15)
                 };
                 Color railDivider = theme.IsLight ? Color.FromArgb(255, 224, 224, 226) : Color.FromArgb(32, 255, 255, 255);
                 Color outerEdge = s.Theme == SurfaceTheme.CandyGlass
@@ -995,7 +994,7 @@ namespace OpenPixel.UI
                     _renderer.FillRoundedRect(frame, 12, veilTint);
                     using (var topSheen = new LinearGradientBrush(
                         new RectangleF(frame.X, frame.Y, frame.Width, Math.Min(64.0f, frame.Height * 0.2f)),
-                        Color.FromArgb(24, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90.0f))
+                        Color.FromArgb(14, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90.0f))
                     {
                         using var gp = CreateRoundedPath(frame, 12);
                         var prev = _renderer.G.Save();
@@ -1012,7 +1011,7 @@ namespace OpenPixel.UI
                 {
                     _dwmBacking.HideBacking();
                     bool activelyScrolling = MathF.Abs(_scrollShown - _scrollTarget) > 0.4f || _draggingTitlebar || _draggingWheel || _draggingValBar || animatingWindow;
-                    float effectiveBlur = MathF.Max(16.0f, s.GlassBlurRadius);
+                    float effectiveBlur = Math.Clamp(s.GlassBlurRadius, 0.0f, 40.0f);
                     long bgNow = Environment.TickCount64;
                     bool interactingOrDragging = activelyScrolling || (Control.MouseButtons & MouseButtons.Left) != 0;
                     long curSceneEpoch = SkiaLiquidGlass.SceneEpoch;
@@ -1044,9 +1043,12 @@ namespace OpenPixel.UI
                             using var gp = CreateRoundedPath(frame, 12);
                             var blurClipState = _renderer.G.Save();
                             _renderer.G.SetClip(gp, CombineMode.Replace);
+                            float blur01 = Math.Clamp(effectiveBlur / 40.0f, 0.0f, 1.0f);
                             Color blurTint = s.Theme == SurfaceTheme.CandyGlass
-                                ? Color.FromArgb(165, 36, 12, 32)
-                                : (s.Theme == SurfaceTheme.Acrylic ? Color.FromArgb(185, 16, 16, 20) : Color.FromArgb(178, 12, 12, 15));
+                                ? Color.FromArgb((int)(110 + 62 * blur01), 36, 12, 40)
+                                : (s.Theme == SurfaceTheme.Acrylic
+                                    ? Color.FromArgb((int)(130 + 70 * blur01), 11, 14, 21)
+                                    : Color.FromArgb((int)(92 + 78 * blur01), 8, 10, 15));
                             drewSettingsBlur = _renderer.RenderBlurBackdrop(
                                 Bounds, 0, 0, LW, LH,
                                 effectiveBlur, blurTint);
@@ -1421,17 +1423,14 @@ namespace OpenPixel.UI
                             new RectangleF(paneX + 16, cy, paneW - 32, 42), 9.4f, false, contentTheme.TextMuted, noWrap: false);
                         cy += 46.0f;
 
-                        (string Label, SurfaceTheme Theme)[] row1Themes =
+                        (string Label, SurfaceTheme Theme)[] allThemes =
                         {
                             ("Black", SurfaceTheme.Black),
                             ("Pure black", SurfaceTheme.PureBlack),
                             ("Pure white", SurfaceTheme.PureWhite),
                             ("Graphite", SurfaceTheme.Graphite),
                             ("Glass", SurfaceTheme.LiquidGlass),
-                            ("Acrylic", SurfaceTheme.Acrylic)
-                        };
-                        (string Label, SurfaceTheme Theme)[] row2Themes =
-                        {
+                            ("Acrylic", SurfaceTheme.Acrylic),
                             ("Ros\u00E9", SurfaceTheme.Rose),
                             ("Lavender", SurfaceTheme.Lavender),
                             ("Peach", SurfaceTheme.Peach),
@@ -1439,24 +1438,18 @@ namespace OpenPixel.UI
                             ("Candy glass", SurfaceTheme.CandyGlass)
                         };
 
-                        var themeBox = new RectangleF(paneX + 16, cy, paneW - 32, 72.0f);
+                        float themeBoxH = MeasureWrappedThemeBoxHeight(allThemes, paneW - 32 - 12);
+                        var themeBox = new RectangleF(paneX + 16, cy, paneW - 32, themeBoxH);
                         _renderer.FillRoundedRect(themeBox, 12, Color.FromArgb(20, 255, 255, 255));
                         _renderer.DrawRoundedRect(themeBox, 12, hairline, 1.0f);
-                        DrawThemePillRow(row1Themes, themeBox.X + 6, themeBox.Y + 6, themeBox.Width - 12, s.Theme, contentTheme, chosen =>
+                        DrawWrappedThemePills(allThemes, themeBox.X + 8, themeBox.Y + 7, themeBox.Width - 16, s.Theme, contentTheme, chosen =>
                         {
                             _state.QueueTheme(chosen);
                             _state.CommitPendingParametersOnRenderTick();
                             AuxiliaryWindows.UpdateBottomTaskbar(_state);
                             NotifyChanged();
                         });
-                        DrawThemePillRow(row2Themes, themeBox.X + 6, themeBox.Y + 38, themeBox.Width - 12, s.Theme, contentTheme, chosen =>
-                        {
-                            _state.QueueTheme(chosen);
-                            _state.CommitPendingParametersOnRenderTick();
-                            AuxiliaryWindows.UpdateBottomTaskbar(_state);
-                            NotifyChanged();
-                        });
-                        cy += 82.0f;
+                        cy += themeBoxH + 10.0f;
 
                         // Glass blur slider (0%-100%, default 50%)
                         int blurPct = Math.Clamp((int)MathF.Round((s.GlassBlurRadius / 40.0f) * 100.0f), 0, 100);
@@ -3638,14 +3631,42 @@ namespace OpenPixel.UI
             y += 38.0f;
         }
 
-        private void DrawThemePillRow((string Label, SurfaceTheme Theme)[] items, float x, float y, float w, SurfaceTheme active, ThemeSpec theme, Action<SurfaceTheme> onPick)
+        private float MeasureThemePillWidth(string label)
+            => Math.Max(50.0f, _renderer.MeasureTextWidth(label, 9.6f, true) + 22.0f);
+
+        private float MeasureWrappedThemeBoxHeight((string Label, SurfaceTheme Theme)[] items, float availW)
+        {
+            float cx = 0.0f;
+            int rows = 1;
+            float maxW = Math.Max(140.0f, availW - 4.0f);
+            for (int i = 0; i < items.Length; ++i)
+            {
+                float pw = MeasureThemePillWidth(items[i].Label);
+                if (cx > 0.5f && cx + pw > maxW)
+                {
+                    ++rows;
+                    cx = 0.0f;
+                }
+                cx += pw + 5.0f;
+            }
+            return 14.0f + rows * 26.0f + Math.Max(0, rows - 1) * 6.0f;
+        }
+
+        private void DrawWrappedThemePills((string Label, SurfaceTheme Theme)[] items, float x, float y, float w, SurfaceTheme active, ThemeSpec theme, Action<SurfaceTheme> onPick)
         {
             float cx = x;
+            float cy = y;
+            float rightEdge = x + Math.Max(140.0f, w);
             for (int i = 0; i < items.Length; ++i)
             {
                 var item = items[i];
-                float pw = Math.Max(54.0f, item.Label.Length * 7.6f + 22.0f);
-                var pill = new RectangleF(cx, y, pw, 26.0f);
+                float pw = MeasureThemePillWidth(item.Label);
+                if (cx > x + 0.5f && cx + pw > rightEdge)
+                {
+                    cx = x;
+                    cy += 32.0f;
+                }
+                var pill = new RectangleF(cx, cy, pw, 26.0f);
                 bool isAct = item.Theme == active;
                 float hov = GetHover($"thm-{item.Theme}", _renderer.IsHovered(pill, _mouseX, _mouseY) && !isAct);
                 if (isAct)
@@ -3662,7 +3683,7 @@ namespace OpenPixel.UI
                     SurfaceTheme cap = item.Theme;
                     _renderer.AddHitRegion($"thm-{item.Theme}", pill, () => onPick(cap));
                 }
-                cx += pw + 4.0f;
+                cx += pw + 5.0f;
             }
         }
 

@@ -2639,11 +2639,12 @@ namespace OpenPixel.UI
             canvas.ClipPath(skPath, SKClipOperation.Intersect, true);
 
             bool onBattery = PowerAndDisplayProfile.IsBatteryLowPowerActive(_state);
-            bool wantsHwGlass = !_state.Settings.DrawWithProcessor && !onBattery && theme.IsGlass;
-            bool usedLiveGlass = wantsHwGlass;
+            // Optical Liquid Glass routes through cached Skia engine (zero milky DWM Acrylic glare, live Blur slider).
+            bool wantsHwGlass = false;
+            bool usedLiveGlass = false;
             if (wantsHwGlass)
             {
-                _skFillPaint.Color = theme.IsLight ? new SKColor(238, 242, 248, 4) : new SKColor(11, 14, 20, 4);
+                _skFillPaint.Color = theme.IsLight ? new SKColor(238, 242, 248, 4) : new SKColor(8, 10, 15, 4);
                 canvas.DrawRect(0, 0, logicalW, logicalH, _skFillPaint);
             }
             else
@@ -2653,7 +2654,7 @@ namespace OpenPixel.UI
                     : _backdropCache.GetBackdropImage(
                         new Rectangle(x, monitor.Bottom - physH - BottomMargin, physW, physH),
                         physW, physH, logicalW, logicalH, tbScale, notchR, FlarePad,
-                        _state.Settings.Theme, MathF.Max(8.0f, _state.Settings.GlassBlurRadius),
+                        _state.Settings.Theme, Math.Clamp(_state.Settings.GlassBlurRadius, 0.0f, 40.0f),
                         _tbIsFullscreen, MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f || _draggingPinActive,
                         onBattery, out usedLiveGlass);
 
@@ -2665,20 +2666,20 @@ namespace OpenPixel.UI
                 {
                     Color sf = theme.Fill;
                     _skFillPaint.Color = theme.IsGlass && onBattery
-                        ? (theme.IsLight ? new SKColor(232, 236, 244, 236) : new SKColor(12, 14, 21, 240))
-                        : new SKColor(sf.R, sf.G, sf.B, 236);
+                        ? (theme.IsLight ? new SKColor(232, 236, 244, 236) : new SKColor(8, 10, 15, 242))
+                        : new SKColor(sf.R, sf.G, sf.B, 250);
                     canvas.DrawRect(0, 0, logicalW, logicalH, _skFillPaint);
                 }
 
                 if (usedLiveGlass && !theme.IsLight)
                 {
                     float lum = Math.Clamp(_backdropCache.LastLuminance, 0.0f, 1.0f);
-                    float t = Math.Clamp((lum - 0.22f) / 0.68f, 0.0f, 1.0f);
+                    float t = Math.Clamp((lum - 0.18f) / 0.65f, 0.0f, 1.0f);
                     float smooth = t * t * (3.0f - 2.0f * t);
-                    byte scrimA = (byte)Math.Clamp((int)MathF.Round(96 + (188 - 96) * smooth), 0, 255);
+                    byte scrimA = (byte)Math.Clamp((int)MathF.Round(86 + (196 - 86) * smooth), 0, 255);
                     _skFillPaint.Color = _state.Settings.Theme == SurfaceTheme.CandyGlass
                         ? new SKColor(26, 10, 24, scrimA)
-                        : new SKColor(10, 11, 15, scrimA);
+                        : new SKColor(8, 10, 15, scrimA);
                     canvas.DrawRect(0, 0, logicalW, logicalH, _skFillPaint);
                 }
             }
@@ -2982,18 +2983,20 @@ namespace OpenPixel.UI
 
             canvas.Restore(); // end clip inside wavy contour
 
-            // Dual specular glass rim strokes cleanly outside clip (cached gradient shaders)
-            SKColor outTop = theme.IsLight ? new SKColor(0, 0, 0, 32) : new SKColor(0, 0, 0, 84);
-            SKColor outBot = new(0, 0, 0, 12);
+            // Subtle 1px optical specular rim fading downward (never a harsh white stripe over dark IDEs)
+            SKColor outTop = theme.IsLight ? new SKColor(0, 0, 0, 26) : new SKColor(0, 0, 0, 64);
+            SKColor outBot = new(0, 0, 0, 10);
             float rimGradTop = barRect.Y - _waveAmp;
             float rimGradBot = barRect.Bottom;
-            _skOuterRimPaint.StrokeWidth = 1.8f;
+            _skOuterRimPaint.StrokeWidth = 1.4f;
             _skOuterRimPaint.Shader = GetOrCreateOuterRimShader(outTop, outBot, rimGradTop, rimGradBot);
             canvas.DrawPath(skPath, _skOuterRimPaint);
 
-            SKColor rimTop = theme.IsLight ? new SKColor(255, 255, 255, 120) : new SKColor(255, 255, 255, (byte)(usedLiveGlass ? 132 : 86));
-            SKColor rimBot = theme.IsLight ? new SKColor(255, 255, 255, 24) : new SKColor(theme.Edge.R, theme.Edge.G, theme.Edge.B, 14);
-            _skRimPaint.StrokeWidth = 1.15f;
+            SKColor rimTop = theme.IsLight
+                ? new SKColor(255, 255, 255, 96)
+                : new SKColor(255, 255, 255, (byte)(usedLiveGlass ? 54 : (theme.Edge.A > 20 ? 44 : 26)));
+            SKColor rimBot = theme.IsLight ? new SKColor(255, 255, 255, 18) : new SKColor(theme.Edge.R, theme.Edge.G, theme.Edge.B, 8);
+            _skRimPaint.StrokeWidth = 1.0f;
             _skRimPaint.Shader = GetOrCreateInnerRimShader(rimTop, rimBot, rimGradTop, rimGradBot);
             canvas.DrawPath(skPath, _skRimPaint);
 
@@ -4575,14 +4578,14 @@ namespace OpenPixel.UI
             }
             ThemeSpec theme = ThemeSpec.Get(_state.Settings.Theme);
             bool light = theme.IsLight;
-            Color outerBg = light ? Color.FromArgb(244, 242, 244, 248) : Color.FromArgb(236, 14, 15, 20);
-            Color outerRim = light ? Color.FromArgb(46, 0, 0, 0) : Color.FromArgb(64, 255, 255, 255);
+            Color outerBg = light ? Color.FromArgb(244, 242, 244, 248) : Color.FromArgb(242, 10, 12, 17);
+            Color outerRim = light ? Color.FromArgb(42, 0, 0, 0) : Color.FromArgb(46, 255, 255, 255);
             Color ink = light ? Color.FromArgb(255, 22, 24, 30) : Color.FromArgb(255, 242, 244, 248);
             Color muted = light ? Color.FromArgb(210, 72, 76, 86) : Color.FromArgb(205, 178, 184, 198);
 
             var box = new RectangleF(1, 1, lw - 2, lh - 2);
             float r = _mode == PopupMode.Windows ? 13.0f : (_mode == PopupMode.Battery ? 12.0f : 10.0f);
-            bool wantsHwGlass = !_state.Settings.DrawWithProcessor && !PowerAndDisplayProfile.IsBatteryLowPowerActive(_state) && theme.IsGlass;
+            bool wantsHwGlass = false;
             bool drewGlass = wantsHwGlass;
             if (wantsHwGlass)
             {

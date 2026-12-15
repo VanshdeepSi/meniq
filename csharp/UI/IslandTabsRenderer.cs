@@ -298,7 +298,7 @@ namespace OpenPixel.UI
             outH = Math.Min(pillH + (cardH - pillH) * openT, maxAllowedH);
 
             bool isSlimStripActive = slimT > 0.70f && !state.IslandOpen && !state.ToastActive && outH <= 14.5f;
-            float islandGap = Math.Max(9.0f, DipMetrics.TopOffsetIsland + s.TopEdgeDistanceDip);
+            float islandGap = Math.Max(8.0f, DipMetrics.TopOffsetIsland + s.TopEdgeDistanceDip);
             float rawTop = (notchT <= 0.5f) ? (islandGap * (1.0f - notchT * 2.0f)) : 0.0f;
             // Island always floats detached 9px+ below top edge in resting & expanded states;
             // only the ultra-slim <=14px strip over maximized windows hugs top=0.
@@ -426,8 +426,8 @@ namespace OpenPixel.UI
                         cornerSheen: 1.0f);
                     if (drewGlass && !collapsedShape)
                     {
-                        int minScrim = state.IslandOpen ? 42 : 22;
-                        int maxScrim = state.IslandOpen ? 186 : 158;
+                        int minScrim = state.IslandOpen ? 34 : 18;
+                        int maxScrim = state.IslandOpen ? 190 : 158;
                         r.ApplyAdaptiveGlassLegibilityScrim(
                             new RectangleF(left - 20, top - 20, width + 40, height + 40),
                             1.0f, s.Theme, minScrim, maxScrim);
@@ -438,8 +438,8 @@ namespace OpenPixel.UI
                         Color idleTint = s.Theme switch
                         {
                             SurfaceTheme.CandyGlass => Color.FromArgb(62, 218, 92, 170),
-                            SurfaceTheme.Acrylic    => Color.FromArgb(140, 12, 14, 20),
-                            _                       => theme.IsLight ? Color.FromArgb(32, 255, 255, 255) : Color.FromArgb(165, 10, 12, 16)
+                            SurfaceTheme.Acrylic    => Color.FromArgb(140, 10, 12, 18),
+                            _                       => theme.IsLight ? Color.FromArgb(32, 255, 255, 255) : Color.FromArgb(165, 8, 10, 15)
                         };
                         r.FillRoundedRect(new RectangleF(left - 20, top - 20, width + 40, height + 40), 1.0f, idleTint);
                     }
@@ -561,24 +561,24 @@ namespace OpenPixel.UI
                 }
                 else
                 {
-                    int rimTopA = Math.Min(255, (drewGlass ? 82 : (s.Theme == SurfaceTheme.Black || s.Theme == SurfaceTheme.PureBlack ? 26 : 72)) + (int)pillHoverRim);
+                    int rimTopA = Math.Min(255, (drewGlass ? 54 : (s.Theme == SurfaceTheme.Black || s.Theme == SurfaceTheme.PureBlack ? 24 : 56)) + (int)pillHoverRim);
                     Color rimTop = theme.IsLight
-                        ? Color.FromArgb(Math.Min(255, 60 + (int)(pillHoverRim * 0.5f)), 12, 12, 14)
+                        ? Color.FromArgb(Math.Min(255, 56 + (int)(pillHoverRim * 0.5f)), 12, 12, 14)
                         : (drewGlass ? Color.FromArgb(rimTopA, 255, 255, 255)
                             : (s.Theme == SurfaceTheme.Black || s.Theme == SurfaceTheme.PureBlack
                                 ? Color.FromArgb(rimTopA, 255, 255, 255)
                                 : Color.FromArgb(rimTopA, theme.Edge.R, theme.Edge.G, theme.Edge.B)));
                     Color rimBot = theme.IsLight
-                        ? Color.FromArgb(22, 12, 12, 14)
-                        : Color.FromArgb(Math.Min(255, (drewGlass ? 22 : 18) + (int)(pillHoverRim * 0.35f)), theme.Edge.R, theme.Edge.G, theme.Edge.B);
+                        ? Color.FromArgb(20, 12, 12, 14)
+                        : Color.FromArgb(Math.Min(255, (drewGlass ? 12 : 16) + (int)(pillHoverRim * 0.25f)), theme.Edge.R, theme.Edge.G, theme.Edge.B);
                     using var rimGrad = new LinearGradientBrush(
                         new RectangleF(left - 20.0f, top, width + 40.0f, Math.Max(4.0f, height)),
                         rimTop, rimBot, 90.0f);
-                    using var rimPen = new Pen(rimGrad, drewGlass ? 1.3f : 1.15f);
+                    using var rimPen = new Pen(rimGrad, drewGlass ? 1.0f : 1.05f);
                     r.G.DrawPath(rimPen, path);
                     if (drewGlass && !collapsedShape && !theme.IsLight)
                     {
-                        using var topSheenPen = new Pen(Color.FromArgb(30, 255, 255, 255), 1.0f);
+                        using var topSheenPen = new Pen(Color.FromArgb(14, 255, 255, 255), 1.0f);
                         r.G.DrawLine(topSheenPen, left + radius * 0.5f, top + 0.8f, left + width - radius * 0.5f, top + 0.8f);
                     }
                 }
@@ -2158,32 +2158,29 @@ namespace OpenPixel.UI
                         IsLight = !forceLightInk
                     };
 
-                    // cover: 74 DIP, scaled to 63.6 and dimmed by 45% when paused, smooth directional swoosh on track change
+                    // Compact sleek 180px Music card proportions with crisp separation below tab pill
                     ComputeCoverSwoosh(state, timeSec, out float swooshX, out float swooshScale, out float swooshFade);
                     float coverScale = (1.0f - 0.14f * (1.0f - playT)) * swooshScale;
-                    float coverW = 74.0f * coverScale;
-                    float coverH = 74.0f * coverScale;
-                    var covRect = new RectangleF(L + 59.0f + swooshX - coverW * 0.5f, top + 79.0f - coverH * 0.5f, coverW, coverH);
+                    float coverW = 64.0f * coverScale;
+                    float coverH = 64.0f * coverScale;
+                    var covRect = new RectangleF(L + 54.0f + swooshX - coverW * 0.5f, top + 76.0f - coverH * 0.5f, coverW, coverH);
                     float savedCovOp = r.Opacity;
                     r.Opacity = savedCovOp * Math.Clamp(swooshFade, 0.0f, 1.0f);
-                    RenderAnimatedMediaSquare(r, state, covRect, 14.0f * s.CornerRadiusScale, playT, timeSec, isResting: false);
+                    RenderAnimatedMediaSquare(r, state, covRect, 13.0f * s.CornerRadiusScale, playT, timeSec, isResting: false);
                     float dim = 0.45f * (1.0f - playT);
                     if (dim > 0.002f)
-                        r.FillRoundedRect(covRect, 14.0f * s.CornerRadiusScale, Color.FromArgb((int)(255 * dim), 0, 0, 0));
+                        r.FillRoundedRect(covRect, 13.0f * s.CornerRadiusScale, Color.FromArgb((int)(255 * dim), 0, 0, 0));
                     r.Opacity = savedCovOp;
 
-                    // Source badge: the playing app's real icon (Spotify, YouTube,
-                    // Media Player, etc.), ringed in the card colour. Falls back to
-                    // the music glyph when the source has no resolvable icon.
+                    // Source badge cleanly nested bottom-right of cover
                     Color strong = state.Media.HasSession ? state.Media.DominantColor : theme.Accent;
-                    float bs = 1.0f - 0.15f * (1.0f - playT), bw = 24.0f * bs;
-                    float bx = L + 96.0f + 7.0f * bs - bw, by = top + 116.0f + 7.0f * bs - bw;
+                    float bs = 1.0f - 0.15f * (1.0f - playT), bw = 20.0f * bs;
+                    float bx = L + 86.0f + 5.0f * bs - bw, by = top + 108.0f + 4.0f * bs - bw;
                     r.FillRoundedRect(new RectangleF(bx - 2.5f, by - 2.5f, bw + 5.0f, bw + 5.0f), 8.0f * bs + 2.5f, theme.Fill);
                     Bitmap sourceIcon = state.Media.HasSession ? state.Media.SourceAppIcon : null;
                     bool drewSourceIcon = false;
                     if (sourceIcon != null)
                     {
-                        // Transparent badge blending cleanly into the dark notch (no solid white box)
                         try
                         {
                             float iconPad = 1.5f * bs;
@@ -2197,16 +2194,16 @@ namespace OpenPixel.UI
                     if (!drewSourceIcon)
                     {
                         r.FillRoundedRect(new RectangleF(bx, by, bw, bw), 8.0f * bs, strong);
-                        r.DrawLucideIcon("music", bx + bw * 0.5f, by + bw * 0.5f, 14.0f * bs, ThemeSpec.AdaptiveInkForBackground(strong));
+                        r.DrawLucideIcon("music", bx + bw * 0.5f, by + bw * 0.5f, 13.0f * bs, ThemeSpec.AdaptiveInkForBackground(strong));
                     }
 
-                    // title (600 16, gliding marquee when long) and artist (400 13, crisp contrast)
+                    // title & artist aligned cleanly next to artwork
                     ComputeSwapShift(state, timeSec, out float swShift, out float swFade);
                     string dispTitle = state.Media.HasSession ? state.Media.Title : "Nothing playing";
                     string dispSub = state.Media.HasSession
                         ? state.Media.Artist
                         : "Play music or video";
-                    float textX = L + 112.0f, textW = Math.Max(120.0f, x0 - textX - 10.0f);
+                    float textX = L + 104.0f, textW = Math.Max(120.0f, x0 - textX - 10.0f);
                     float savedTextOp = r.Opacity;
                     r.Opacity = savedTextOp * Math.Clamp(swFade, 0.0f, 1.0f);
                     Color titleCol = state.Media.HasSession ? musicInk : musicMuted;
@@ -2214,8 +2211,8 @@ namespace OpenPixel.UI
                         ? (albumBgActive ? Color.FromArgb(230, 245, 242, 250) : AlbumArtistTint(state.Media.DominantColor, musicMuted))
                         : musicMuted;
 
-                    var titleRect = new RectangleF(textX, top + 70.0f - 18.0f + swShift, textW, 26.0f);
-                    using (var measureFont = UiFonts.Get(16.0f * r.TextScaleMultiplier, bold: true, mono: false))
+                    var titleRect = new RectangleF(textX, top + 46.0f + swShift, textW, 25.0f);
+                    using (var measureFont = UiFonts.Get(15.5f * r.TextScaleMultiplier, bold: true, mono: false))
                     {
                         float titleW = r.G.MeasureString(dispTitle, measureFont, 2000, StringFormat.GenericTypographic).Width;
                         if (titleW > textW && !s.ReduceMotion && state.Media.HasSession)
@@ -2226,22 +2223,22 @@ namespace OpenPixel.UI
                             float dx = k < 3.0f ? 0.0f : (k - 3.0f) * 30.0f;
                             Region oldClip = r.G.Clip;
                             r.G.SetClip(titleRect, CombineMode.Intersect);
-                            r.DrawTextStr(dispTitle, new RectangleF(textX - dx, titleRect.Y, titleW + 16.0f, 26.0f), 16.0f, true, titleCol);
-                            r.DrawTextStr(dispTitle, new RectangleF(textX - dx + titleW + gap, titleRect.Y, titleW + 16.0f, 26.0f), 16.0f, true, titleCol);
+                            r.DrawTextStr(dispTitle, new RectangleF(textX - dx, titleRect.Y, titleW + 16.0f, 25.0f), 15.5f, true, titleCol);
+                            r.DrawTextStr(dispTitle, new RectangleF(textX - dx + titleW + gap, titleRect.Y, titleW + 16.0f, 25.0f), 15.5f, true, titleCol);
                             r.G.Clip = oldClip;
                         }
                         else
                         {
-                            r.DrawTextStr(dispTitle, titleRect, 16.0f, true, titleCol);
+                            r.DrawTextStr(dispTitle, titleRect, 15.5f, true, titleCol);
                         }
                     }
-                    r.DrawTextStr(dispSub, new RectangleF(textX, top + 90.0f - 15.0f + swShift, textW, 22.0f), 13.0f, false, artistCol);
+                    r.DrawTextStr(dispSub, new RectangleF(textX, top + 70.0f + swShift, textW, 21.0f), 12.6f, false, artistCol);
                     r.Opacity = savedTextOp;
 
-                    // previous | play/pause | next, with soft hover squares & adaptive contrast ink
-                    var prevBtn = new RectangleF(x0, top + 62.0f, 36.0f, 36.0f);
-                    var playBtn = new RectangleF(x0 + 40.0f, top + 56.0f, 48.0f, 48.0f);
-                    var nextBtn = new RectangleF(x0 + 92.0f, top + 62.0f, 36.0f, 36.0f);
+                    // previous | play/pause | next
+                    var prevBtn = new RectangleF(x0, top + 55.0f, 36.0f, 36.0f);
+                    var playBtn = new RectangleF(x0 + 40.0f, top + 49.0f, 48.0f, 48.0f);
+                    var nextBtn = new RectangleF(x0 + 92.0f, top + 55.0f, 36.0f, 36.0f);
                     float prevHov = EaseHover(state, "m-prev", r.IsHovered(prevBtn, state.PointerDipX, state.PointerDipY));
                     float playHov = EaseHover(state, "m-play", r.IsHovered(playBtn, state.PointerDipX, state.PointerDipY));
                     float nextHov = EaseHover(state, "m-next", r.IsHovered(nextBtn, state.PointerDipX, state.PointerDipY));
@@ -2252,9 +2249,9 @@ namespace OpenPixel.UI
                     float nextNudge = KickNudge(state.NextKickSec, timeSec, s.ReduceMotion);
                     float playNudge = KickNudge(state.PlayKickSec, timeSec, s.ReduceMotion);
                     float playScale = (state.PlayButtonPressed || playNudge > 0.3f) ? 0.88f : 1.0f;
-                    DrawSolidSkip(r, x0 + 18.0f - prevNudge * 7.0f, top + 80.0f, 20.0f, musicInk, back: true);
-                    DrawSolidSkip(r, x0 + 110.0f + nextNudge * 7.0f, top + 80.0f, 20.0f, musicInk, back: false);
-                    DrawPlayPauseGlyph(r, x0 + 64.0f, top + 80.0f, 30.0f * playScale, musicInk, morphT);
+                    DrawSolidSkip(r, x0 + 18.0f - prevNudge * 7.0f, top + 73.0f, 20.0f * GetPressScale(state, "m-prev", prevHov), musicInk, back: true);
+                    DrawSolidSkip(r, x0 + 110.0f + nextNudge * 7.0f, top + 73.0f, 20.0f * GetPressScale(state, "m-next", nextHov), musicInk, back: false);
+                    DrawPlayPauseGlyph(r, x0 + 64.0f, top + 73.0f, 30.0f * playScale * GetPressScale(state, "m-play", playHov), musicInk, morphT);
                     r.AddHitRegion("m-prev", prevBtn, () =>
                     {
                         state.PrevKickSec = timeSec;
@@ -2278,13 +2275,13 @@ namespace OpenPixel.UI
                         WindowsSystemHooks.MediaNextTrack(state);
                     });
 
-                    // progress bar spanning full card width with adaptive high-contrast ink
+                    // progress bar spanning full card width cleanly
                     float progW = width - 44.0f;
                     float prog = (state.Media.HasSession && state.Media.DurationSec > 0.1)
                         ? (float)(state.Media.PositionSec / state.Media.DurationSec) : 0.0f;
-                    RenderProgressBar(r, state, L + 22.0f, top + 134.0f, progW, prog, musicTheme, timeSec);
+                    RenderProgressBar(r, state, L + 22.0f, top + 123.0f, progW, prog, musicTheme, timeSec);
                     Color timeCol = Color.FromArgb(205, musicInk.R, musicInk.G, musicInk.B);
-                    float rowY = top + 148.0f;
+                    float rowY = top + 138.0f;
                     string posStr = FormatTimeSec(state.Media.PositionSec);
                     double remain = Math.Max(0.0, state.Media.DurationSec - state.Media.PositionSec);
                     string remStr = "-" + FormatTimeSec(remain);
@@ -2392,10 +2389,8 @@ namespace OpenPixel.UI
 
                     if (state.ShowLyricsInIsland)
                     {
-                        // Seamless, box-free lyrics directly on the unified Music card gradient
-                        // with syllable-level karaoke sweep + optional translation + top/bottom smoothstep fade.
-                        float lyrY = top + 174.0f;
-                        float lyrH = 136.0f;
+                        float lyrY = top + 168.0f;
+                        float lyrH = 140.0f;
                         var lyrBox = new RectangleF(bodyLeft - 4.0f, lyrY, bodyW + 8.0f, lyrH);
 
                         Region oldClip = r.G.Clip;
@@ -3949,9 +3944,9 @@ namespace OpenPixel.UI
                         break;
                     }
 
-                    // Left: Scaled vertical pill sliders for Brightness & Volume
+                    // Left: Scaled vertical pill sliders for Brightness & Volume (12px bottom clearance above bottom rim)
                     float pillW = 60.0f;
-                    float pillH = Math.Max(148.0f, height - 92.0f);
+                    float pillH = Math.Max(140.0f, height - 102.0f);
                     float pillGap = 10.0f;
                     float rad = 16.0f * s.CornerRadiusScale;
 
@@ -4077,13 +4072,13 @@ namespace OpenPixel.UI
                         }
                     }
 
-                    // Bottom: 3-segment power mode pill + Keep Awake + Easy Snap + Per-App Volume Mixer buttons
-                    float pwrY = bodyTop + pillH + 12.0f;
+                    // Bottom: 3-segment power mode pill + Awake + Snap + Mixer (12px bottom breathing room)
+                    float pwrY = bodyTop + pillH + 10.0f;
                     string awakeTxt = FileMagicService.KeepAwakeShortLabel;
-                    float awakeBtnW = MeasureButtonWidth(r, state, awakeTxt, 10.2f, true, 24.0f, 68.0f, 92.0f);
-                    float mixerBtnW = MeasureButtonWidth(r, state, "Mixer", 10.2f, true, 24.0f, 62.0f, 88.0f);
-                    float snapBtnW = MeasureButtonWidth(r, state, "Snap", 10.2f, true, 24.0f, 58.0f, 84.0f);
-                    float pwrW = Math.Max(140.0f, bodyW - awakeBtnW - mixerBtnW - snapBtnW - 21.0f);
+                    float awakeBtnW = MeasureButtonWidth(r, state, awakeTxt, 10.0f, true, 20.0f, 64.0f, 88.0f);
+                    float mixerBtnW = MeasureButtonWidth(r, state, "Mixer", 10.0f, true, 20.0f, 58.0f, 82.0f);
+                    float snapBtnW = MeasureButtonWidth(r, state, "Snap", 10.0f, true, 20.0f, 54.0f, 78.0f);
+                    float pwrW = Math.Max(156.0f, bodyW - awakeBtnW - mixerBtnW - snapBtnW - 21.0f);
                     var pwrTrack = new RectangleF(bodyLeft, pwrY, pwrW, 34.0f);
                     r.FillRoundedRect(pwrTrack, 17, Color.FromArgb(22, 255, 255, 255));
                     string[] pwrModes = { "Battery", "Balanced", "Perf" };
@@ -4093,7 +4088,7 @@ namespace OpenPixel.UI
                         var segRect = new RectangleF(bodyLeft + 3.0f + p * segW, pwrY + 3.0f, segW, 28.0f);
                         bool pAct = (state.PowerModeIndex % 3) == p;
                         if (pAct) r.FillRoundedRect(segRect, 14, theme.Accent);
-                        r.DrawTextStr(pwrModes[p], segRect, 10.2f, true,
+                        r.DrawTextStr(pwrModes[p], segRect, 9.6f, true,
                             pAct ? ThemeSpec.AdaptiveInkForBackground(theme.Accent) : theme.TextMuted, hAlign: StringAlignment.Center);
                         int capP = p;
                         r.AddHitRegion($"c-pwr-{p}", segRect, () => WindowsSystemHooks.SetPowerMode(state, capP));
@@ -4609,66 +4604,115 @@ namespace OpenPixel.UI
 
                 case PanelId.Calls:
                 {
-                    // Live volume-reactive Calls panel with elapsed timer + active mic app underneath
-                    float micCx = bodyLeft + 68.0f;
-                    float micCy = bodyTop + 56.0f;
+                    // Single clean primary row: circular mute button + live dB waveform + input device name + Clean Mic toggle
+                    WindowsSystemHooks.RefreshAudioEndpoints(state);
+                    AudioEndpointInfo activeIn = state.AudioInputDevices.Find(d =>
+                        string.Equals(d.Id, state.ActiveAudioCaptureDeviceId, StringComparison.OrdinalIgnoreCase) || d.IsActive);
                     bool muted = state.GlobalMicMuted;
                     float micLevel = muted ? 0.0f : Math.Clamp(MathF.Pow(state.MicPeakSmoothed * 2.2f, 0.72f), 0.0f, 1.0f);
                     Color dimGreen = Color.FromArgb(255, 28, 108, 56);
                     Color brightGreen = Color.FromArgb(255, 118, 255, 156);
                     Color live = muted ? Color.FromArgb(255, 255, 69, 58) : LerpCol(dimGreen, brightGreen, micLevel);
 
+                    var primaryCard = new RectangleF(bodyLeft, bodyTop + 4.0f, bodyW, 78.0f);
+                    r.FillRoundedRect(primaryCard, 16.0f, Color.FromArgb(theme.IsLight ? 16 : 22, theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B));
+                    r.DrawRoundedRect(primaryCard, 16.0f, Color.FromArgb(28, theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B), 1.0f);
+
+                    float micCx = primaryCard.X + 38.0f;
+                    float micCy = primaryCard.Y + primaryCard.Height * 0.5f;
+                    var muteHit = new RectangleF(primaryCard.X + 8.0f, primaryCard.Y + 9.0f, 60.0f, 60.0f);
+                    float muteHov = EaseHover(state, "calls-mic", r.IsHovered(muteHit, state.PointerDipX, state.PointerDipY));
                     if (!muted)
                     {
-                        r.FillCircle(micCx, micCy, 42.0f + 7.0f * micLevel, Color.FromArgb((int)(18 + 54 * micLevel), live.R, live.G, live.B));
+                        r.FillCircle(micCx, micCy, 27.0f + 5.0f * micLevel, Color.FromArgb((int)(20 + 52 * micLevel), live.R, live.G, live.B));
                     }
-                    r.FillCircle(micCx, micCy, 39.0f, muted ? Color.FromArgb(52, 255, 69, 58) : Color.FromArgb((int)(28 + 46 * micLevel), live.R, live.G, live.B));
-                    r.DrawCircle(micCx, micCy, 39.0f, Color.FromArgb(muted ? 210 : (int)(110 + 135 * micLevel), live.R, live.G, live.B), 1.8f);
-                    r.DrawLucideIcon("mic", micCx, micCy, 26.0f, muted ? live : LerpCol(theme.TextPrimary, brightGreen, micLevel * 0.7f), 1.9f);
+                    r.FillCircle(micCx, micCy, 24.0f, muted
+                        ? Color.FromArgb((int)(56 + 24 * muteHov), 255, 69, 58)
+                        : Color.FromArgb((int)(30 + 44 * micLevel + 18 * muteHov), live.R, live.G, live.B));
+                    r.DrawCircle(micCx, micCy, 24.0f, Color.FromArgb(muted ? 215 : (int)(115 + 130 * micLevel), live.R, live.G, live.B), 1.6f);
+                    r.DrawLucideIcon(muted ? "mic-off" : "mic", micCx, micCy, 19.0f * GetPressScale(state, "calls-mic", muteHov),
+                        muted ? live : LerpCol(theme.TextPrimary, brightGreen, micLevel * 0.7f), 1.9f);
+                    r.AddHitRegion("calls-mic", muteHit, () => WindowsSystemHooks.ToggleGlobalMicMute(state));
 
-                    string micTimer = state.Sensors.MicCallStartMs > 0
-                        ? FormatTimeSec(Math.Max(0.0, (ConfigManager.GetTickMs() - state.Sensors.MicCallStartMs) / 1000.0))
-                        : "0:00";
-                    string micContext = muted
-                        ? "Mic muted"
-                        : (!string.IsNullOrWhiteSpace(state.Sensors.MicAppName) ? state.Sensors.MicAppName : (state.Sensors.MicActive ? "Voice call" : "Click to mute"));
-                    r.DrawTextStr(state.Sensors.MicActive || state.Sensors.MicCallStartMs > 0 ? micTimer : (muted ? "Muted" : "Hearing you"),
-                        new RectangleF(micCx - 64.0f, bodyTop + 102.0f, 128.0f, 20.0f), 13.0f, true, muted ? live : theme.TextPrimary, mono: state.Sensors.MicActive, hAlign: StringAlignment.Center);
-                    r.DrawTextStr(micContext, new RectangleF(micCx - 64.0f, bodyTop + 122.0f, 128.0f, 18.0f), 11.2f, false, theme.TextMuted, hAlign: StringAlignment.Center);
-                    r.AddHitRegion("calls-mic", new RectangleF(micCx - 44.0f, micCy - 44.0f, 88.0f, 88.0f), () => WindowsSystemHooks.ToggleGlobalMicMute(state));
-
-                    float rx = bodyLeft + 148.0f;
-                    float rw = bodyW - 148.0f;
-                    r.DrawTextStr(state.Sensors.MicActive ? $"Active in {micContext}" : "Ready for calls",
-                        new RectangleF(rx, bodyTop + 2.0f, rw, 24.0f), 14.5f, true, theme.TextPrimary);
-                    r.DrawTextStr("Live microphone level & audio device checks.",
-                        new RectangleF(rx, bodyTop + 26.0f, rw, 18.0f), 11.4f, false, theme.TextMuted);
-
-                    void DeviceRow(string id, float y, string icon, string label, float meter01, Action test)
+                    float cleanW = MeasureButtonWidth(r, state, "Clean Mic", 9.8f, true, 26.0f, 92.0f, 118.0f);
+                    var cleanBtn = new RectangleF(primaryCard.Right - cleanW - 12.0f, micCy - 16.0f, cleanW, 32.0f);
+                    float cleanHov = EaseHover(state, "calls-cleanmic", r.IsHovered(cleanBtn, state.PointerDipX, state.PointerDipY));
+                    bool cleanOn = s.CleanMicEnabled;
+                    r.FillRoundedRect(cleanBtn, 16.0f, cleanOn
+                        ? Color.FromArgb((int)(210 + 30 * cleanHov), 48, 209, 88)
+                        : Color.FromArgb((int)(24 + 20 * cleanHov), theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B));
+                    r.DrawTextStr("Clean Mic", cleanBtn, 9.8f, true,
+                        cleanOn ? Color.FromArgb(255, 8, 22, 12) : theme.TextPrimary, hAlign: StringAlignment.Center);
+                    r.AddHitRegion("calls-cleanmic", cleanBtn, () =>
                     {
-                        var row = new RectangleF(rx, bodyTop + y, rw, 34.0f);
-                        r.FillRoundedRect(row, 15.0f, Color.FromArgb(24, 255, 255, 255));
-                        if (meter01 > 0.02f)
-                        {
-                            float mw = Math.Max(8.0f, (row.Width - 62.0f) * meter01);
-                            r.FillRoundedRect(new RectangleF(row.X + 4.0f, row.Bottom - 4.5f, mw, 2.5f), 1.2f, live);
-                        }
-                        r.DrawLucideIcon(icon, row.X + 18.0f, row.Y + 17.0f, 14.5f, theme.TextMuted);
-                        r.DrawTextStr(label, new RectangleF(row.X + 34.0f, row.Y, rw - 98.0f, row.Height), 11.8f, false, theme.TextPrimary);
-                        var testBtn = new RectangleF(row.Right - 52.0f, row.Y + 5.0f, 46.0f, 24.0f);
-                        r.FillRoundedRect(testBtn, 12.0f, Color.FromArgb(28, 255, 255, 255));
-                        r.DrawTextStr("Test", testBtn, 11.0f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
-                        r.AddHitRegion(id + "-test", testBtn, test);
-                        r.AddHitRegion(id, new RectangleF(row.X, row.Y, rw - 56.0f, row.Height), test);
-                    }
-                    DeviceRow("calls-spk", 52.0f, "headphones", "Speakers (Default)", 0.0f, () => System.Media.SystemSounds.Asterisk.Play());
-                    DeviceRow("calls-mic-src", 92.0f, "mic", "Microphone (Live Level)", micLevel, () => System.Media.SystemSounds.Asterisk.Play());
+                        s.CleanMicEnabled = !s.CleanMicEnabled;
+                        ConfigManager.SaveAtomic(state);
+                        WindowsSystemHooks.RequestUiWake();
+                    });
 
-                    var camBtn = new RectangleF(rx, bodyTop + 134.0f, 134.0f, 30.0f);
-                    r.FillRoundedRect(camBtn, 15.0f, Color.FromArgb(28, 255, 255, 255));
-                    r.DrawLucideIcon("camera", camBtn.X + 18.0f, camBtn.Y + 15.0f, 14.5f, theme.TextPrimary);
-                    r.DrawTextStr("Check camera", new RectangleF(camBtn.X + 32.0f, camBtn.Y, 96.0f, camBtn.Height), 11.4f, true, theme.TextPrimary);
-                    r.AddHitRegion("calls-cam", camBtn, () => { try { Process.Start(new ProcessStartInfo("microsoft.windows.camera:") { UseShellExecute = true }); } catch { } });
+                    float midX = primaryCard.X + 76.0f;
+                    float midW = Math.Max(90.0f, cleanBtn.X - midX - 14.0f);
+                    string micName = activeIn != null && !string.IsNullOrWhiteSpace(activeIn.FriendlyName)
+                        ? activeIn.FriendlyName
+                        : (!string.IsNullOrWhiteSpace(state.Sensors.MicAppName) ? state.Sensors.MicAppName : "Default Microphone");
+                    string micSub = muted
+                        ? "Microphone muted · Click circle to unmute"
+                        : (state.Sensors.MicCallStartMs > 0
+                            ? $"Live · {FormatTimeSec(Math.Max(0.0, (ConfigManager.GetTickMs() - state.Sensors.MicCallStartMs) / 1000.0))}"
+                            : (state.Sensors.MicActive ? $"Active in {state.Sensors.MicAppName}" : "Ready · Live dB input"));
+                    var devHit = new RectangleF(midX, primaryCard.Y + 8.0f, midW, 38.0f);
+                    r.DrawTextStr(micName, new RectangleF(midX, primaryCard.Y + 10.0f, midW, 20.0f), 11.8f, true, theme.TextPrimary);
+                    r.DrawTextStr(micSub, new RectangleF(midX, primaryCard.Y + 28.0f, midW, 16.0f), 9.4f, false, muted ? live : theme.TextMuted);
+                    r.AddHitRegion("calls-pick-in", devHit, () =>
+                    {
+                        state.SelectPanel(PanelId.Controls);
+                        state.ShowControlsAudioInput = true;
+                        state.ShowControlsAudioOutput = false;
+                        WindowsSystemHooks.RefreshAudioEndpoints(state, force: true);
+                        WindowsSystemHooks.RequestUiWake();
+                    });
+
+                    // Live 18-bar dB waveform right beneath device name
+                    float waveY = primaryCard.Y + 50.0f;
+                    int barCount = 18;
+                    float barGap = 3.5f;
+                    float barW = Math.Max(3.0f, (midW - barGap * (barCount - 1)) / barCount);
+                    for (int b = 0; b < barCount; ++b)
+                    {
+                        float env = MathF.Sin((b + 0.5f) / barCount * MathF.PI);
+                        float pulse = 0.65f + 0.35f * MathF.Sin(timeSec * 14.0f + b * 0.9f);
+                        float bh = muted ? 3.0f : Math.Clamp(3.0f + 13.0f * micLevel * env * pulse, 3.0f, 16.0f);
+                        float bx = midX + b * (barW + barGap);
+                        Color barCol = bh > 4.2f ? live : Color.FromArgb(52, theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B);
+                        r.FillRoundedRect(new RectangleF(bx, waveY + (16.0f - bh) * 0.5f, barW, bh), barW * 0.5f, barCol);
+                    }
+
+                    // Bottom clean utility row (Switch Input / Test Speakers / Check Camera)
+                    float utilY = primaryCard.Bottom + 12.0f;
+                    float utilGap = 8.0f;
+                    float utilW = (bodyW - utilGap * 2.0f) / 3.0f;
+                    (string id, string icon, string lbl, Action act)[] utils =
+                    {
+                        ("calls-switch", "sliders-horizontal", "Switch Input", () =>
+                        {
+                            state.SelectPanel(PanelId.Controls);
+                            state.ShowControlsAudioInput = true;
+                            state.ShowControlsAudioOutput = false;
+                            WindowsSystemHooks.RefreshAudioEndpoints(state, force: true);
+                            WindowsSystemHooks.RequestUiWake();
+                        }),
+                        ("calls-spk", "headphones", "Test Audio", () => System.Media.SystemSounds.Asterisk.Play()),
+                        ("calls-cam", "camera", "Check Camera", () => { try { Process.Start(new ProcessStartInfo("microsoft.windows.camera:") { UseShellExecute = true }); } catch { } })
+                    };
+                    for (int u = 0; u < utils.Length; ++u)
+                    {
+                        var ub = new RectangleF(bodyLeft + u * (utilW + utilGap), utilY, utilW, 34.0f);
+                        float uHov = EaseHover(state, utils[u].id, r.IsHovered(ub, state.PointerDipX, state.PointerDipY));
+                        r.FillRoundedRect(ub, 12.0f, Color.FromArgb((int)(22 + 22 * uHov), theme.TextPrimary.R, theme.TextPrimary.G, theme.TextPrimary.B));
+                        r.DrawLucideIcon(utils[u].icon, ub.X + 18.0f, ub.Y + 17.0f, 14.0f, theme.TextPrimary);
+                        r.DrawTextStr(utils[u].lbl, new RectangleF(ub.X + 32.0f, ub.Y, utilW - 40.0f, ub.Height), 10.2f, true, theme.TextPrimary);
+                        r.AddHitRegion(utils[u].id, ub, utils[u].act);
+                    }
                     break;
                 }
                 case PanelId.Terminal:

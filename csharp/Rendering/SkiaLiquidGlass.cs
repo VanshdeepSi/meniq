@@ -727,17 +727,21 @@ half4 main(float2 fragCoord) {
         // surfaces reuse their last clean backdrop instead of capturing themselves.
         public static volatile bool FreezeBackdropCapture;
 
-        private static SKColor GetBackdropTint(SurfaceTheme theme) => theme switch
+        private static SKColor GetBackdropTint(SurfaceTheme theme, float blurRadiusPx = 20.0f)
         {
-            SurfaceTheme.LiquidGlass => new SKColor(14, 18, 28, 36),     // Crystal-clear glass (never muddy grey)
-            SurfaceTheme.CandyGlass => new SKColor(58, 22, 52, 64),
-            SurfaceTheme.Acrylic => new SKColor(22, 22, 28, 152),
-            SurfaceTheme.Rose => new SKColor(58, 23, 43, 196),
-            SurfaceTheme.Lavender => new SKColor(39, 29, 64, 196),
-            SurfaceTheme.Peach => new SKColor(58, 34, 28, 196),
-            SurfaceTheme.Sakura => new SKColor(44, 21, 34, 196),
-            _ => new SKColor(14, 18, 28, 36)
-        };
+            float blur01 = Math.Clamp(blurRadiusPx / 40.0f, 0.0f, 1.0f);
+            return theme switch
+            {
+                SurfaceTheme.LiquidGlass => new SKColor(8, 10, 15, (byte)MathF.Round(22 + 56 * blur01)),
+                SurfaceTheme.CandyGlass => new SKColor(42, 16, 48, (byte)MathF.Round(48 + 58 * blur01)),
+                SurfaceTheme.Acrylic => new SKColor(11, 14, 21, (byte)MathF.Round(86 + 76 * blur01)),
+                SurfaceTheme.Rose => new SKColor(58, 23, 43, 196),
+                SurfaceTheme.Lavender => new SKColor(39, 29, 64, 196),
+                SurfaceTheme.Peach => new SKColor(58, 34, 28, 196),
+                SurfaceTheme.Sakura => new SKColor(44, 21, 34, 196),
+                _ => new SKColor(8, 10, 15, (byte)MathF.Round(22 + 56 * blur01))
+            };
+        }
 
         private bool EnsureCaptureBuffer(IntPtr screenDc, int w, int h)
         {
@@ -1098,7 +1102,7 @@ half4 main(float2 fragCoord) {
 
             try
             {
-                float safeBlur = Math.Clamp(blurRadiusPx, 2.0f, 40.0f);
+                float safeBlur = Math.Clamp(blurRadiusPx, 0.0f, 40.0f);
                 // Half-res capture for large panels (like Settings) gives 4x faster Gaussian blur with identical frosted look
                 float scale = (screenRect.Width * screenRect.Height > 300000) ? 0.5f : 1.0f;
                 int capW = Math.Clamp((int)MathF.Round(screenRect.Width * scale), 16, 1280);
@@ -1192,35 +1196,36 @@ half4 main(float2 fragCoord) {
                         _outputBitmap = new Bitmap(capW, capH, PixelFormat.Format32bppPArgb);
                     }
 
-                    float sigma = Math.Clamp(safeBlur * 0.34f, 1.2f, 16.0f);
+                    float sigma = safeBlur <= 0.35f ? 0.0f : Math.Clamp(safeBlur * 0.45f, 0.3f, 20.0f);
                     BitmapData bd = _outputBitmap.LockBits(new Rectangle(0, 0, capW, capH), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
                     try
                     {
-                        // Fast native Rust 3-pass separable blur + premultiplied tint; automatically falls back to SkiaSharp if DLL absent
-                        if (bd.Stride != capW * 4 || !RustNativeBridge.TryGlassBlurAndTint(_capBits, bd.Scan0, capW, capH, sigma, tintOverlay))
+                        // Fast native Rust 3-pass separable blur + premultiplied tint; falls back to SkiaSharp when sigma <= 0.25 or DLL absent
+                        if (sigma <= 0.25f || bd.Stride != capW * 4 || !RustNativeBridge.TryGlassBlurAndTint(_capBits, bd.Scan0, capW, capH, sigma, tintOverlay))
                         {
                             var rawInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Opaque);
                             var outInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Premul);
                             using SKImage rawImg = SKImage.FromPixels(rawInfo, _capBits, capW * 4);
                             if (rawImg == null) return false;
 
-                            // Blur into a scratch surface first, then composite the snapshot
-                            // normally. Drawing an ImageFilter directly onto the output surface
-                            // makes Skia replace the opaque backdrop with the filter's
-                            // transparent output, which turned the Settings glass into a clear
-                            // tint with no blur at all.
-                            SKSurface blurSurf = EnsureBlurSurface(outInfo);
-                            if (blurSurf == null) return false;
-                            blurSurf.Canvas.Clear(SKColors.Transparent);
-                            _blurPaint.ImageFilter = GetOrCreateBlurFilter(sigma);
-                            _blurPaint.ColorFilter = null;
-                            blurSurf.Canvas.DrawImage(rawImg, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), _blurPaint);
-                            blurSurf.Flush();
-                            using SKImage blurred = blurSurf.Snapshot();
-
                             using SKSurface outSurf = SKSurface.Create(outInfo, bd.Scan0, bd.Stride);
                             outSurf.Canvas.Clear(SKColors.Black);
-                            outSurf.Canvas.DrawImage(blurred, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), _compositePaint);
+                            if (sigma > 0.25f)
+                            {
+                                SKSurface blurSurf = EnsureBlurSurface(outInfo);
+                                if (blurSurf == null) return false;
+                                blurSurf.Canvas.Clear(SKColors.Transparent);
+                                _blurPaint.ImageFilter = GetOrCreateBlurFilter(sigma);
+                                _blurPaint.ColorFilter = null;
+                                blurSurf.Canvas.DrawImage(rawImg, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), _blurPaint);
+                                blurSurf.Flush();
+                                using SKImage blurred = blurSurf.Snapshot();
+                                outSurf.Canvas.DrawImage(blurred, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), _compositePaint);
+                            }
+                            else
+                            {
+                                outSurf.Canvas.DrawImage(rawImg, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), _compositePaint);
+                            }
                             _tintPaint.Color = new SKColor(tintOverlay.R, tintOverlay.G, tintOverlay.B, tintOverlay.A);
                             outSurf.Canvas.DrawRect(0, 0, capW, capH, _tintPaint);
                             outSurf.Flush();
@@ -1431,11 +1436,13 @@ half4 main(float2 fragCoord) {
                         return false;
                     }
 
-                    float sigma = surfaceTheme == SurfaceTheme.Acrylic
-                        ? Math.Clamp(safeBlur * 0.38f, 1.5f, 16.0f)
-                        : (surfaceTheme == SurfaceTheme.CandyGlass
-                            ? Math.Clamp(safeBlur * 0.24f, 0.8f, 10.5f)
-                            : Math.Clamp(safeBlur * 0.20f, 0.6f, 9.0f));
+                    float sigma = safeBlur <= 0.35f
+                        ? 0.0f
+                        : (surfaceTheme == SurfaceTheme.Acrylic
+                            ? Math.Clamp(safeBlur * 0.65f, 0.4f, 26.0f)
+                            : (surfaceTheme == SurfaceTheme.CandyGlass
+                                ? Math.Clamp(safeBlur * 0.54f, 0.3f, 22.0f)
+                                : Math.Clamp(safeBlur * 0.48f, 0.25f, 20.0f)));
 
                     var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
                     SKImage blurImg = null;
@@ -1449,16 +1456,18 @@ half4 main(float2 fragCoord) {
                             _zoneBitmap = nextBmp;
                         }
 
-                        // Step 1: Simple, silky Gaussian blur with Clamp tile mode (NEVER turns black even at max 40px blur!)
-                        SKSurface blurSurf = EnsureBlurSurface(premulInfo);
-                        if (blurSurf != null)
+                        if (sigma > 0.2f)
                         {
-                            _blurPaint.ImageFilter = GetOrCreateBlurFilter(sigma);
-                            _blurPaint.ColorFilter = GetOrCreateSatFilter();
-                            blurSurf.Canvas.Clear(SKColors.Transparent);
-                            blurSurf.Canvas.DrawImage(rawImg, 0, 0, sampling, _blurPaint);
-                            blurSurf.Flush();
-                            blurImg = blurSurf.Snapshot();
+                            SKSurface blurSurf = EnsureBlurSurface(premulInfo);
+                            if (blurSurf != null)
+                            {
+                                _blurPaint.ImageFilter = GetOrCreateBlurFilter(sigma);
+                                _blurPaint.ColorFilter = GetOrCreateSatFilter();
+                                blurSurf.Canvas.Clear(SKColors.Transparent);
+                                blurSurf.Canvas.DrawImage(rawImg, 0, 0, sampling, _blurPaint);
+                                blurSurf.Flush();
+                                blurImg = blurSurf.Snapshot();
+                            }
                         }
 
                         BitmapData bd = _zoneBitmap.LockBits(new Rectangle(0, 0, capW, capH), ImageLockMode.ReadWrite, PixelFormat.Format32bppPArgb);
@@ -1467,16 +1476,17 @@ half4 main(float2 fragCoord) {
                             using SKSurface outSurf = SKSurface.Create(premulInfo, bd.Scan0, bd.Stride);
                             SKCanvas canvas = outSurf.Canvas;
 
-                            // Clean frosted Gaussian blur (no heavy distortion shader, ultra-low CPU/GPU, exact alignment)
                             if (blurImg != null)
                             {
                                 canvas.DrawImage(blurImg, 0, 0, sampling);
                             }
                             else
                             {
-                                canvas.DrawImage(rawImg, 0, 0, sampling);
+                                _compositePaint.ColorFilter = GetOrCreateSatFilter();
+                                canvas.DrawImage(rawImg, 0, 0, sampling, _compositePaint);
+                                _compositePaint.ColorFilter = null;
                             }
-                            _tintPaint.Color = GetBackdropTint(surfaceTheme);
+                            _tintPaint.Color = GetBackdropTint(surfaceTheme, safeBlur);
                             canvas.DrawRect(0, 0, capW, capH, _tintPaint);
 
                             outSurf.Flush();

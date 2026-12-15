@@ -308,19 +308,18 @@ namespace OpenPixel.UI
             var cardRect = new SKRect(1.0f, 1.0f, lw - 1.0f, lh - 1.0f);
             float radius = 12.0f;
 
-            // Hardware DWM Acrylic backing (0ms CPU readback, crisp live glass) or pre-baked obsidian gradient on battery
-            bool wantsHwGlass = !_state.Settings.DrawWithProcessor && !PowerAndDisplayProfile.IsBatteryLowPowerActive(_state) && theme.IsGlass;
-            bool drewGlass = wantsHwGlass;
+            bool wantsHwGlass = false;
+            bool drewGlass = false;
             if (wantsHwGlass)
             {
-                _fillPaint.Color = light ? new SKColor(242, 244, 248, 4) : new SKColor(11, 13, 20, 4);
+                _fillPaint.Color = light ? new SKColor(242, 244, 248, 4) : new SKColor(8, 10, 15, 4);
                 canvas.DrawRoundRect(cardRect, radius, radius, _fillPaint);
             }
             else
             {
                 _fillPaint.Color = light
-                    ? new SKColor(244, 246, 250, 242)
-                    : (_state.Settings.Theme == SurfaceTheme.CandyGlass ? new SKColor(34, 17, 37, 240) : new SKColor(15, 17, 24, 244));
+                    ? new SKColor(244, 246, 250, 244)
+                    : (_state.Settings.Theme == SurfaceTheme.CandyGlass ? new SKColor(34, 15, 38, 242) : new SKColor(10, 12, 18, 244));
                 canvas.DrawRoundRect(cardRect, radius, radius, _fillPaint);
             }
 

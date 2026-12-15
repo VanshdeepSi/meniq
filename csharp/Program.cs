@@ -1227,16 +1227,8 @@ namespace OpenPixel
 
         private bool WantsIslandHardwareDwmGlass()
         {
-            var s = _state.Settings;
-            if (s.DrawWithProcessor || _state.IsThemeBlending) return false;
-            if (s.Theme != SurfaceTheme.LiquidGlass && s.Theme != SurfaceTheme.CandyGlass && s.Theme != SurfaceTheme.Acrylic) return false;
-            if (PowerAndDisplayProfile.IsBatteryLowPowerActive(_state)) return false;
-            if (_state.IsFullscreenGameActive && !_state.IslandOpen && !s.GameStripShowBackground) return false;
-            // Music tab & album-tinted resting pill paint their own opaque album gradient backdrop
-            if (s.CardBackground == CardBackgroundMode.AlbumColours && _state.Media.HasSession &&
-                (!_state.IslandOpen || _state.ShownPanel == PanelId.Music))
-                return false;
-            return true;
+            // Optical Liquid Glass uses our blur-slider-driven obsidian Skia engine (zero DWM milky glare).
+            return false;
         }
 
         private uint GetIslandDwmTint(bool collapsedShape)
