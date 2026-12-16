@@ -1809,6 +1809,8 @@ namespace OpenPixel.Services
                 case "paste": SendCtrlKey(0x56); break;
                 case "ctrl_z":
                 case "undo": SendCtrlKey(0x5A); break;
+                case "ctrl_y":
+                case "redo": SendCtrlKey(0x59); break;
                 case "ctrl_a": SendCtrlKey(0x41); break;
             }
         }
