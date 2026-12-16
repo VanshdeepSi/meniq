@@ -103,6 +103,7 @@ namespace OpenPixel.UI
         private float _bgCacheScale = -1.0f;
         private long _bgCacheMs = 0;
         private long _bgCacheSceneEpoch = -1;
+        private long _bgCacheWallpaperGen = -1;
         private long _lastPreviewAnimMs = 0;
 
         // Animated state
@@ -469,12 +470,29 @@ namespace OpenPixel.UI
             if (needRepaint) RequestRender();
         }
 
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            if (!Visible) return;
+            WallpaperSyncService.RequestFreshCheckIfStale();
+            _bgCacheBounds = Rectangle.Empty;
+            _bgCacheSceneEpoch = -1;
+            _bgCacheWallpaperGen = -1;
+            RequestRender();
+        }
+
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
             if (!Visible) _searchFocused = false;
             if (Visible)
             {
+                WallpaperSyncService.RequestFreshCheckIfStale();
+                _bgCacheBitmap?.Dispose();
+                _bgCacheBitmap = null;
+                _bgCacheBounds = Rectangle.Empty;
+                _bgCacheSceneEpoch = -1;
+                _bgCacheWallpaperGen = -1;
                 _lastAnimMs = 0;
                 _animTimer.Start();
                 RenderNow();
@@ -1009,10 +1027,12 @@ namespace OpenPixel.UI
                     long bgNow = Environment.TickCount64;
                     bool interactingOrDragging = activelyScrolling || (Control.MouseButtons & MouseButtons.Left) != 0;
                     long curSceneEpoch = SkiaLiquidGlass.SceneEpoch;
+                    long curWpGen = OpenPixel.Services.WallpaperSyncService.CurrentGeneration;
                     bool bgCacheValid = _bgCacheBitmap != null &&
                                         _bgCacheBitmap.Width == Width &&
                                         _bgCacheBitmap.Height == Height &&
                                         (_draggingTitlebar || animatingWindow || (_bgCacheBounds == Bounds && _bgCacheSceneEpoch == curSceneEpoch)) &&
+                                        _bgCacheWallpaperGen == curWpGen &&
                                         _bgCacheTheme == s.Theme &&
                                         MathF.Abs(_bgCacheBlur - effectiveBlur) < 0.25f &&
                                         MathF.Abs(_bgCacheScale - _uiScale) < 0.001f &&
@@ -1087,6 +1107,7 @@ namespace OpenPixel.UI
                                 _bgCacheScale = _uiScale;
                                 _bgCacheMs = bgNow;
                                 _bgCacheSceneEpoch = curSceneEpoch;
+                                _bgCacheWallpaperGen = curWpGen;
                             }
                         }
                     }

@@ -604,15 +604,18 @@ namespace OpenPixel.UI
             {
                 if (remote == IntPtr.Zero) return icons;
 
-                IntPtr himl = SendMessageW(toolbar, TB_GETIMAGELIST, IntPtr.Zero, IntPtr.Zero);
+                IntPtr himl = IntPtr.Zero;
+                SendMessageTimeoutW(toolbar, (uint)TB_GETIMAGELIST, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 30, out himl);
                 if (himl == IntPtr.Zero) return icons;
 
-                int count = SendMessageW(toolbar, TB_BUTTONCOUNT, IntPtr.Zero, IntPtr.Zero).ToInt32();
-                count = Math.Min(count, 24);
+                IntPtr countRes = IntPtr.Zero;
+                SendMessageTimeoutW(toolbar, (uint)TB_BUTTONCOUNT, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 30, out countRes);
+                int count = Math.Min(countRes.ToInt32(), 24);
 
                 for (int i = 0; i < count && icons.Count < 8; ++i)
                 {
-                    if (SendMessageW(toolbar, TB_GETBUTTON, new IntPtr(i), remote) == IntPtr.Zero) continue;
+                    if (SendMessageTimeoutW(toolbar, (uint)TB_GETBUTTON, new IntPtr(i), remote, SMTO_ABORTIFHUNG, 30, out IntPtr btnRes) == IntPtr.Zero || btnRes == IntPtr.Zero)
+                        continue;
                     if (!ReadProcessMemory(process, remote, out TBBUTTON button, new UIntPtr((uint)Marshal.SizeOf<TBBUTTON>()), out _)) continue;
                     if ((button.fsState & TBSTATE_HIDDEN) != 0) continue;
                     if ((button.fsStyle & BTNS_SEP) != 0) continue;

@@ -435,8 +435,8 @@ namespace OpenPixel.UI
                     DiagLogger.ReportNotchBackdrop(drewGlass, r.BackdropAlphaSample);
                     if (drewGlass && !collapsedShape)
                     {
-                        int minScrim = state.IslandOpen ? 20 : 12;
-                        int maxScrim = state.IslandOpen ? 98 : 78;
+                        int minScrim = state.IslandOpen ? 16 : 0;
+                        int maxScrim = state.IslandOpen ? 74 : 42;
                         r.ApplyAdaptiveGlassLegibilityScrim(
                             new RectangleF(left - 20, top - 20, width + 40, height + 40),
                             1.0f, s.Theme, minScrim, maxScrim);
@@ -447,10 +447,10 @@ namespace OpenPixel.UI
                                           s.Theme == SurfaceTheme.Peach || s.Theme == SurfaceTheme.Sakura;
                         Color idleTint = s.Theme switch
                         {
-                            SurfaceTheme.CandyGlass => Color.FromArgb(48, 218, 92, 170),
-                            SurfaceTheme.Acrylic    => Color.FromArgb(98, 10, 12, 18),
-                            _ when isSoftTint       => Color.FromArgb(62, theme.Fill.R, theme.Fill.G, theme.Fill.B),
-                            _                       => theme.IsLight ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(72, 8, 10, 15)
+                            SurfaceTheme.CandyGlass => Color.FromArgb(24, 218, 92, 170),
+                            SurfaceTheme.Acrylic    => Color.FromArgb(22, 10, 12, 18),
+                            _ when isSoftTint       => Color.FromArgb(26, theme.Fill.R, theme.Fill.G, theme.Fill.B),
+                            _                       => theme.IsLight ? Color.FromArgb(14, 255, 255, 255) : Color.FromArgb(12, 8, 10, 15)
                         };
                         r.FillRoundedRect(new RectangleF(left - 20, top - 20, width + 40, height + 40), 1.0f, idleTint);
                     }

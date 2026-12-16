@@ -39,21 +39,18 @@ half4 main(float2 fragCoord) {
     float edgeY = abs(centered.y);
     float rim = max(edgeX, edgeY);
 
-    // Smooth curved-glass lens refraction concentrated along the rounded perimeter bezel
-    // (wraps underlying wallpaper curves inward along the rim just like optical glass)
+    // Gentle optical edge lens refraction (2.0px-4.2px max displacement so bright text never smears)
     float isAcrylic = step(1.5, u_mode);
     float isCandy = step(0.5, u_mode) * (1.0 - isAcrylic);
-    float distortStrength = isAcrylic > 0.5 ? 0.012 : 0.044;
-    float bend = pow(clamp(rim, 0.0, 1.0), 3.2) * distortStrength;
+    float maxRefractPx = isAcrylic > 0.5 ? 2.0 : 4.2;
+    float refractPx = pow(clamp(rim, 0.0, 1.0), 3.0) * maxRefractPx;
     float2 dir = centered / max(length(centered), 0.001);
-    float2 refracted = fragCoord - dir * (bend * min(u_res.x, u_res.y));
-    refracted = clamp(refracted, float2(0.5), u_res - float2(0.5));
+    float2 refracted = clamp(fragCoord - dir * refractPx, float2(0.5), u_res - float2(0.5));
 
-    // Subtle prismatic warm/cool edge dispersion along the curved bezel
+    // Delicate chromatic edge dispersion
     half3 rgb;
     if (isAcrylic < 0.5) {
-        float ca = bend * 3.4;
-        float2 shift = dir * ca;
+        float2 shift = dir * (refractPx * 0.25);
         half r = u_blur.eval(clamp(refracted + shift, float2(0.5), u_res - float2(0.5))).r;
         half g = u_blur.eval(refracted).g;
         half b = u_blur.eval(clamp(refracted - shift, float2(0.5), u_res - float2(0.5))).b;
@@ -62,26 +59,26 @@ half4 main(float2 fragCoord) {
         rgb = u_blur.eval(refracted).rgb;
     }
 
-    // Adaptive specular sheen driven by actual backdrop luminance:
-    // stays true deep black over black wallpapers (zero grey wash), while catching
-    // crisp optical light over colored/lit windows and wallpaper curves.
+    // Soft highlight knee + clamp (<= 0.82) so bright white IDE/browser chrome never blows out white
+    rgb = rgb / (half3(1.0) + max(rgb - half3(0.48), half3(0.0)) * half3(0.85));
+    rgb = min(rgb, half3(0.82));
+
     float lum = dot(rgb, half3(0.2126, 0.7152, 0.0722));
-    float lumBoost = clamp(lum * 2.2 + 0.12, 0.12, 1.0);
-    float topSheen = smoothstep(0.32, 0.0, uv.y) * 0.032 * lumBoost * u_sheen;
-    float edgeSpec = smoothstep(0.91, 1.0, rim) * 0.14 * lumBoost * u_sheen;
+    float lumBoost = clamp(lum * 1.8 + 0.10, 0.10, 0.90);
+    float topSheen = smoothstep(0.28, 0.0, uv.y) * 0.022 * lumBoost * u_sheen;
+    float edgeSpec = smoothstep(0.95, 1.0, rim) * 0.032 * lumBoost * u_sheen;
     half3 spec = half3(topSheen + edgeSpec);
 
     half3 outCol;
     if (isAcrylic > 0.5) {
-        outCol = rgb * half(0.66) + half3(0.02, 0.022, 0.028) * half(lumBoost) + spec * half(0.45);
+        outCol = rgb * half(0.68) + half3(0.02, 0.024, 0.030) * half(lumBoost) + spec * half(0.45);
     } else if (isCandy > 0.5) {
-        outCol = rgb * half3(1.02, 0.86, 0.96) + half3(0.06, 0.015, 0.048) + spec * half3(1.0, 0.82, 0.94);
+        outCol = rgb * half3(0.96, 0.84, 0.94) + half3(0.05, 0.015, 0.042) + spec * half3(0.9, 0.78, 0.90);
     } else {
-        // Pure deep optical glass: true backdrop color + refracted rim, zero grey floor
-        outCol = rgb * half(0.95) + half3(0.002, 0.002, 0.003) + spec;
+        outCol = rgb * half(0.90) + half3(0.008, 0.010, 0.014) + spec;
     }
 
-    return half4(clamp(outCol, half3(0.0), half3(1.0)), half(1.0));
+    return half4(clamp(outCol, half3(0.0), half3(0.90)), half(1.0));
 }
 ";
         private static readonly object EffectSync = new();
@@ -232,14 +229,14 @@ half4 main(float2 fragCoord) {
             float blur01 = Math.Clamp(blurRadiusPx / 40.0f, 0.0f, 1.0f);
             return theme switch
             {
-                SurfaceTheme.LiquidGlass => new SKColor(12, 16, 24, (byte)MathF.Round(55 + 40 * blur01)),
-                SurfaceTheme.CandyGlass => new SKColor(48, 16, 52, (byte)MathF.Round(55 + 40 * blur01)),
-                SurfaceTheme.Acrylic => new SKColor(14, 17, 24, (byte)MathF.Round(115 + 40 * blur01)),
-                SurfaceTheme.Rose => new SKColor(58, 23, 43, (byte)MathF.Round(45 + 55 * blur01)),
-                SurfaceTheme.Lavender => new SKColor(39, 29, 64, (byte)MathF.Round(45 + 55 * blur01)),
-                SurfaceTheme.Peach => new SKColor(58, 34, 28, (byte)MathF.Round(45 + 55 * blur01)),
-                SurfaceTheme.Sakura => new SKColor(44, 21, 34, (byte)MathF.Round(45 + 55 * blur01)),
-                _ => new SKColor(12, 16, 24, (byte)MathF.Round(55 + 40 * blur01))
+                SurfaceTheme.LiquidGlass => new SKColor(12, 16, 24, (byte)MathF.Round(72 + 38 * blur01)),
+                SurfaceTheme.CandyGlass => new SKColor(48, 16, 52, (byte)MathF.Round(58 + 42 * blur01)),
+                SurfaceTheme.Acrylic => new SKColor(14, 17, 24, (byte)MathF.Round(125 + 30 * blur01)),
+                SurfaceTheme.Rose => new SKColor(58, 23, 43, (byte)MathF.Round(55 + 45 * blur01)),
+                SurfaceTheme.Lavender => new SKColor(39, 29, 64, (byte)MathF.Round(55 + 45 * blur01)),
+                SurfaceTheme.Peach => new SKColor(58, 34, 28, (byte)MathF.Round(55 + 45 * blur01)),
+                SurfaceTheme.Sakura => new SKColor(44, 21, 34, (byte)MathF.Round(55 + 45 * blur01)),
+                _ => new SKColor(12, 16, 24, (byte)MathF.Round(72 + 38 * blur01))
             };
         }
 
@@ -774,7 +771,8 @@ half4 main(float2 fragCoord) {
                 // briefly while scrolling in Settings so blur adjustments reflect live.
                 int curBackdropVer = Volatile.Read(ref _asyncBackdropVersion);
                 long curSceneEpoch = SceneEpoch;
-                bool sceneChanged = curSceneEpoch != _renderedSceneEpoch;
+                long curWpGen = WallpaperSyncService.CurrentGeneration;
+                bool sceneChanged = curSceneEpoch != _renderedSceneEpoch || curWpGen != _lastWallpaperGen;
                 bool moved = screenRect != _lastScreenRect;
                 long reuseMs = 1200;
                 if (!moved &&
@@ -807,6 +805,7 @@ half4 main(float2 fragCoord) {
                 bool cacheHit = (hash == _lastHash &&
                                  capW == _lastW &&
                                  capH == _lastH &&
+                                 curWpGen == _lastWallpaperGen &&
                                  MathF.Abs(safeBlur - _lastBlur) < 0.4f &&
                                  tintKey == _lastTintKey &&
                                  _lastRadius < 0.0f &&
@@ -823,6 +822,7 @@ half4 main(float2 fragCoord) {
                     _lastTintKey = tintKey;
                     _lastRecomputeMs = now;
                     _renderedSceneEpoch = curSceneEpoch;
+                    _lastWallpaperGen = curWpGen;
 
                     if (_outputBitmap == null || _outputBitmap.Width != capW || _outputBitmap.Height != capH)
                     {
@@ -830,7 +830,7 @@ half4 main(float2 fragCoord) {
                         _outputBitmap = new Bitmap(capW, capH, PixelFormat.Format32bppPArgb);
                     }
 
-                    float sigma = Math.Clamp(0.5f + (safeBlur / 40.0f) * 31.5f, 0.5f, 32.0f);
+                    float sigma = safeBlur <= 0.25f ? 0.0f : Math.Clamp((safeBlur / 40.0f) * 32.0f, 0.4f, 32.0f);
                     BitmapData bd = _outputBitmap.LockBits(new Rectangle(0, 0, capW, capH), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
                     try
                     {
@@ -959,8 +959,9 @@ half4 main(float2 fragCoord) {
                 // full-zone backdrop during hover-on / hover-off / spring motion!
                 int curBackdropVer = Volatile.Read(ref _asyncBackdropVersion);
                 long curSceneEpoch = SceneEpoch;
-                bool sceneChanged = curSceneEpoch != _renderedSceneEpoch;
-                bool animatingSkipRecapture = reuseWithoutCaptureMs >= 400.0f && zoneCovers;
+                long curWpGen = WallpaperSyncService.CurrentGeneration;
+                bool sceneChanged = curSceneEpoch != _renderedSceneEpoch || curWpGen != _lastWallpaperGen;
+                bool animatingSkipRecapture = !sceneChanged && reuseWithoutCaptureMs >= 400.0f && zoneCovers;
                 if (zoneCovers &&
                     (animatingSkipRecapture ||
                      (!sceneChanged &&
@@ -1025,6 +1026,7 @@ half4 main(float2 fragCoord) {
 
                 bool cacheHit = (hash == _lastHash &&
                                  targetZone == _zoneRect &&
+                                 curWpGen == _lastWallpaperGen &&
                                  MathF.Abs(safeBlur - _lastBlur) < 0.4f &&
                                  MathF.Abs(cornerSheen - _lastSheen) < 0.01f &&
                                  surfaceTheme == _lastTheme &&
@@ -1048,6 +1050,7 @@ half4 main(float2 fragCoord) {
                     _lastTintKey = 0;
                     _lastRecomputeMs = now;
                     _renderedSceneEpoch = curSceneEpoch;
+                    _lastWallpaperGen = curWpGen;
 
                     var rawInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Opaque);
                     var premulInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Premul);
@@ -1058,7 +1061,7 @@ half4 main(float2 fragCoord) {
                         return false;
                     }
 
-                    float sigma = Math.Clamp(0.5f + (safeBlur / 40.0f) * 31.5f, 0.5f, 32.0f);
+                    float sigma = safeBlur <= 0.25f ? 0.0f : Math.Clamp((safeBlur / 40.0f) * 32.0f, 0.4f, 32.0f);
 
                     var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
                     SKImage blurImg = null;

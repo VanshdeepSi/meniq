@@ -1408,10 +1408,16 @@ namespace OpenPixel.UI
 
         private IntPtr _formHwnd = IntPtr.Zero;
         private int _monLeftCache, _monRightCache = 1920, _monBottomCache = 1080;
+        private const int WM_APP_TASKBAR_OVERLAP_READY = 0x8000 + 20;
         private volatile bool _tbIsFullscreen;
+        private volatile bool _bgSmartOverlap;
+        private int _bgOverlapInFlight;
+        private int _bgOverlapDirty;
+        private bool _parkedHidden;
         private bool _lastHideMode;
         private IntPtr _lastFullscreenHwnd = IntPtr.Zero;
         private long _lastLocEventMs;
+        private long _lastWinEventSceneMs;
         private bool _edgeRevealed;
         private long _edgeDwellStartMs;
         private long _edgeLeaveStartMs;
@@ -1500,13 +1506,14 @@ namespace OpenPixel.UI
                     if (eventType == 0x800B) // EVENT_OBJECT_LOCATIONCHANGE (filtered strictly to top-level app windows)
                     {
                         long now = Environment.TickCount64;
-                        if (now - _lastLocEventMs < 60) return;
+                        if (now - _lastLocEventMs < 75) return;
                         IntPtr root = GetAncestor(hwnd, 2 /* GA_ROOT */);
                         if (root != hwnd) return;
                         if (hwnd != _lastFullscreenHwnd && !IsWindowVisible(hwnd)) return;
                         _lastLocEventMs = now;
-                        if (hwnd == Win32Layered.GetForegroundWindow())
+                        if (hwnd == Win32Layered.GetForegroundWindow() && (now - _lastWinEventSceneMs) >= 140)
                         {
+                            _lastWinEventSceneMs = now;
                             SkiaLiquidGlass.NotifySceneChanged();
                             _backdropCache.Invalidate();
                             IslandMainForm.ActiveInstance?.RequestGlassRefresh();
@@ -1518,8 +1525,13 @@ namespace OpenPixel.UI
                     if (eventType == 0x8001 || eventType == 0x8003) // DESTROY / HIDE
                     {
                         if (GetAncestor(hwnd, 2 /* GA_ROOT */) != hwnd) return;
-                        SkiaLiquidGlass.NotifySceneChanged();
-                        _backdropCache.Invalidate();
+                        long now = Environment.TickCount64;
+                        if (now - _lastWinEventSceneMs >= 120)
+                        {
+                            _lastWinEventSceneMs = now;
+                            SkiaLiquidGlass.NotifySceneChanged();
+                            _backdropCache.Invalidate();
+                        }
                         TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: eventType == 0x8001);
                         RequestReconcileState();
                         return;
@@ -1531,8 +1543,13 @@ namespace OpenPixel.UI
                         if (GetAncestor(hwnd, 2 /* GA_ROOT */) != hwnd) return;
                         long ex = Win32Layered.GetWindowLongPtr(hwnd, -20).ToInt64();
                         if ((ex & 0x08000080L) != 0) return; // skip tool windows & no-activate overlays
-                        SkiaLiquidGlass.NotifySceneChanged();
-                        _backdropCache.Invalidate();
+                        long now = Environment.TickCount64;
+                        if (now - _lastWinEventSceneMs >= 120)
+                        {
+                            _lastWinEventSceneMs = now;
+                            SkiaLiquidGlass.NotifySceneChanged();
+                            _backdropCache.Invalidate();
+                        }
                         TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: false);
                         RequestReconcileState();
                         return;
@@ -1575,8 +1592,13 @@ namespace OpenPixel.UI
                         catch { }
                     }
 
-                    SkiaLiquidGlass.NotifySceneChanged();
-                    _backdropCache.Invalidate();
+                    long evNow = Environment.TickCount64;
+                    if (evNow - _lastWinEventSceneMs >= 120)
+                    {
+                        _lastWinEventSceneMs = evNow;
+                        SkiaLiquidGlass.NotifySceneChanged();
+                        _backdropCache.Invalidate();
+                    }
                     TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: false);
                     RequestReconcileState();
                 };
@@ -1811,38 +1833,37 @@ namespace OpenPixel.UI
 
             if ((contentMoved || _paintPending) && Stopwatch.GetElapsedTime(_lastPaintTicks, nowTicks).TotalMilliseconds >= 7.0)
             {
+                _parkedHidden = false;
                 RenderNow();
             }
             else if (slideMoved)
             {
-                if (!_hasRenderedFrame)
+                if (!_hasRenderedFrame || _parkedHidden)
                 {
+                    _parkedHidden = false;
                     RenderNow();
                 }
-                else if (_hideSlide01 >= 0.995f && _hideSlideTarget >= 0.995f)
+                else if (_hideSlide01 >= 0.985f && _hideSlideTarget >= 0.985f)
                 {
-                    _hoverPopup?.HidePopup();
-                    _dwmBacking.HideBacking();
-                    Rectangle mon = TargetMonitor().Bounds;
-                    int ny = mon.Bottom + 4;
-                    if (_lastWinY != ny)
-                    {
-                        _lastWinY = ny;
-                        if (!Visible) Show();
-                        Win32Layered.SetWindowPos(Handle, IntPtr.Zero, _lastWinX, ny, 0, 0,
-                            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOREDRAW);
-                    }
+                    ParkTaskbarOffscreenZero(TargetMonitor().Bounds);
                 }
                 else
                 {
                     Rectangle mon = TargetMonitor().Bounds;
-                    int slideOffset = (int)MathF.Round(_hideSlide01 * (_surfH + 2));
+                    int slideOffset = (int)MathF.Round(_hideSlide01 * (_surfH + 6));
                     int ny = mon.Bottom - _surfH - BottomMargin + slideOffset;
                     _lastWinY = ny;
                     bool wasVis = Visible;
                     if (!wasVis) Show();
-                    Win32Layered.SetWindowPos(Handle, wasVis ? IntPtr.Zero : HWND_TOPMOST, _lastWinX, ny, 0, 0,
-                        SWP_NOSIZE | SWP_NOACTIVATE | (wasVis ? SWP_NOZORDER : 0) | SWP_NOREDRAW);
+                    if (_memDc != IntPtr.Zero && _surfW > 4 && _surfH > 4)
+                    {
+                        PresentDockSurface(_lastWinX, ny, _surfW, _surfH);
+                    }
+                    else
+                    {
+                        Win32Layered.SetWindowPos(Handle, wasVis ? IntPtr.Zero : HWND_TOPMOST, _lastWinX, ny, 0, 0,
+                            SWP_NOSIZE | SWP_NOACTIVATE | (wasVis ? SWP_NOZORDER : 0) | SWP_NOREDRAW);
+                    }
                     _dwmBacking.SyncPositionOnly(Handle, _lastWinX + _backingOffX, ny + _backingOffY);
                 }
             }
@@ -1861,6 +1882,12 @@ namespace OpenPixel.UI
                 Interlocked.Exchange(ref _tbVsyncQueued, 0);
                 if (!IsDisposed && _tbVsyncWake.IsSet)
                     StepTaskbarAnimations();
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            if (m.Msg == WM_APP_TASKBAR_OVERLAP_READY)
+            {
+                if (!IsDisposed) ReconcileVisibilityState(fromEvent: false, skipBgKick: true);
                 m.Result = IntPtr.Zero;
                 return;
             }
@@ -2121,11 +2148,47 @@ namespace OpenPixel.UI
             ReconcileVisibilityState(fromEvent: true);
         }
 
-        internal void ReconcileVisibilityState(bool fromEvent)
+        private void QueueBackgroundOverlapScan(Rectangle monBounds, Rectangle workArea)
+        {
+            Volatile.Write(ref _bgOverlapDirty, 1);
+            if (Interlocked.CompareExchange(ref _bgOverlapInFlight, 1, 0) != 0)
+                return;
+
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    while (Interlocked.Exchange(ref _bgOverlapDirty, 0) == 1 && !IsDisposed)
+                    {
+                        bool overlap = WindowsSystemHooks.IsScreenCoveredByAppWindows(workArea) ||
+                                       DoesAnyWindowOverlapDockZone(monBounds);
+                        _bgSmartOverlap = overlap;
+                    }
+                }
+                catch { }
+                finally
+                {
+                    Volatile.Write(ref _bgOverlapInFlight, 0);
+                    if (Volatile.Read(ref _bgOverlapDirty) == 1 && !IsDisposed)
+                    {
+                        QueueBackgroundOverlapScan(monBounds, workArea);
+                    }
+                    else
+                    {
+                        IntPtr hwnd = Volatile.Read(ref _formHwnd);
+                        if (hwnd != IntPtr.Zero && !IsDisposed)
+                            PostMessageW(hwnd, WM_APP_TASKBAR_OVERLAP_READY, IntPtr.Zero, IntPtr.Zero);
+                    }
+                }
+            });
+        }
+
+        internal void ReconcileVisibilityState(bool fromEvent, bool skipBgKick = false)
         {
             if (IsDisposed) return;
 
-            Rectangle mon = TargetMonitor().Bounds;
+            Screen monScreen = Screen.FromRectangle(TargetMonitor().Bounds);
+            Rectangle mon = monScreen.Bounds;
             bool wasFs = _tbIsFullscreen;
             bool isFs = EvaluateLiveFullscreenState(mon);
             _tbIsFullscreen = isFs;
@@ -2146,8 +2209,10 @@ namespace OpenPixel.UI
             }
 
             TaskbarAutoHideMode autoMode = GetEffectiveAutoHideMode();
+            if (!isFs && autoMode == TaskbarAutoHideMode.SmartIntellihide && !skipBgKick)
+                QueueBackgroundOverlapScan(mon, monScreen.WorkingArea);
             bool smartOverlap = !isFs && autoMode == TaskbarAutoHideMode.SmartIntellihide &&
-                                (IsForegroundMaximized() || DoesAnyWindowOverlapDockZone(mon));
+                                (IsForegroundMaximized() || _bgSmartOverlap);
             bool alwaysHide = !isFs && autoMode == TaskbarAutoHideMode.AlwaysAutoHide;
             bool hideMode = isFs || alwaysHide || smartOverlap;
             bool modeChanged = hideMode != _lastHideMode;
@@ -2325,7 +2390,6 @@ namespace OpenPixel.UI
         private bool IsForegroundMaximized()
         {
             Screen mon = Screen.FromRectangle(TargetMonitor().Bounds);
-            if (WindowsSystemHooks.IsScreenCoveredByAppWindows(mon.WorkingArea)) return true;
 
             IntPtr fg = Win32Layered.GetForegroundWindow();
             if (fg == IntPtr.Zero || IsOwnTaskbarWindow(fg) || !IsWindowVisible(fg) || WindowsSystemHooks.IsCloaked(fg)) return false;
@@ -2422,9 +2486,41 @@ namespace OpenPixel.UI
             _hasRenderedFrame = false;
         }
 
+        private void ParkTaskbarOffscreenZero(Rectangle mon)
+        {
+            _hoverPopup?.HidePopup();
+            _dwmBacking.HideBacking();
+            if (Handle == IntPtr.Zero || !Win32Layered.IsWindow(Handle) || _memDc == IntPtr.Zero) return;
+            int offX = mon.Left;
+            int offY = mon.Bottom + 32;
+            if (_parkedHidden && _lastWinX == offX && _lastWinY == offY) return;
+            IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
+            if (screenDc != IntPtr.Zero)
+            {
+                try
+                {
+                    var size = new Win32Layered.SIZE { cx = 1, cy = 1 };
+                    var srcPt = new Win32Layered.POINT { x = 0, y = 0 };
+                    var dstPt = new Win32Layered.POINT { x = offX, y = offY };
+                    var blend = new Win32Layered.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 0, AlphaFormat = 1 };
+                    Win32Layered.UpdateLayeredWindow(Handle, screenDc, ref dstPt, ref size, _memDc, ref srcPt, 0, ref blend, 2);
+                }
+                finally
+                {
+                    Win32Layered.ReleaseDC(IntPtr.Zero, screenDc);
+                }
+            }
+            _lastWinX = offX;
+            _lastWinY = offY;
+            _parkedHidden = true;
+        }
+
         private void PresentDockSurface(int x, int y, int w, int h)
         {
             if (Handle == IntPtr.Zero || !Win32Layered.IsWindow(Handle) || _memDc == IntPtr.Zero) return;
+            byte slideAlpha = _hideSlide01 <= 0.01f
+                ? (byte)254
+                : (byte)Math.Clamp((int)MathF.Round(254.0f * (1.0f - MathF.Pow(_hideSlide01, 2.2f))), 0, 254);
             IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
             if (screenDc == IntPtr.Zero) return;
             try
@@ -2432,9 +2528,10 @@ namespace OpenPixel.UI
                 var size = new Win32Layered.SIZE { cx = w, cy = h };
                 var srcPt = new Win32Layered.POINT { x = 0, y = 0 };
                 var dstPt = new Win32Layered.POINT { x = x, y = y };
-                var blend = new Win32Layered.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 254, AlphaFormat = 1 };
+                var blend = new Win32Layered.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = slideAlpha, AlphaFormat = 1 };
                 Win32Layered.UpdateLayeredWindow(Handle, screenDc, ref dstPt, ref size, _memDc, ref srcPt, 0, ref blend, 2);
                 _hasRenderedFrame = true;
+                _parkedHidden = false;
             }
             finally
             {
@@ -2651,20 +2748,12 @@ namespace OpenPixel.UI
                 _lastPaintTicks = Stopwatch.GetTimestamp();
                 _paintPending = false;
 
-                if (_hideSlide01 >= 0.995f && _hideSlideTarget >= 0.995f)
+                if (_hideSlide01 >= 0.985f && _hideSlideTarget >= 0.985f)
                 {
-                    _hoverPopup?.HidePopup();
-                    _dwmBacking.HideBacking();
-                    Rectangle monOff = TargetMonitor().Bounds;
-                    int offY = monOff.Bottom + 4;
-                    if (_lastWinY != offY)
-                    {
-                        _lastWinY = offY;
-                        Win32Layered.SetWindowPos(Handle, IntPtr.Zero, _lastWinX, offY, 0, 0,
-                            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOREDRAW);
-                    }
+                    ParkTaskbarOffscreenZero(TargetMonitor().Bounds);
                     return;
                 }
+                _parkedHidden = false;
 
             float tbScale = Math.Clamp(_state.Settings.PillSizePercent / 100.0f, 0.72f, 1.25f);
             _tbScale = tbScale;
@@ -2674,7 +2763,9 @@ namespace OpenPixel.UI
             int maxLogicalW = (int)MathF.Floor((monitor.Width - 16) / tbScale);
             _cachedTray = TrayIcons.SnapshotEntries();
             SyncTraySkCache();
-            _cachedDockApps = TaskbarApps.DockItems(64);
+            List<TaskbarApp> nextDockApps = TaskbarApps.DockItems(64);
+            if (nextDockApps.Count > 0 || _cachedDockApps.Count == 0)
+                _cachedDockApps = nextDockApps;
             if (_cachedDockApps.Count == 0 && (nowTick - _lastAppsRefreshMs >= 300 || _lastAppsRefreshMs == 0))
             {
                 _lastAppsRefreshMs = nowTick;
@@ -2796,7 +2887,9 @@ namespace OpenPixel.UI
                                        _state.Settings.Theme == SurfaceTheme.Peach ||
                                        _state.Settings.Theme == SurfaceTheme.Sakura;
                 bool isHoverOrSlideAnimating =
-                    MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f ||
+                    MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.002f ||
+                    _hideSlideTarget >= 0.5f ||
+                    _hideSlide01 > 0.01f ||
                     _draggingPinActive ||
                     MathF.Abs(_waveAmp - _waveTargetAmp) >= 0.15f;
                 SKImage backdropImg = onBatteryEffectsOff && wantsGlassTheme
@@ -2832,10 +2925,10 @@ namespace OpenPixel.UI
                                       _state.Settings.Theme == SurfaceTheme.Peach ||
                                       _state.Settings.Theme == SurfaceTheme.Sakura;
                     byte scrimA = _state.Settings.Theme == SurfaceTheme.Acrylic
-                        ? (byte)Math.Clamp((int)MathF.Round(105 + (155 - 105) * smooth), 0, 255)
+                        ? (byte)Math.Clamp((int)MathF.Round(86 + (134 - 86) * smooth), 0, 255)
                         : (isSoftTint
-                            ? (byte)Math.Clamp((int)MathF.Round(40 + (95 - 40) * smooth), 0, 255)
-                            : (byte)Math.Clamp((int)MathF.Round(45 + (105 - 45) * smooth), 0, 255));
+                            ? (byte)Math.Clamp((int)MathF.Round(24 + (68 - 24) * smooth), 0, 255)
+                            : (byte)Math.Clamp((int)MathF.Round(22 + (72 - 22) * smooth), 0, 255));
                     Color tf = theme.Fill;
                     _skFillPaint.Color = _state.Settings.Theme == SurfaceTheme.CandyGlass
                         ? new SKColor(26, 10, 24, scrimA)
@@ -3156,8 +3249,8 @@ namespace OpenPixel.UI
 
             SKColor rimTop = theme.IsLight
                 ? new SKColor(255, 255, 255, 96)
-                : new SKColor(255, 255, 255, (byte)(usedLiveGlass ? 61 : (theme.Edge.A > 20 ? 44 : 26)));
-            SKColor rimBot = theme.IsLight ? new SKColor(255, 255, 255, 18) : new SKColor(255, 255, 255, 15);
+                : new SKColor(255, 255, 255, (byte)(usedLiveGlass ? 51 : (theme.Edge.A > 20 ? 40 : 24)));
+            SKColor rimBot = theme.IsLight ? new SKColor(255, 255, 255, 18) : new SKColor(255, 255, 255, 13);
             _skRimPaint.StrokeWidth = 1.0f;
             _skRimPaint.Shader = GetOrCreateInnerRimShader(rimTop, rimBot, rimGradTop, rimGradBot);
             canvas.DrawPath(skPath, _skRimPaint);
@@ -3657,7 +3750,7 @@ namespace OpenPixel.UI
 
                 bool alreadyShowing = _hoverPopup != null && _hoverPopup.Visible;
                 _hoverDwellTimer.Stop();
-                _hoverDwellTimer.Interval = alreadyShowing ? 20 : (_pendingHoverApp != null ? 200 : (_pendingHoverIsBattery ? 90 : 120));
+                _hoverDwellTimer.Interval = alreadyShowing ? 20 : (_pendingHoverApp != null ? 65 : 55);
                 _hoverDwellTimer.Start();
                 return;
             }
@@ -3935,6 +4028,10 @@ namespace OpenPixel.UI
                 else if (!wasDragging)
                 {
                     bool shift = (Control.ModifierKeys & Keys.Shift) != 0;
+                    _hoverDwellTimer?.Stop();
+                    _hoverPopup?.HidePopup();
+                    _lastHoverKey = "";
+                    _pendingHoverKey = "";
                     TaskbarApps.Activate(app, forceNewInstance: shift);
                     _lastAppsRefreshMs = 0;
                     TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: true);
@@ -4531,7 +4628,9 @@ namespace OpenPixel.UI
                     _mode = PopupMode.Windows;
                     LayoutAndPositionWindowCards();
                     EnsureShownNoActivate();
-                    AttachWindowThumbnails();
+                    RenderNow();
+                    try { BeginInvoke(new Action(() => { if (!IsDisposed && Visible && _mode == PopupMode.Windows) { AttachWindowThumbnails(); RenderNow(); } })); }
+                    catch { }
                 }
                 else
                 {
@@ -4539,11 +4638,11 @@ namespace OpenPixel.UI
                     float textW = Math.Clamp(MathF.Ceiling(MeasureTextWidthDip(_label, _fontLabel)) + 28.0f, 64.0f, 320.0f);
                     ApplyPopupBounds(textW, 30.0f);
                     EnsureShownNoActivate();
+                    RenderNow();
                 }
                 _popupShownAtMs = Environment.TickCount64;
                 _wasMouseBtnDown = false;
                 if (!_outsideDismissTimer.Enabled) _outsideDismissTimer.Start();
-                RenderNow();
             }
             catch (Exception ex) { ConfigManager.LogCrash("TaskbarHoverPopupForm.ShowFor", ex); }
         }

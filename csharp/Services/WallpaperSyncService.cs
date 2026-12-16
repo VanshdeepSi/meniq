@@ -50,11 +50,152 @@ namespace OpenPixel.Services
 
         private static WallpaperSnapshot _currentSnapshot;
         private static long _generation = 1;
+        public static long CurrentGeneration => Volatile.Read(ref _generation);
         private static long _lastStatCheckMs;
         private static long _lastForcedInvalidateMs;
         private static int _reloadInFlight;
         private static int _watcherInitialized;
         private static FileSystemWatcher _themesWatcher;
+        private static readonly string ActiveRecordPath = Path.Combine(ConfigManager.GetAppDataDirectory(), "active_wallpaper.json");
+
+        private sealed class ActiveWallpaperRecord
+        {
+            public string Path { get; set; } = "";
+            public long UpdatedUtcTicks { get; set; }
+        }
+
+        private static void SaveActiveWallpaperRecord(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+            try
+            {
+                string dir = Path.GetDirectoryName(ActiveRecordPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                string json = System.Text.Json.JsonSerializer.Serialize(new ActiveWallpaperRecord
+                {
+                    Path = path,
+                    UpdatedUtcTicks = DateTime.UtcNow.Ticks
+                });
+                File.WriteAllText(ActiveRecordPath, json);
+            }
+            catch { }
+        }
+
+        private static bool TryReadActiveWallpaperRecord(out string path, out long ticks)
+        {
+            path = "";
+            ticks = 0;
+            try
+            {
+                if (!File.Exists(ActiveRecordPath)) return false;
+                var rec = System.Text.Json.JsonSerializer.Deserialize<ActiveWallpaperRecord>(File.ReadAllText(ActiveRecordPath));
+                if (rec != null && !string.IsNullOrWhiteSpace(rec.Path) && File.Exists(rec.Path))
+                {
+                    path = rec.Path;
+                    ticks = rec.UpdatedUtcTicks;
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static string TryQueryDesktopWallpaperCom(int monitorIndex)
+        {
+            string QueryOnce()
+            {
+                try
+                {
+                    var dw = (IDesktopWallpaper)new DesktopWallpaperCom();
+                    uint count = dw.GetMonitorDevicePathCount();
+                    if (count > 0)
+                    {
+                        uint idx = (uint)Math.Clamp(monitorIndex, 0, (int)count - 1);
+                        string monId = dw.GetMonitorDevicePathAt(idx);
+                        if (!string.IsNullOrEmpty(monId))
+                        {
+                            string p = dw.GetWallpaper(monId);
+                            if (!string.IsNullOrWhiteSpace(p) && File.Exists(p))
+                                return p;
+                        }
+                    }
+                }
+                catch { }
+                return null;
+            }
+
+            string direct = QueryOnce();
+            if (direct != null) return direct;
+
+            // Background ThreadPool workers are MTA; if COM activation requires STA, query quickly on a short-lived STA thread.
+            if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+            {
+                string staResult = "";
+                try
+                {
+                    var th = new Thread(() => { staResult = QueryOnce() ?? ""; })
+                    {
+                        IsBackground = true,
+                        Name = "MeniqWallpaperComProbe"
+                    };
+                    th.SetApartmentState(ApartmentState.STA);
+                    th.Start();
+                    th.Join(250);
+                }
+                catch { }
+                if (!string.IsNullOrWhiteSpace(staResult) && File.Exists(staResult))
+                    return staResult;
+            }
+            return "";
+        }
+
+        public static void PruneStaleWallpaperCaches()
+        {
+            try
+            {
+                string tempDir = Path.Combine(Path.GetTempPath(), "meniq");
+                if (Directory.Exists(tempDir))
+                {
+                    string[] files = Directory.GetFiles(tempDir, "active_wall_*");
+                    if (files.Length > 1)
+                    {
+                        Array.Sort(files, (a, b) => File.GetLastWriteTimeUtc(b).CompareTo(File.GetLastWriteTimeUtc(a)));
+                        for (int i = 1; i < files.Length; ++i)
+                        {
+                            try { File.Delete(files[i]); } catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+            try
+            {
+                string cacheDir = Path.Combine(ConfigManager.GetAppDataDirectory(), "cache");
+                if (Directory.Exists(cacheDir))
+                {
+                    foreach (string f in Directory.GetFiles(cacheDir, "*wall*"))
+                    {
+                        try
+                        {
+                            if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(f)).TotalHours >= 6)
+                                File.Delete(f);
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static void RequestFreshCheckIfStale()
+        {
+            Volatile.Write(ref _lastStatCheckMs, 0L);
+            var snap = Volatile.Read(ref _currentSnapshot);
+            Rectangle mon = snap != null && !snap.MonitorBounds.IsEmpty
+                ? snap.MonitorBounds
+                : (System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080));
+            KickAsyncReload(mon, force: false);
+        }
 
         public static string LastResolvedWallpaperPath => Volatile.Read(ref _currentSnapshot)?.ResolvedPath ?? "";
         public static DateTime LastResolvedWallpaperUtc => Volatile.Read(ref _currentSnapshot)?.LastWriteUtc ?? DateTime.MinValue;
@@ -62,6 +203,7 @@ namespace OpenPixel.Services
         public static void EnsureInitialized()
         {
             if (Interlocked.Exchange(ref _watcherInitialized, 1) == 1) return;
+            PruneStaleWallpaperCaches();
             try
             {
                 string themesDir = Path.Combine(
@@ -92,6 +234,8 @@ namespace OpenPixel.Services
 
         public static void NotifyWallpaperChanged(string newPath = "")
         {
+            if (!string.IsNullOrWhiteSpace(newPath) && File.Exists(newPath))
+                SaveActiveWallpaperRecord(newPath);
             Volatile.Write(ref _lastForcedInvalidateMs, Environment.TickCount64);
             Volatile.Write(ref _lastStatCheckMs, 0L);
             Interlocked.Increment(ref _generation);
@@ -119,21 +263,30 @@ namespace OpenPixel.Services
             }
             catch { }
 
+            string comPath = TryQueryDesktopWallpaperCom(monitorIndex);
+            if (!string.IsNullOrWhiteSpace(comPath) && File.Exists(comPath))
+                return comPath;
+
             try
             {
-                var dw = (IDesktopWallpaper)new DesktopWallpaperCom();
-                uint count = dw.GetMonitorDevicePathCount();
-                if (count > 0)
+                if (TryReadActiveWallpaperRecord(out string recPath, out long recTicks))
                 {
-                    uint idx = (uint)Math.Clamp(monitorIndex, 0, (int)count - 1);
-                    string monId = dw.GetMonitorDevicePathAt(idx);
-                    if (!string.IsNullOrEmpty(monId))
-                    {
-                        string p = dw.GetWallpaper(monId);
-                        if (!string.IsNullOrWhiteSpace(p) && File.Exists(p))
-                            return p;
-                    }
+                    string transcodedCheck = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                        "Microsoft", "Windows", "Themes", "TranscodedWallpaper");
+                    long tcTicks = File.Exists(transcodedCheck) ? File.GetLastWriteTimeUtc(transcodedCheck).Ticks : 0;
+                    if (recTicks >= tcTicks - TimeSpan.FromSeconds(3).Ticks)
+                        return recPath;
                 }
+            }
+            catch { }
+
+            try
+            {
+                using var deskKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop");
+                string regPath = deskKey?.GetValue("WallPaper") as string;
+                if (!string.IsNullOrWhiteSpace(regPath) && File.Exists(regPath))
+                    return regPath;
             }
             catch { }
 

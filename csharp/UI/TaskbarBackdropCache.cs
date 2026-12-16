@@ -111,11 +111,16 @@ namespace OpenPixel.UI
                 return smoked;
             }
 
-            // During slide animations or drag-reorder: freeze existing texture cleanly so animation locks at native Hz!
-            if (isAnimatingOrInteracting && _liveGlassImg != null && _liveW == physW && _liveH == physH && _liveTheme == theme)
+            // During slide animations or drag-reorder: freeze existing texture cleanly so animation locks at native Hz
+            // (never run synchronous StretchBlt or Gaussian blur mid-slide!).
+            if (isAnimatingOrInteracting)
             {
-                usedLiveGlass = true;
-                return _liveGlassImg;
+                if (_liveGlassImg != null && _liveW == physW && _liveH == physH && _liveTheme == theme)
+                {
+                    usedLiveGlass = true;
+                    return _liveGlassImg;
+                }
+                return smoked;
             }
 
             // Settled or scene changed: refresh cleanly (rate-limited <= ~4-5 Hz).
@@ -266,19 +271,19 @@ namespace OpenPixel.UI
                 c.DrawRect(0, 0, w, h, p);
             }
 
-            // Directional 1px specular rim + upper obsidian sheen (rgba(255,255,255,0.24) top -> 0.06 bottom)
+            // Delicate directional 1px specular rim + upper obsidian sheen (rgba(255,255,255,0.20) top -> 0.05 bottom)
             using (var sheen = SKShader.CreateLinearGradient(
                 new SKPoint(0, 0), new SKPoint(0, h * 0.42f),
-                new[] { new SKColor(255, 255, 255, (byte)(spec.IsLight ? 36 : 14)), new SKColor(255, 255, 255, 0) },
+                new[] { new SKColor(255, 255, 255, (byte)(spec.IsLight ? 28 : 10)), new SKColor(255, 255, 255, 0) },
                 SKShaderTileMode.Clamp))
             using (var sp = new SKPaint { Shader = sheen, BlendMode = SKBlendMode.Plus })
             {
                 c.DrawRect(0, 0, w, h * 0.42f, sp);
             }
-            using (var rim = new SKPaint { IsAntialias = false, Style = SKPaintStyle.Stroke, StrokeWidth = 1.0f, Color = new SKColor(255, 255, 255, 61) })
+            using (var rim = new SKPaint { IsAntialias = false, Style = SKPaintStyle.Stroke, StrokeWidth = 1.0f, Color = new SKColor(255, 255, 255, 51) })
             {
                 c.DrawLine(0, 0.5f, w, 0.5f, rim);
-                rim.Color = new SKColor(255, 255, 255, 15);
+                rim.Color = new SKColor(255, 255, 255, 13);
                 c.DrawLine(0, h - 0.5f, w, h - 0.5f, rim);
             }
 
