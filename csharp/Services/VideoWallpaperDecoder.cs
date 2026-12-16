@@ -301,7 +301,8 @@ namespace OpenPixel.Services
                         continue;
                     }
 
-                    nextDue += frameStep;
+                    double speed = Math.Clamp(OpenPixel.Core.GlobalAppState.Instance?.Settings?.LiveVideoPlaybackSpeed ?? 1.0f, 0.25f, 2.0f);
+                    nextDue += (long)(frameStep / speed);
                     long nowTs = Stopwatch.GetTimestamp();
                     double waitMs = (nextDue - nowTs) / freqMs;
                     if (waitMs > 1.5) _stop.Wait((int)Math.Min(waitMs, 80.0));

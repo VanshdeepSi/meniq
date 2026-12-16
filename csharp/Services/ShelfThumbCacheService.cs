@@ -256,7 +256,7 @@ namespace OpenPixel.Services
             }
         }
 
-        private static async Task<SKBitmap> TryDecodeWithWicAsync(string fullPath, int maxDim)
+        internal static async Task<SKBitmap> TryDecodeWithWicAsync(string fullPath, int maxDim)
         {
             try
             {

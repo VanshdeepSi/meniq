@@ -14,6 +14,7 @@ namespace OpenPixel.Core
     // One pinned desktop widget: type, last position and scale, restored on launch.
     public sealed class WidgetPinRecord
     {
+        public string InstanceId { get; set; } = "";
         public int Type { get; set; }
         public int X { get; set; }
         public int Y { get; set; }
@@ -274,6 +275,8 @@ namespace OpenPixel.Core
         public string ActiveDesktopTemplateId { get; set; } = "";
         public bool LiveVideoWallpaperEnabled { get; set; } = false;
         public string LiveVideoWallpaperPath { get; set; } = "";
+        public float LiveVideoPlaybackSpeed { get; set; } = 1.0f;
+        public List<string> RecentWallpapers { get; set; } = new();
         public Dictionary<int, string> MonitorVideoWallpapers { get; set; } = new();
         public float WallpaperHue { get; set; } = 0.0f;
         public float WallpaperSaturation { get; set; } = 100.0f;

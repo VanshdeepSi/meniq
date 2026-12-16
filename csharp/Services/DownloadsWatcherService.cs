@@ -51,7 +51,7 @@ namespace OpenPixel.Services
                 StopWatchersLocked();
                 foreach (var kv in Pending)
                 {
-                    try { kv.Value.Cancel(); kv.Value.Dispose(); } catch { }
+                    try { kv.Value.Cancel(); } catch { }
                 }
                 Pending.Clear();
             }
@@ -150,20 +150,20 @@ namespace OpenPixel.Services
             catch { return; }
 
             var cts = new CancellationTokenSource();
-            CancellationToken token = cts.Token;
             Pending.AddOrUpdate(fullPath, cts, (_, prev) =>
             {
-                try { prev.Cancel(); prev.Dispose(); } catch { }
+                try { prev.Cancel(); } catch { }
                 return cts;
             });
 
-            _ = Task.Run(() => WaitAndIngestAsync(fullPath, token, cts), token);
+            _ = Task.Run(() => WaitAndIngestAsync(fullPath, cts));
         }
 
-        private static async Task WaitAndIngestAsync(string fullPath, CancellationToken ct, CancellationTokenSource cts)
+        private static async Task WaitAndIngestAsync(string fullPath, CancellationTokenSource cts)
         {
             try
             {
+                CancellationToken ct = cts.Token;
                 // Initial 400ms settle delay for browser rename / write flush
                 await Task.Delay(400, ct).ConfigureAwait(false);
                 if (ShouldIgnoreFileName(fullPath)) return;
@@ -212,13 +212,12 @@ namespace OpenPixel.Services
                 }
             }
             catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
             catch { }
             finally
             {
-                if (Pending.TryRemove(new KeyValuePair<string, CancellationTokenSource>(fullPath, cts)))
-                {
-                    try { cts.Dispose(); } catch { }
-                }
+                Pending.TryRemove(new KeyValuePair<string, CancellationTokenSource>(fullPath, cts));
+                try { cts.Dispose(); } catch { }
             }
         }
     }

@@ -1143,9 +1143,11 @@ namespace OpenPixel
             //         1 FPS (1000ms) for clock/timer countdowns, and 0 FPS (stopped) when paused/muted/idle/hidden.
             bool waitingForToastExpiry = _state.ToastActive && !_state.ToastIsReminder;
             bool inSlimIdle = !_state.IslandOpen && !_state.ToastActive && !_state.PointerInsideIsland && _state.SlimIdleSpring.Value >= 95.0f;
-            bool playingUnmuted = _state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted &&
+            bool musicVisualsVisible = !_state.IslandOpen || _state.ShownPanel == PanelId.Music || _state.ShownPanel == PanelId.Chat;
+            bool playingUnmuted = musicVisualsVisible && _state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted &&
                                   (_state.IslandOpen || !inSlimIdle);
-            bool liveCallWave = _state.Settings.ShowActiveCallIndicator && _state.Sensors.MicActive && !_state.GlobalMicMuted &&
+            bool callVisualsVisible = !_state.IslandOpen || _state.ShownPanel == PanelId.Calls || _state.ShownPanel == PanelId.Music;
+            bool liveCallWave = callVisualsVisible && _state.Settings.ShowActiveCallIndicator && _state.Sensors.MicActive && !_state.GlobalMicMuted &&
                                 (_state.IslandOpen || !inSlimIdle);
             bool hasSecondsTicker = _state.IsRecordingScreen || _state.ObsRecordingActive ||
                                     _state.FocusTimerRunning || _state.PowerTimerRemainingSec > 0 ||
@@ -3490,11 +3492,25 @@ namespace OpenPixel
             LocalNetworkServers.HandleLoopbackRequest(GlobalAppState.Instance, relativePathAndQuery, out _);
         }
 
+        [DllImport("user32.dll")]
+        private static extern uint GetGuiResources(IntPtr hProcess, uint uiFlags);
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+
         private static void LogRecoveredException(Exception ex)
         {
             if (ex == null) return;
             try { AuxiliaryWindows.RestoreWindowsNativeTaskbar(); } catch { }
-            ConfigManager.LogCrash("RecoveredException", ex);
+            try
+            {
+                uint gdi = GetGuiResources(GetCurrentProcess(), 0);
+                uint usr = GetGuiResources(GetCurrentProcess(), 1);
+                ConfigManager.LogCrash($"RecoveredException (GDI={gdi}, USER={usr})", ex);
+            }
+            catch
+            {
+                ConfigManager.LogCrash("RecoveredException", ex);
+            }
         }
 
         // ====================================================================
@@ -4293,6 +4309,41 @@ namespace OpenPixel
             state.QueueBlurRadius(20.0f);
             state.CommitPendingParametersOnRenderTick();
             Check("Glass blur slider sweeps 0-40 px through the real Settings window without crashing", sliderSweepOk);
+
+            // Studio tabs render + cached-backdrop scroll benchmark + GDI handle leak check
+            uint gdiBefore = GetGuiResources(GetCurrentProcess(), 0);
+            double studioAvgMs = 0.0;
+            bool studioOk = true;
+            using (var studioWnd = new SettingsWindow(state, null))
+            {
+                studioWnd.Show();
+                SettingsCategory[] cats =
+                {
+                    SettingsCategory.General, SettingsCategory.Appearance, SettingsCategory.Island,
+                    SettingsCategory.Taskbar, SettingsCategory.Widgets, SettingsCategory.Wallpaper,
+                    SettingsCategory.Lyrics, SettingsCategory.Tools
+                };
+                try
+                {
+                    foreach (var c in cats)
+                    {
+                        state.ActiveSettingsCat = c;
+                        studioWnd.RenderNow();
+                    }
+                    state.ActiveSettingsCat = SettingsCategory.Widgets;
+                    studioWnd.RenderNow(); // warm backdrop cache
+                    var swScroll = Stopwatch.StartNew();
+                    for (int f = 0; f < 24; f++) studioWnd.RenderNow();
+                    swScroll.Stop();
+                    studioAvgMs = swScroll.Elapsed.TotalMilliseconds / 24.0;
+                }
+                catch { studioOk = false; }
+                studioWnd.Hide();
+            }
+            uint gdiAfter = GetGuiResources(GetCurrentProcess(), 0);
+            long gdiDelta = (long)gdiAfter - (long)gdiBefore;
+            Check("Studio 8 tabs + 24 scroll renders complete cleanly with bounded GDI handles", studioOk && gdiDelta <= 40);
+            Emit($"[METRIC] Studio Settings scroll frame avg={studioAvgMs:F2}ms (last={SettingsWindow.LastMeasuredScrollFrameMs:F2}ms), GDI before={gdiBefore}, after={gdiAfter}, delta={gdiDelta}");
 
             // The glass must sample the live desktop, not paint a flat panel.
             PowerAndDisplayProfile.BypassBatteryProfileForGlassProbe = true;

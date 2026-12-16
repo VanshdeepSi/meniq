@@ -18,7 +18,7 @@ namespace OpenPixel.UI
     //   springing toggle knobs, eased scrolling and a content fade/slide
     // - Every visible control is wired to real behaviour
     // ========================================================================
-    public sealed class SettingsWindow : Form
+    public sealed partial class SettingsWindow : Form
     {
         private const float UiScaleBase = 1.15f;
         private const float RailWidth = 228.0f;
@@ -30,9 +30,9 @@ namespace OpenPixel.UI
 
         // Scales row heights cleanly whenever the user increases Font size (TextScale > 100%)
         private float UiScale => Math.Max(1.0f, Math.Clamp(_state.Settings.TextScale, 0.80f, 1.50f));
-        private float SegH => 40.0f + (UiScale - 1.0f) * 20.0f;
-        private float ToggleRowH => 44.0f + (UiScale - 1.0f) * 28.0f;
-        private float SliderH => 32.0f + (UiScale - 1.0f) * 14.0f;
+        private float SegH => 46.0f + (UiScale - 1.0f) * 24.0f;
+        private float ToggleRowH => 52.0f + (UiScale - 1.0f) * 32.0f;
+        private float SliderH => 34.0f + (UiScale - 1.0f) * 14.0f;
         private const float HairH = 14.0f;
 
         private readonly GlobalAppState _state;
@@ -105,6 +105,7 @@ namespace OpenPixel.UI
         // Cached composited window backdrop (glass blur + scrim + sheen + borders)
         // so scrolling and hover animations blit in <0.5ms instead of re-blurring/re-blending the full window.
         private Bitmap _bgCacheBitmap;
+        private long _bgCacheSig = -1;
         private Rectangle _bgCacheBounds = Rectangle.Empty;
         private SurfaceTheme _bgCacheTheme = (SurfaceTheme)(-1);
         private float _bgCacheBlur = -1.0f;
@@ -148,23 +149,39 @@ namespace OpenPixel.UI
 
         private static readonly (SettingsCategory Cat, string Label, string Icon)[] Categories =
         {
-            (SettingsCategory.General,       "General",       "sliders-horizontal"),
-            (SettingsCategory.Appearance,    "Appearance",    "palette"),
-            (SettingsCategory.Island,        "Notch & Island","island"),
-            (SettingsCategory.Panels,        "Notifications", "bell"),
-            (SettingsCategory.Taskbar,       "Taskbar",       "taskbar"),
-            (SettingsCategory.Widgets,       "Widgets",       "gauge"),
-            (SettingsCategory.Wallpaper,     "Templates & Walls", "image"),
-            (SettingsCategory.Lyrics,        "Lyrics Studio", "music"),
-            (SettingsCategory.Calls,         "Calls",         "mic"),
-            (SettingsCategory.Streaming,     "Streaming",     "radio"),
-            (SettingsCategory.Gaming,        "Gaming",        "gamepad"),
-            (SettingsCategory.AiAgents,      "AI Agents",     "terminal"),
-            (SettingsCategory.Tools,         "Phone & Tools", "zap"),
-            (SettingsCategory.Keys,          "Shortcuts",     "keyboard"),
-            (SettingsCategory.Accessibility, "Accessibility", "eye"),
-            (SettingsCategory.About,         "About",         "info")
+            (SettingsCategory.General,    "Home",           "home"),
+            (SettingsCategory.Appearance, "Appearance",     "palette"),
+            (SettingsCategory.Island,     "Notch & Island", "island"),
+            (SettingsCategory.Taskbar,    "Taskbar",        "taskbar"),
+            (SettingsCategory.Widgets,    "Widgets",        "gauge"),
+            (SettingsCategory.Wallpaper,  "Wallpapers",     "image"),
+            (SettingsCategory.Lyrics,     "Lyrics & Audio", "music"),
+            (SettingsCategory.Tools,      "System & Phone", "sliders-horizontal")
         };
+
+        private static SettingsCategory EffectiveRailCategory(SettingsCategory cat) => cat switch
+        {
+            SettingsCategory.Panels or SettingsCategory.Calls or SettingsCategory.Streaming
+                or SettingsCategory.Gaming or SettingsCategory.AiAgents => SettingsCategory.Island,
+            SettingsCategory.Keys or SettingsCategory.Accessibility or SettingsCategory.About => SettingsCategory.Tools,
+            _ => cat
+        };
+
+        private void SelectSettingsCategoryFromSearch(SettingsCategory destCat)
+        {
+            switch (destCat)
+            {
+                case SettingsCategory.Panels:    _islandSubTab = 1; destCat = SettingsCategory.Island; break;
+                case SettingsCategory.Calls:     _islandSubTab = 2; destCat = SettingsCategory.Island; break;
+                case SettingsCategory.Streaming:
+                case SettingsCategory.Gaming:    _islandSubTab = 3; destCat = SettingsCategory.Island; break;
+                case SettingsCategory.AiAgents:  _islandSubTab = 4; destCat = SettingsCategory.Island; break;
+                case SettingsCategory.Keys:          _systemSubTab = 1; destCat = SettingsCategory.Tools; break;
+                case SettingsCategory.Accessibility: _systemSubTab = 2; destCat = SettingsCategory.Tools; break;
+                case SettingsCategory.About:         _systemSubTab = 3; destCat = SettingsCategory.Tools; break;
+            }
+            _state.ActiveSettingsCat = destCat;
+        }
 
         private readonly record struct SearchSettingItem(
             string Title, string Description, SettingsCategory Cat, string Keywords);
@@ -332,6 +349,7 @@ namespace OpenPixel.UI
                 catch { }
             };
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged += _displayChangedHandler;
+            SetupDragDropHandlers();
         }
 
         private void RefreshUiScaleFromMonitor()
@@ -682,7 +700,8 @@ namespace OpenPixel.UI
             }
             if ((e.KeyCode == Keys.Up || e.KeyCode == Keys.Down) && string.IsNullOrEmpty(_state.SettingsSearchQuery))
             {
-                int curIdx = Array.FindIndex(Categories, c => c.Cat == _state.ActiveSettingsCat);
+                SettingsCategory railCat = EffectiveRailCategory(_state.ActiveSettingsCat);
+                int curIdx = Array.FindIndex(Categories, c => c.Cat == railCat);
                 if (curIdx >= 0)
                 {
                     int nextIdx = Math.Clamp(curIdx + (e.KeyCode == Keys.Down ? 1 : -1), 0, Categories.Length - 1);
@@ -1080,11 +1099,17 @@ namespace OpenPixel.UI
                 Color outerEdge = s.Theme == SurfaceTheme.CandyGlass
                     ? Color.FromArgb(145, 255, 158, 207)
                     : (theme.IsLight ? Color.FromArgb(255, 210, 210, 214) : Color.FromArgb(255, 34, 34, 38));
+                long frameStartTs = Stopwatch.GetTimestamp();
                 bool animatingWindow = _swallowing || _windowReveal < 0.99f || _dragModulePid.HasValue;
                 bool wantsHwGlass = !animatingWindow && WantsSettingsHardwareDwmGlass(s);
                 bool wantsSoftBlur = !animatingWindow && !wantsHwGlass &&
                                      (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic ||
                                       s.Theme == SurfaceTheme.Rose || s.Theme == SurfaceTheme.Lavender || s.Theme == SurfaceTheme.Peach || s.Theme == SurfaceTheme.Sakura);
+
+                long bgSig = HashCode.Combine(
+                    HashCode.Combine(Width, Height, (int)MathF.Round(_uiScale * 100.0f), (int)s.Theme, (int)MathF.Round(s.GlassBlurRadius * 10.0f)),
+                    HashCode.Combine(Left, Top, WallpaperSyncService.CurrentGeneration, SkiaLiquidGlass.SceneEpoch),
+                    HashCode.Combine(wantsHwGlass, wantsSoftBlur, animatingWindow, s.HideFromScreenshots));
 
                 if (wantsHwGlass && IsHandleCreated && Visible)
                 {
@@ -1093,83 +1118,110 @@ namespace OpenPixel.UI
                              | ((long)MathF.Round(_uiScale * 100.0f) << 24)
                              | ((long)s.Theme << 36);
                     _dwmBacking.SyncBehindRounded(Handle, Bounds, 12.0f * _uiScale, GetSettingsDwmTint(s), s.HideFromScreenshots, sig);
-                    _bgCacheBitmap?.Dispose();
-                    _bgCacheBitmap = null;
-
-                    float blur01 = Math.Clamp(s.GlassBlurRadius / 40.0f, 0.0f, 1.0f);
-                    Color veilTint = s.Theme == SurfaceTheme.CandyGlass
-                        ? Color.FromArgb((int)MathF.Round(56 + 44 * blur01), 30, 12, 34)
-                        : (s.Theme == SurfaceTheme.Acrylic
-                            ? Color.FromArgb((int)MathF.Round(70 + 50 * blur01), 13, 15, 22)
-                            : Color.FromArgb((int)MathF.Round(48 + 46 * blur01), 10, 12, 18));
-                    using (var gp = CreateRoundedPath(frame, 12))
-                    {
-                        var hwClipState = _renderer.G.Save();
-                        _renderer.G.SetClip(gp, CombineMode.Replace);
-                        _renderer.RenderBlurBackdrop(Bounds, 0, 0, LW, LH, s.GlassBlurRadius, veilTint);
-                        _renderer.G.Restore(hwClipState);
-                    }
-                    using (var topSheen = new LinearGradientBrush(
-                        new RectangleF(frame.X, frame.Y, frame.Width, Math.Min(64.0f, frame.Height * 0.2f)),
-                        Color.FromArgb(14, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90.0f))
-                    {
-                        using var gp = CreateRoundedPath(frame, 12);
-                        var prev = _renderer.G.Save();
-                        _renderer.G.SetClip(gp, CombineMode.Intersect);
-                        _renderer.G.FillRectangle(topSheen, frame.X, frame.Y, frame.Width, 64.0f);
-                        _renderer.G.Restore(prev);
-                    }
-                    _renderer.DrawRoundedRect(
-                        new RectangleF(frame.X + 1, frame.Y + 1, frame.Width - 2, frame.Height - 2), 11,
-                        Color.FromArgb(28, 255, 255, 255), 1.0f);
-                    _renderer.DrawRoundedRect(frame, 12, outerEdge, 1.0f);
                 }
                 else
                 {
                     _dwmBacking.HideBacking();
-                    _bgCacheBitmap?.Dispose();
-                    _bgCacheBitmap = null;
-                    float effectiveBlur = Math.Clamp(s.GlassBlurRadius, 0.0f, 40.0f);
-                    bool drewSettingsBlur = false;
-                    if (wantsSoftBlur)
+                }
+
+                bool blittedCachedBackdrop = false;
+                if (!animatingWindow && _bgCacheBitmap != null && _bgCacheBitmap.Width == Width && _bgCacheBitmap.Height == Height && _bgCacheSig == bgSig)
+                {
+                    var cacheState = _renderer.G.Save();
+                    _renderer.G.ResetTransform();
+                    _renderer.G.CompositingMode = CompositingMode.SourceCopy;
+                    _renderer.G.DrawImageUnscaled(_bgCacheBitmap, 0, 0);
+                    _renderer.G.Restore(cacheState);
+                    blittedCachedBackdrop = true;
+                }
+
+                if (!blittedCachedBackdrop)
+                {
+                    if (wantsHwGlass && IsHandleCreated && Visible)
                     {
-                        using var gp = CreateRoundedPath(frame, 12);
-                        var blurClipState = _renderer.G.Save();
-                        _renderer.G.SetClip(gp, CombineMode.Replace);
-                        float blur01 = Math.Clamp(effectiveBlur / 40.0f, 0.0f, 1.0f);
-                        bool isSoftTint = s.Theme == SurfaceTheme.Rose || s.Theme == SurfaceTheme.Lavender ||
-                                          s.Theme == SurfaceTheme.Peach || s.Theme == SurfaceTheme.Sakura;
-                        Color tf = ThemeSpec.Get(s.Theme).Fill;
-                        Color blurTint = s.Theme == SurfaceTheme.CandyGlass
-                            ? Color.FromArgb((int)(96 + 56 * blur01), 36, 12, 40)
+                        float blur01 = Math.Clamp(s.GlassBlurRadius / 40.0f, 0.0f, 1.0f);
+                        Color veilTint = s.Theme == SurfaceTheme.CandyGlass
+                            ? Color.FromArgb((int)MathF.Round(56 + 44 * blur01), 30, 12, 34)
                             : (s.Theme == SurfaceTheme.Acrylic
-                                ? Color.FromArgb((int)(122 + 64 * blur01), 11, 14, 21)
-                                : (isSoftTint
-                                    ? Color.FromArgb((int)(64 + 62 * blur01), tf.R, tf.G, tf.B)
-                                    : Color.FromArgb((int)(78 + 70 * blur01), 8, 10, 15)));
-                        drewSettingsBlur = _renderer.RenderBlurBackdrop(
-                            Bounds, 0, 0, LW, LH,
-                            effectiveBlur, blurTint);
-                        _renderer.G.Restore(blurClipState);
-                    }
-                    if (!drewSettingsBlur)
-                    {
-                        _renderer.FillRoundedRect(frame, 12, winFill);
-                        if (s.Theme == SurfaceTheme.CandyGlass)
+                                ? Color.FromArgb((int)MathF.Round(70 + 50 * blur01), 13, 15, 22)
+                                : Color.FromArgb((int)MathF.Round(48 + 46 * blur01), 10, 12, 18));
+                        using (var gp = CreateRoundedPath(frame, 12))
                         {
-                            using var candyGlow = new LinearGradientBrush(frame,
-                                Color.FromArgb(46, 225, 85, 165), Color.FromArgb(16, 120, 45, 155), LinearGradientMode.ForwardDiagonal);
-                            using var gp = CreateRoundedPath(frame, 12);
-                            _renderer.G.FillPath(candyGlow, gp);
+                            var hwClipState = _renderer.G.Save();
+                            _renderer.G.SetClip(gp, CombineMode.Replace);
+                            _renderer.RenderBlurBackdrop(Bounds, 0, 0, LW, LH, s.GlassBlurRadius, veilTint);
+                            _renderer.G.Restore(hwClipState);
                         }
-                    }
-                    if (drewSettingsBlur)
-                    {
+                        using (var topSheen = new LinearGradientBrush(
+                            new RectangleF(frame.X, frame.Y, frame.Width, Math.Min(64.0f, frame.Height * 0.2f)),
+                            Color.FromArgb(14, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90.0f))
+                        {
+                            using var gp = CreateRoundedPath(frame, 12);
+                            var prev = _renderer.G.Save();
+                            _renderer.G.SetClip(gp, CombineMode.Intersect);
+                            _renderer.G.FillRectangle(topSheen, frame.X, frame.Y, frame.Width, 64.0f);
+                            _renderer.G.Restore(prev);
+                        }
                         _renderer.DrawRoundedRect(
                             new RectangleF(frame.X + 1, frame.Y + 1, frame.Width - 2, frame.Height - 2), 11,
-                            Color.FromArgb(24, 255, 255, 255), 1.0f);
+                            Color.FromArgb(28, 255, 255, 255), 1.0f);
+                        _renderer.DrawRoundedRect(frame, 12, outerEdge, 1.0f);
                     }
-                    _renderer.DrawRoundedRect(frame, 12, outerEdge, 1.0f);
+                    else
+                    {
+                        float effectiveBlur = Math.Clamp(s.GlassBlurRadius, 0.0f, 40.0f);
+                        bool drewSettingsBlur = false;
+                        if (wantsSoftBlur)
+                        {
+                            using var gp = CreateRoundedPath(frame, 12);
+                            var blurClipState = _renderer.G.Save();
+                            _renderer.G.SetClip(gp, CombineMode.Replace);
+                            float blur01 = Math.Clamp(effectiveBlur / 40.0f, 0.0f, 1.0f);
+                            bool isSoftTint = s.Theme == SurfaceTheme.Rose || s.Theme == SurfaceTheme.Lavender ||
+                                              s.Theme == SurfaceTheme.Peach || s.Theme == SurfaceTheme.Sakura;
+                            Color tf = ThemeSpec.Get(s.Theme).Fill;
+                            Color blurTint = s.Theme == SurfaceTheme.CandyGlass
+                                ? Color.FromArgb((int)(96 + 56 * blur01), 36, 12, 40)
+                                : (s.Theme == SurfaceTheme.Acrylic
+                                    ? Color.FromArgb((int)(122 + 64 * blur01), 11, 14, 21)
+                                    : (isSoftTint
+                                        ? Color.FromArgb((int)(64 + 62 * blur01), tf.R, tf.G, tf.B)
+                                        : Color.FromArgb((int)(78 + 70 * blur01), 8, 10, 15)));
+                            drewSettingsBlur = _renderer.RenderBlurBackdrop(
+                                Bounds, 0, 0, LW, LH,
+                                effectiveBlur, blurTint);
+                            _renderer.G.Restore(blurClipState);
+                        }
+                        if (!drewSettingsBlur)
+                        {
+                            _renderer.FillRoundedRect(frame, 12, winFill);
+                            if (s.Theme == SurfaceTheme.CandyGlass)
+                            {
+                                using var candyGlow = new LinearGradientBrush(frame,
+                                    Color.FromArgb(46, 225, 85, 165), Color.FromArgb(16, 120, 45, 155), LinearGradientMode.ForwardDiagonal);
+                                using var gp = CreateRoundedPath(frame, 12);
+                                _renderer.G.FillPath(candyGlow, gp);
+                            }
+                        }
+                        if (drewSettingsBlur)
+                        {
+                            _renderer.DrawRoundedRect(
+                                new RectangleF(frame.X + 1, frame.Y + 1, frame.Width - 2, frame.Height - 2), 11,
+                                Color.FromArgb(24, 255, 255, 255), 1.0f);
+                        }
+                        _renderer.DrawRoundedRect(frame, 12, outerEdge, 1.0f);
+                    }
+
+                    if (!animatingWindow && Width > 8 && Height > 8)
+                    {
+                        if (_bgCacheBitmap == null || _bgCacheBitmap.Width != Width || _bgCacheBitmap.Height != Height)
+                        {
+                            _bgCacheBitmap?.Dispose();
+                            _bgCacheBitmap = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                        }
+                        if (_renderer.CopySurfaceTo(_bgCacheBitmap))
+                            _bgCacheSig = bgSig;
+                    }
                 }
 
                 // Top chrome bar: brand mark badge + bold meniq + mono version + close X
@@ -1244,22 +1296,37 @@ namespace OpenPixel.UI
                 // Filter the rail live across tab names AND setting keywords
                 _visibleCats.Clear();
                 string query = (_state.SettingsSearchQuery ?? "").Trim();
+                SettingsCategory railActiveCat = EffectiveRailCategory(_state.ActiveSettingsCat);
+                if (railActiveCat != _state.ActiveSettingsCat)
+                    SelectSettingsCategoryFromSearch(_state.ActiveSettingsCat);
                 foreach (var entry in Categories)
                 {
+                    bool kwMatch = SearchKeywordsFor(entry.Cat).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (!kwMatch && entry.Cat == SettingsCategory.Island)
+                    {
+                        kwMatch = (SearchKeywordsFor(SettingsCategory.Panels) + SearchKeywordsFor(SettingsCategory.Calls) +
+                                   SearchKeywordsFor(SettingsCategory.Streaming) + SearchKeywordsFor(SettingsCategory.Gaming) +
+                                   SearchKeywordsFor(SettingsCategory.AiAgents)).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+                    }
+                    else if (!kwMatch && entry.Cat == SettingsCategory.Tools)
+                    {
+                        kwMatch = (SearchKeywordsFor(SettingsCategory.Keys) + SearchKeywordsFor(SettingsCategory.Accessibility) +
+                                   SearchKeywordsFor(SettingsCategory.About)).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+                    }
                     if (query.Length == 0 ||
                         entry.Label.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        SearchKeywordsFor(entry.Cat).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
+                        kwMatch)
                     {
                         _visibleCats.Add(entry);
                     }
                 }
 
-                float navTop = 94.0f;
-                float navStep = Math.Clamp((LH - navTop - 56.0f) / Math.Max(1, _visibleCats.Count), 22.0f, 32.0f);
-                float navH = navStep - 3.0f;
+                float navTop = 96.0f;
+                float navStep = Math.Clamp((LH - navTop - 56.0f) / Math.Max(1, _visibleCats.Count), 30.0f, 38.0f);
+                float navH = navStep - 4.0f;
 
                 // Slide the highlight pill to the active row
-                int activeIndex = _visibleCats.FindIndex(c => c.Cat == _state.ActiveSettingsCat);
+                int activeIndex = _visibleCats.FindIndex(c => c.Cat == EffectiveRailCategory(_state.ActiveSettingsCat));
                 if (activeIndex >= 0) _navTargetY = navTop + activeIndex * navStep;
                 if (_navY <= 0.0f && activeIndex >= 0) { _navY = _navTargetY; _navSpring.Snap(_navTargetY); }
 
@@ -1280,10 +1347,11 @@ namespace OpenPixel.UI
                     float rowY = navTop + i * navStep;
                     var row = new RectangleF(12, rowY, RailWidth - 24, navH);
                     bool hov = _renderer.IsHovered(row, _mouseX, _mouseY);
-                    float hoverT = GetHover($"cat-{cat}", hov && cat != _state.ActiveSettingsCat);
+                    SettingsCategory effectiveCur = EffectiveRailCategory(_state.ActiveSettingsCat);
+                    float hoverT = GetHover($"cat-{cat}", hov && cat != effectiveCur);
                     if (hoverT > 0.01f) _renderer.FillRoundedRect(row, 8, Color.FromArgb((int)(16 * hoverT), 255, 255, 255));
 
-                    bool active = cat == _state.ActiveSettingsCat;
+                    bool active = cat == effectiveCur;
                     float lift = active ? 0.0f : hoverT;
                     Color rowText = active
                         ? Color.FromArgb(255, 245, 245, 247)
@@ -1329,9 +1397,9 @@ namespace OpenPixel.UI
                 if (appearancePage)
                     RenderAppearancePreview(paneX, Math.Max(160.0f, paneW - 48.0f), 54.0f, islandTheme, s);
 
-                var (_, titleLabel, _) = Array.Find(Categories, c => c.Cat == _state.ActiveSettingsCat);
-                float titleTop = appearancePage ? 206.0f : 54.0f;
-                float viewTop = appearancePage ? 272.0f : ViewTop;
+                var (_, titleLabel, _) = Array.Find(Categories, c => c.Cat == EffectiveRailCategory(_state.ActiveSettingsCat));
+                float titleTop = appearancePage ? 208.0f : 54.0f;
+                float viewTop = appearancePage ? 282.0f : ViewTop;
                 _renderer.DrawTextStr(searchActive ? "SEARCH RESULTS" : "SETTINGS", new RectangleF(paneX, titleTop - fadeOffset, 240, 14), 8.2f, false, Color.FromArgb(255, 116, 116, 122), mono: true);
                 _renderer.DrawTextStr(searchActive ? $"\"{query}\"" : (titleLabel ?? "Settings"), new RectangleF(paneX, titleTop + 16 - fadeOffset, 420, 36), 22.0f, true, Color.FromArgb(255, 245, 245, 247));
 
@@ -1389,7 +1457,7 @@ namespace OpenPixel.UI
                             {
                                 _state.SettingsSearchQuery = "";
                                 _searchFocused = false;
-                                _state.ActiveSettingsCat = destCat;
+                                SelectSettingsCategoryFromSearch(destCat);
                                 _scrollTarget = 0.0f;
                                 _scrollShown = 0.0f;
                                 _contentFade = 0.0f;
@@ -1418,9 +1486,9 @@ namespace OpenPixel.UI
                         // The card has to measure every row it actually draws.
                         float surfaceH = CardHeight(
                             SegH, SliderH, SliderH, SliderH, SliderH, SliderH, 38.0f, SegH, HairH,   // shape, sizes, idle length, idle width, font, reset, motion
-                            22.0f, 46.0f, 82.0f,                           // Surface title, copy, theme pills
+                            22.0f, 64.0f, 82.0f,                           // Surface title, copy, theme pills
                             SliderH, SegH,                                 // glass blur, accent palette
-                            24.0f, 38.0f, 78.0f,                           // Font title, copy, font pills
+                            24.0f, 48.0f, 78.0f,                           // Font title, copy, font pills
                             SegH, HairH, SliderH);                         // card background, corners
                         Card(py, surfaceH, paneX, paneW, cardBg, hairline);
                         float cy = py + 14.0f;
@@ -1499,10 +1567,13 @@ namespace OpenPixel.UI
                         // Exact 11 Surface Theme pills in 2 rows matching image_8
                         _renderer.DrawTextStr("Surface", new RectangleF(paneX + 16, cy, paneW - 32, 20), 11.4f, true, contentTheme.TextPrimary);
                         cy += 22.0f;
-                        _renderer.DrawTextStr(
-                            "Glass bends and softly blurs what's behind the island; Graphite is a lighter black; Acrylic lets the desktop show through; Pure black is true OLED black. Ros\u00E9, Lavender, Peach, Sakura and Candy glass are soft themes.",
-                            new RectangleF(paneX + 16, cy, paneW - 32, 42), 9.4f, false, contentTheme.TextMuted, noWrap: false);
-                        cy += 46.0f;
+                        if (IsRowVisible(cy, 62.0f))
+                        {
+                            _renderer.DrawTextStr(
+                                "Glass bends and softly blurs what's behind the island; Graphite is a lighter black; Acrylic lets the desktop show through; Pure black is true OLED black. Ros\u00E9, Lavender, Peach, Sakura and Candy glass are soft themes.",
+                                new RectangleF(paneX + 16, cy, paneW - 32, 60), 9.2f, false, contentTheme.TextMuted, vAlign: StringAlignment.Near, noWrap: false);
+                        }
+                        cy += 64.0f;
 
                         (string Label, SurfaceTheme Theme)[] allThemes =
                         {
@@ -1559,10 +1630,13 @@ namespace OpenPixel.UI
                         // Font selector (6 fonts: Geist default, Inter, Roboto, Noto Sans, Manrope, Nunito)
                         _renderer.DrawTextStr("Font", new RectangleF(paneX + 16, cy + 4, paneW - 32, 20), 11.4f, true, contentTheme.TextPrimary);
                         cy += 24.0f;
-                        _renderer.DrawTextStr(
-                            "The letters the island, the taskbar and this window write in. Every one writes all of meniq's languages; numbers keep their own even-width font.",
-                            new RectangleF(paneX + 16, cy, paneW - 32, 34), 9.4f, false, contentTheme.TextMuted, noWrap: false);
-                        cy += 38.0f;
+                        if (IsRowVisible(cy, 46.0f))
+                        {
+                            _renderer.DrawTextStr(
+                                "Typeface used for the island, taskbar, and Settings. Supports all meniq scripts with tabular numerals.",
+                                new RectangleF(paneX + 16, cy, paneW - 32, 44), 9.2f, false, contentTheme.TextMuted, vAlign: StringAlignment.Near, noWrap: false);
+                        }
+                        cy += 48.0f;
                         var fontBox = new RectangleF(paneX + 16, cy, Math.Min(paneW - 32, 360.0f), 68.0f);
                         _renderer.FillRoundedRect(fontBox, 12, Color.FromArgb(20, 255, 255, 255));
                         _renderer.DrawRoundedRect(fontBox, 12, hairline, 1.0f);
@@ -1634,6 +1708,14 @@ namespace OpenPixel.UI
 
                     case SettingsCategory.Island:
                     {
+                        _islandSubTab = DrawStudioSubTabs(
+                            new[] { "Behavior & Tabs", "Notifications", "Calls & Mic", "Streaming & Gaming", "AI Agents" },
+                            _islandSubTab, "isub", paneX, ref py, paneW, contentTheme);
+                        if (_islandSubTab == 1) goto case SettingsCategory.Panels;
+                        if (_islandSubTab == 2) goto case SettingsCategory.Calls;
+                        if (_islandSubTab == 3) goto case SettingsCategory.Streaming;
+                        if (_islandSubTab == 4) goto case SettingsCategory.AiAgents;
+
                         Section("BEHAVIOR", paneX, ref py, contentTheme);
                         ToggleCard("Auto-hide notch", "Stays in normal pill mode on your desktop and collapses to the slim idle line over maximized/fullscreen apps.", paneX, ref py, paneW,
                             s.NotchAutoHide, "notch_autohide", cardBg, hairline, contentTheme, () =>
@@ -1952,6 +2034,7 @@ namespace OpenPixel.UI
 
                     case SettingsCategory.General:
                     {
+                        RenderHomeHeroSection(paneX, ref py, paneW, s, contentTheme);
                         Section("LANGUAGE", paneX, ref py, contentTheme);
                         {
                             float leftW = paneW - 220.0f;
@@ -2353,205 +2436,13 @@ namespace OpenPixel.UI
 
                     case SettingsCategory.Widgets:
                     {
-                        Section("WIDGETS", paneX, ref py, contentTheme);
-                        s.IslandWidgets ??= new List<string> { "calendar", "focus", "weather", "stats" };
-                        ToggleRow("Edit desktop widgets layout", _state.WidgetsEditMode ? "Drag or resize any widget, then click Done" : "Turn on move handles and corner resize grips", paneX, ref py, paneW,
-                            _state.WidgetsEditMode, "wedit-mode", contentTheme, () =>
-                            {
-                                AuxiliaryWindows.SetWidgetsEditMode(_state, !_state.WidgetsEditMode);
-                                NotifyChanged();
-                            });
-                        FlatToggleRow(
-                            "Individual widget tabs in the notch",
-                            "Give each widget its own full-size tab/page inside the Widgets panel instead of grouping 4 into a 2x2 grid.",
-                            paneX, ref py, paneW, s.WidgetsTabbedMode, "wtabs-mode", contentTheme, 56.0f, true, () =>
-                            {
-                                s.WidgetsTabbedMode = !s.WidgetsTabbedMode;
-                                NotifyChanged();
-                            });
-                        FlatToggleRow(
-                            "Per-wallpaper widget layouts",
-                            "Remember different widget positions and theme for each wallpaper. Turn off to keep the same layout across all wallpapers.",
-                            paneX, ref py, paneW, s.PerWallpaperWidgetLayouts, "wperwall-mode", contentTheme, 56.0f, true, () =>
-                            {
-                                s.PerWallpaperWidgetLayouts = !s.PerWallpaperWidgetLayouts;
-                                NotifyChanged();
-                            });
-                        float introH = Math.Max(26.0f, 22.0f * UiScale * (UiScale > 1.15f ? 1.85f : 1.15f));
-                        _renderer.DrawTextStr(
-                            $"{s.IslandWidgets.Count} of 4 on the island. Click a widget to add or remove it; pin any widget (including Custom date) to your desktop.",
-                            new RectangleF(paneX, py, paneW, introH), 10.0f, false, contentTheme.TextMuted, noWrap: false);
-                        py += introH + 6.0f;
-
-                        RenderIslandWidgetCardsGrid(paneX, ref py, paneW, s, contentTheme);
-
-                        py += 12.0f;
-                        RenderIosWidgetGallerySection(paneX, ref py, paneW, s, contentTheme);
-
-                        py += 14.0f;
-                        Section("WIDGET STYLE", paneX, ref py, contentTheme);
-                        int dcScale = Math.Clamp(s.DayClockScalePercent, 50, 200);
-                        FlatSliderRow("Desktop widget size", null, $"{dcScale}%", paneX, ref py, paneW, (dcScale - 50.0f) / 150.0f, "dc-size", contentTheme, n =>
-                        {
-                            s.DayClockScalePercent = Math.Clamp((int)MathF.Round(50.0f + n * 150.0f), 50, 200);
-                            AuxiliaryWindows.ApplyDayClockSettings(_state);
-                            NotifyChanged();
-                        });
-
-                        RenderDayClockColorWheelRow(paneX, ref py, paneW, s, contentTheme);
+                        RenderWidgetStudioPage(paneX, ref py, paneW, s, contentTheme);
                         break;
                     }
 
                     case SettingsCategory.Wallpaper:
                     {
-                        RenderDesktopTemplatesAndWallsSection(paneX, ref py, paneW, s, contentTheme);
-
-                        Section("DESKTOP WALLPAPER PICKER", paneX, ref py, contentTheme);
-                        if (IsRowVisible(py, 68.0f))
-                        {
-                            string wpKey = string.IsNullOrWhiteSpace(s.HotkeyWallpaperPicker) ? "Ctrl+Alt+W" : s.HotkeyWallpaperPicker;
-                            _renderer.DrawTextStr("Interactive home screen picker", new RectangleF(paneX, py + 4, paneW - 290, 20), 11.4f, true, contentTheme.TextPrimary);
-                            _renderer.DrawTextStr($"Transparent Matuwall-style floating carousel · Shortcut: {wpKey} (←/→ browse, Enter apply, Esc close)",
-                                new RectangleF(paneX, py + 24, paneW - 290, 32), 9.2f, false, contentTheme.TextMuted, noWrap: false);
-                            AccentButton("Open picker", paneX + paneW - 282, py + 12, 96, contentTheme, IslandMainForm.ToggleWallpaperPicker);
-                            SmallButton("Hotkey", paneX + paneW - 180, py + 13, 86, contentTheme, () =>
-                            {
-                                string next = TextPromptForm.Ask("Wallpaper picker shortcut",
-                                    "Global hotkey (e.g. Ctrl+Alt+W, Alt+W, F9):", wpKey);
-                                if (!string.IsNullOrWhiteSpace(next))
-                                {
-                                    s.HotkeyWallpaperPicker = next.Trim();
-                                    IslandMainForm.ReRegisterGlobalHotkeys();
-                                    NotifyChanged();
-                                }
-                            });
-                            SmallButton("Folder", paneX + paneW - 88, py + 13, 84, contentTheme, () => FeatureActions.PickWallpaperFolder(_state));
-                        }
-                        py += 70.0f;
-
-                        Section("LIVE WALLPAPER", paneX, ref py, contentTheme);
-                        FlatToggleRow(
-                            "Play a live wallpaper",
-                            "A video of your own plays behind the desktop icons. It plays only while you can see the desktop, on battery too: it pauses under windows and in games, and lets its memory go when nobody has seen it for a minute.",
-                            paneX, ref py, paneW, s.LiveVideoWallpaperEnabled, "wp-play", contentTheme, 92.0f, true,
-                            () =>
-                            {
-                                s.LiveVideoWallpaperEnabled = !s.LiveVideoWallpaperEnabled;
-                                AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
-                                NotifyChanged();
-                            });
-
-                        // Video file picker row
-                        {
-                            float leftW = paneW - 256.0f;
-                            _renderer.DrawTextStr("Video", new RectangleF(paneX, py + 6, leftW, 20), 11.4f, true, contentTheme.TextPrimary);
-                            _renderer.DrawTextStr(
-                                "MP4, MOV, MKV, WebM, WMV or AVI from your own files. It plays without sound, decoded by the graphics card. A video the size of your screen, at 30 frames a second, costs the least.",
-                                new RectangleF(paneX, py + 28, leftW, 56), 9.5f, false, contentTheme.TextMuted, noWrap: false);
-
-                            string fileLabel = string.IsNullOrWhiteSpace(s.LiveVideoWallpaperPath)
-                                ? "No video chosen"
-                                : Path.GetFileName(s.LiveVideoWallpaperPath);
-                            var btnRect = new RectangleF(paneX + paneW - 134, py + 28, 134, 30);
-                            _renderer.DrawTextStr(fileLabel, new RectangleF(btnRect.X - 118, py + 33, 110, 20), 9.6f, false, contentTheme.TextMuted, hAlign: StringAlignment.Far);
-
-                            float btnHov = GetHover("wp-choose", _renderer.IsHovered(btnRect, _mouseX, _mouseY));
-                            _renderer.FillRoundedRect(btnRect, 15, Mix(Color.FromArgb(255, 16, 16, 18), Color.FromArgb(255, 28, 28, 32), btnHov));
-                            _renderer.DrawRoundedRect(btnRect, 15, Mix(Color.FromArgb(255, 48, 48, 54), Color.FromArgb(255, 84, 84, 92), btnHov), 1.0f);
-                            _renderer.DrawTextStr("Choose a video...", btnRect, 9.8f, true, contentTheme.TextPrimary, hAlign: StringAlignment.Center);
-                            if (ControlVisible(btnRect))
-                            {
-                                _renderer.AddHitRegion("wp-choose", btnRect, () =>
-                                {
-                                    using var dialog = new OpenFileDialog
-                                    {
-                                        Title = "Choose a video wallpaper",
-                                        Filter = "Video files (*.mp4;*.mov;*.mkv;*.webm;*.wmv;*.avi)|*.mp4;*.mov;*.mkv;*.webm;*.wmv;*.avi|All files (*.*)|*.*",
-                                        CheckFileExists = true
-                                    };
-                                    if (dialog.ShowDialog() == DialogResult.OK)
-                                    {
-                                        s.MonitorVideoWallpapers?.Clear();
-                                        s.LiveVideoWallpaperPath = dialog.FileName;
-                                        s.LiveVideoWallpaperEnabled = true;
-                                        AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
-                                        NotifyChanged();
-                                        RenderNow();
-                                    }
-                                });
-                            }
-
-                            py += 92.0f;
-                            _renderer.DrawLine(paneX, py, paneX + paneW, py, Color.FromArgb(255, 30, 30, 32), 1.0f);
-                            py += 12.0f;
-
-                            string status = !s.LiveVideoWallpaperEnabled
-                                ? "Off."
-                                : string.IsNullOrWhiteSpace(s.LiveVideoWallpaperPath)
-                                    ? "Ready — choose a video to start."
-                                    : $"Playing {Path.GetFileName(s.LiveVideoWallpaperPath)}.";
-                            _renderer.DrawTextStr(status, new RectangleF(paneX, py, paneW, 20), 9.6f, false, contentTheme.TextMuted);
-                            py += 30.0f;
-                        }
-
-                        FlatToggleRow(
-                            "Pause wallpaper under maximized windows",
-                            "Automatically pauses live video decoding when a game or maximized app covers that display.",
-                            paneX, ref py, paneW, s.PauseVideoWallpaperWhenCovered, "wpcovered", contentTheme, 66.0f, true,
-                            () =>
-                            {
-                                s.PauseVideoWallpaperWhenCovered = !s.PauseVideoWallpaperWhenCovered;
-                                NotifyChanged();
-                            });
-
-                        Section("COLORS", paneX, ref py, contentTheme);
-                        float hueDeg = Math.Clamp(s.WallpaperHue, -180.0f, 180.0f);
-                        FlatSliderRow(
-                            "Hue",
-                            "Turns every color of the video around the color wheel: 180 makes blue orange.",
-                            $"{(int)MathF.Round(hueDeg)}\u00B0",
-                            paneX, ref py, paneW, (hueDeg + 180.0f) / 360.0f, "wp-hue", contentTheme, n =>
-                            {
-                                s.WallpaperHue = MathF.Round(-180.0f + n * 360.0f);
-                                AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
-                                NotifyChanged();
-                            });
-
-                        float satPct = Math.Clamp(s.WallpaperSaturation, 0.0f, 200.0f);
-                        FlatSliderRow(
-                            "Saturation",
-                            "Less color to the left, more to the right. 100 is the video as it was made.",
-                            $"{(int)MathF.Round(satPct)}%",
-                            paneX, ref py, paneW, satPct / 200.0f, "wp-sat", contentTheme, n =>
-                            {
-                                s.WallpaperSaturation = MathF.Round(n * 200.0f);
-                                AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
-                                NotifyChanged();
-                            });
-
-                        float brightOffset = Math.Clamp(s.WallpaperBrightness - 100.0f, -100.0f, 100.0f);
-                        FlatSliderRow(
-                            "Brightness",
-                            "Darker below 0, lighter above it.",
-                            $"{(int)MathF.Round(brightOffset)}",
-                            paneX, ref py, paneW, (brightOffset + 100.0f) / 200.0f, "wp-bright", contentTheme, n =>
-                            {
-                                s.WallpaperBrightness = Math.Clamp(MathF.Round(n * 200.0f), 0.0f, 200.0f);
-                                AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
-                                NotifyChanged();
-                            });
-
-                        float contrastPct = Math.Clamp(s.WallpaperContrast, 0.0f, 200.0f);
-                        FlatSliderRow(
-                            "Contrast",
-                            "Lower softens highlights and shadows; 100 is original contrast.",
-                            $"{(int)MathF.Round(contrastPct)}%",
-                            paneX, ref py, paneW, contrastPct / 200.0f, "wp-contrast", contentTheme, n =>
-                            {
-                                s.WallpaperContrast = MathF.Round(n * 200.0f);
-                                AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
-                                NotifyChanged();
-                            });
+                        RenderWallpaperStudioPage(paneX, ref py, paneW, s, contentTheme);
                         break;
                     }
 
@@ -2601,6 +2492,11 @@ namespace OpenPixel.UI
                         ToggleCard("OBS recording pill", "Live recording timer while OBS records", paneX, ref py, paneW,
                             s.ShowObsRecPill, "obspill", cardBg, hairline, contentTheme,
                             () => { s.ShowObsRecPill = !s.ShowObsRecPill; NotifyChanged(); });
+                        if (_state.ActiveSettingsCat == SettingsCategory.Island && _islandSubTab == 3)
+                        {
+                            py += 10.0f;
+                            goto case SettingsCategory.Gaming;
+                        }
                         break;
                     }
 
@@ -2697,6 +2593,13 @@ namespace OpenPixel.UI
 
                     case SettingsCategory.Tools:
                     {
+                        _systemSubTab = DrawStudioSubTabs(
+                            new[] { "Phone Link & Tools", "Shortcuts & Alt+Q", "Accessibility", "About & Updates" },
+                            _systemSubTab, "ssub", paneX, ref py, paneW, contentTheme);
+                        if (_systemSubTab == 1) goto case SettingsCategory.Keys;
+                        if (_systemSubTab == 2) goto case SettingsCategory.Accessibility;
+                        if (_systemSubTab == 3) goto case SettingsCategory.About;
+
                         Section("MENIQ LINK (IPHONE, CLIPBOARD & FILES)", paneX, ref py, contentTheme);
                         LocalNetworkServers.DetectPrivateNetworkAndLocalIp(_state);
                         LocalNetworkServers.EnsurePhoneLinkToken(_state);
@@ -3070,6 +2973,10 @@ namespace OpenPixel.UI
                 }
 
                 _renderer.EndLayeredFrame(Handle, Location, (byte)Math.Clamp((int)MathF.Round(254.0f * _windowReveal), 0, 254));
+                double elapsedMs = Stopwatch.GetElapsedTime(frameStartTs).TotalMilliseconds;
+                LastMeasuredScrollFrameMs = LastMeasuredScrollFrameMs <= 0.001
+                    ? elapsedMs
+                    : (LastMeasuredScrollFrameMs * 0.7 + elapsedMs * 0.3);
             }
         }
 
@@ -3855,7 +3762,7 @@ namespace OpenPixel.UI
         // One preview renderer draws every card. A drawing failure is caught here,
         // remembered for the session, and reported so the card can fall back to the
         // live island tile instead of aborting the whole Settings frame.
-        private bool DrawDesktopWidgetPreview(WidgetType type, RectangleF r)
+        private bool DrawDesktopWidgetPreview(WidgetType type, RectangleF r, string archetype = "", string sizeClass = "medium")
         {
             if (_failedDesktopPreviews.Contains(type)) return false;
 
@@ -3871,7 +3778,7 @@ namespace OpenPixel.UI
                 _renderer.SuppressHitRegions = true;
                 using var clipPath = CreateRoundedPath(r, 14.0f);
                 _renderer.G.SetClip(clipPath, CombineMode.Intersect);
-                drawn = _widgetPreviewForm.DrawPreviewTo(type, r);
+                drawn = _widgetPreviewForm.DrawPreviewTo(type, r, archetype, sizeClass);
             }
             catch
             {
@@ -4081,6 +3988,10 @@ namespace OpenPixel.UI
             float r = size * 0.45f;
             switch (icon)
             {
+                case "home":
+                    _renderer.G.DrawLines(pen, new[] { new PointF(cx - r, cy - r * 0.1f), new PointF(cx, cy - r * 0.85f), new PointF(cx + r, cy - r * 0.1f) });
+                    _renderer.G.DrawLines(pen, new[] { new PointF(cx - r * 0.72f, cy - r * 0.1f), new PointF(cx - r * 0.72f, cy + r * 0.75f), new PointF(cx + r * 0.72f, cy + r * 0.75f), new PointF(cx + r * 0.72f, cy - r * 0.1f) });
+                    return;
                 case "island":
                     _renderer.DrawRoundedRect(new RectangleF(cx - r, cy - r * 0.72f, r * 2, r * 1.44f), 2.5f, color, 1.3f);
                     _renderer.G.DrawLine(pen, cx - r * 0.45f, cy - r * 0.3f, cx + r * 0.45f, cy - r * 0.3f);
@@ -4181,8 +4092,8 @@ namespace OpenPixel.UI
                 _renderer.FillRoundedRect(new RectangleF(row.X - 6, row.Y - 2, row.Width + 12, row.Height), 9, Color.FromArgb((int)(10 * hover), 255, 255, 255));
             float titleH = Math.Max(20.0f, 19.0f * UiScale);
             float subTop = y + 3.0f + titleH;
-            _renderer.DrawTextStr(title, new RectangleF(x, y + 3, w - 70, titleH), 11.5f, true, theme.TextPrimary);
-            _renderer.DrawTextStr(sub, new RectangleF(x, subTop, w - 70, Math.Max(16.0f, rowH - (subTop - y) - 2.0f)), 9.6f, false, theme.TextMuted, noWrap: false);
+            _renderer.DrawTextStr(title, new RectangleF(x, y + 3, w - 70, titleH), 11.4f, true, theme.TextPrimary);
+            _renderer.DrawTextStr(sub, new RectangleF(x, subTop, w - 70, Math.Max(18.0f, rowH - (subTop - y) - 2.0f)), 9.4f, false, theme.TextMuted, vAlign: StringAlignment.Near, noWrap: false);
             DrawSwitch(x + w - 52, y + (rowH - 24.0f) * 0.5f, 52, 24, GetToggle(key, value), hover, theme);
             if (ControlVisible(row))
             {
@@ -4274,11 +4185,14 @@ namespace OpenPixel.UI
         {
             float segRowH = SegH;
             if (!IsRowVisible(y, segRowH)) { y += segRowH; return; }
+            float segW = items.Length >= 5
+                ? Math.Clamp(w * 0.62f, 260.0f, Math.Max(260.0f, w - 148.0f))
+                : Math.Clamp(w * 0.56f, 224.0f, Math.Max(224.0f, w - 168.0f));
+            float segL = x + w - segW;
+            float leftTextW = Math.Max(110.0f, segL - x - 12.0f);
             float segTitleH = Math.Max(20.0f, 19.0f * UiScale);
-            _renderer.DrawTextStr(label, new RectangleF(x, y + 2, 178, segTitleH), 11.5f, true, theme.TextPrimary);
-            _renderer.DrawTextStr(sub, new RectangleF(x, y + 2 + segTitleH, 182, Math.Max(14.0f, segRowH - segTitleH - 4.0f)), 9.0f, false, theme.TextFaint);
-            float segL = x + 186.0f;
-            float segW = Math.Max(60.0f, w - 186.0f);
+            _renderer.DrawTextStr(label, new RectangleF(x, y + 2, leftTextW, segTitleH), 11.2f, true, theme.TextPrimary);
+            _renderer.DrawTextStr(sub, new RectangleF(x, y + 2 + segTitleH, leftTextW, Math.Max(18.0f, segRowH - segTitleH - 4.0f)), 8.8f, false, theme.TextFaint, vAlign: StringAlignment.Near, noWrap: false);
             float pad = 3.0f;
             float innerW = segW - pad * 2.0f;
             float gap = 3.0f;
@@ -4673,6 +4587,7 @@ namespace OpenPixel.UI
                 _lyricsPreviewBmp = null;
                 _lyricsPreviewRenderer?.Dispose();
                 _lyricsPreviewRenderer = null;
+                DisposeStudioResources();
                 _wheelBitmap = null;
                 _bgCacheBitmap = null;
                 _renderer.Dispose();

@@ -51,10 +51,127 @@ namespace OpenPixel.UI
             return form.TryGetAverageColor(out color);
         }
 
-        public static bool IsDesktopWidgetPinned(GlobalAppState state, WidgetType type)
+        public static IReadOnlyList<DesktopWidgetForm> GetActiveDesktopWidgets()
         {
-            if (_widgets.Exists(w => !w.IsDisposed && w.WidgetType == type)) return true;
-            return state?.Settings?.PinnedWidgets != null && state.Settings.PinnedWidgets.Exists(p => p != null && p.Type == (int)type);
+            _widgets.RemoveAll(w => w == null || w.IsDisposed);
+            return _widgets.AsReadOnly();
+        }
+
+        public static bool IsDesktopWidgetPinned(GlobalAppState state, WidgetType type, string archetype = "")
+        {
+            if (string.IsNullOrWhiteSpace(archetype))
+            {
+                if (_widgets.Exists(w => !w.IsDisposed && w.WidgetType == type)) return true;
+                return state?.Settings?.PinnedWidgets != null && state.Settings.PinnedWidgets.Exists(p => p != null && p.Type == (int)type);
+            }
+            if (_widgets.Exists(w => !w.IsDisposed && w.WidgetType == type && string.Equals(w.Archetype ?? "", archetype, StringComparison.OrdinalIgnoreCase)))
+                return true;
+            return state?.Settings?.PinnedWidgets != null && state.Settings.PinnedWidgets.Exists(p =>
+                p != null && p.Type == (int)type && string.Equals(p.Archetype ?? "", archetype, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public static DesktopWidgetForm AddDesktopWidgetPreset(
+            GlobalAppState state, WidgetType type, string archetype = "", string sizeClass = "medium",
+            string defaultLabel = "", int styleMode = 0, string defaultFont = "", List<int> stackTypes = null)
+        {
+            if (state == null) return null;
+            int x = 56 + (_widgets.Count % 8) * 34;
+            int y = 92 + (_widgets.Count % 6) * 28;
+            string iid = Guid.NewGuid().ToString("N").Substring(0, 8);
+            var rec = new WidgetPinRecord
+            {
+                InstanceId = iid,
+                Type = (int)type,
+                X = x,
+                Y = y,
+                ScalePercent = 100,
+                StyleMode = styleMode,
+                OpacityPercent = 100,
+                CornerRadiusDip = (int)type >= 24 ? 26.0f : 22.0f,
+                Archetype = archetype ?? "",
+                FontFamily = defaultFont ?? "",
+                Align = archetype == "bottom-left-editorial" ? "left" : "left",
+                Label = defaultLabel ?? "",
+                SizeClass = string.IsNullOrWhiteSpace(sizeClass) ? "medium" : sizeClass.Trim().ToLowerInvariant(),
+                StackTypes = stackTypes != null ? new List<int>(stackTypes) : new List<int>()
+            };
+            var form = new DesktopWidgetForm(state, type, x, y);
+            form.InstanceId = iid;
+            form.StyleMode = rec.StyleMode;
+            form.CornerRadiusDip = rec.CornerRadiusDip;
+            form.ApplyArchetypeMetadata(rec);
+            form.ApplyScale(100, keepTopLeft: true);
+            _widgets.Add(form);
+            form.Show();
+            form.AttachAndRender();
+            state.Settings.PinnedWidgets ??= new List<WidgetPinRecord>();
+            state.Settings.PinnedWidgets.Add(rec);
+            SaveCurrentWallpaperLayout(state);
+            ConfigManager.SaveAtomic(state);
+            return form;
+        }
+
+        public static DesktopWidgetForm DuplicateDesktopWidget(GlobalAppState state, DesktopWidgetForm source)
+        {
+            if (state == null || source == null || source.IsDisposed) return null;
+            string iid = Guid.NewGuid().ToString("N").Substring(0, 8);
+            var rec = new WidgetPinRecord
+            {
+                InstanceId = iid,
+                Type = (int)source.WidgetType,
+                X = source.ScreenX + 26,
+                Y = source.ScreenY + 26,
+                ScalePercent = source.ScalePercent,
+                StyleMode = source.StyleMode,
+                CustomAccentArgb = source.CustomColorArgb,
+                OpacityPercent = source.OpacityPercent,
+                GlassBlurOverride = source.GlassBlurOverride,
+                CornerRadiusDip = source.CornerRadiusDip,
+                Archetype = source.Archetype ?? "",
+                FontFamily = source.CustomFontFamily ?? "",
+                Align = source.CustomAlign ?? "left",
+                AccentHex = source.CustomAccentHex ?? "",
+                Label = source.CustomLabel ?? "",
+                SizeClass = string.IsNullOrWhiteSpace(source.SizeClass) ? "medium" : source.SizeClass,
+                StackTypes = source.StackTypes != null ? new List<int>(source.StackTypes) : new List<int>(),
+                ActiveStackIndex = source.ActiveStackIndex
+            };
+            var form = new DesktopWidgetForm(state, source.WidgetType, rec.X, rec.Y);
+            form.InstanceId = iid;
+            form.StyleMode = rec.StyleMode;
+            if (rec.CustomAccentArgb != 0) { form.CustomAccent = Color.FromArgb(rec.CustomAccentArgb); form.CustomColorArgb = rec.CustomAccentArgb; }
+            form.OpacityPercent = Math.Clamp(rec.OpacityPercent, 35, 100);
+            form.GlassBlurOverride = rec.GlassBlurOverride;
+            form.CornerRadiusDip = rec.CornerRadiusDip;
+            form.ApplyArchetypeMetadata(rec);
+            form.ApplyScale(rec.ScalePercent, keepTopLeft: true);
+            _widgets.Add(form);
+            form.Show();
+            form.AttachAndRender();
+            state.Settings.PinnedWidgets ??= new List<WidgetPinRecord>();
+            state.Settings.PinnedWidgets.Add(rec);
+            SaveCurrentWallpaperLayout(state);
+            ConfigManager.SaveAtomic(state);
+            return form;
+        }
+
+        public static void RemoveDesktopWidgetInstance(GlobalAppState state, DesktopWidgetForm target)
+        {
+            if (state == null || target == null) return;
+            _widgets.Remove(target);
+            if (!string.IsNullOrWhiteSpace(target.InstanceId))
+            {
+                state.Settings.PinnedWidgets?.RemoveAll(p => p != null && string.Equals(p.InstanceId, target.InstanceId, StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                state.Settings.PinnedWidgets?.RemoveAll(p => p != null && p.Type == (int)target.WidgetType &&
+                    string.Equals(p.Archetype ?? "", target.Archetype ?? "", StringComparison.OrdinalIgnoreCase) &&
+                    Math.Abs(p.X - target.ScreenX) <= 4 && Math.Abs(p.Y - target.ScreenY) <= 4);
+            }
+            try { target.Close(); target.Dispose(); } catch { }
+            SaveCurrentWallpaperLayout(state);
+            ConfigManager.SaveAtomic(state);
         }
 
         public static void ApplyDayClockSettings(GlobalAppState state)
@@ -227,10 +344,15 @@ namespace OpenPixel.UI
             foreach (WidgetPinRecord pin in new List<WidgetPinRecord>(state.Settings.PinnedWidgets))
             {
                 if (pin == null || !Enum.IsDefined(typeof(WidgetType), pin.Type)) continue;
+                if (string.IsNullOrWhiteSpace(pin.InstanceId))
+                    pin.InstanceId = Guid.NewGuid().ToString("N").Substring(0, 8);
                 WidgetType type = (WidgetType)pin.Type;
-                if (_widgets.Exists(w => w.WidgetType == type)) continue;
+                if (_widgets.Exists(w => !w.IsDisposed && (string.Equals(w.InstanceId, pin.InstanceId, StringComparison.OrdinalIgnoreCase) ||
+                    (w.WidgetType == type && string.Equals(w.Archetype ?? "", pin.Archetype ?? "", StringComparison.OrdinalIgnoreCase) && Math.Abs(w.ScreenX - pin.X) <= 2 && Math.Abs(w.ScreenY - pin.Y) <= 2))))
+                    continue;
 
                 var form = new DesktopWidgetForm(state, type, pin.X, pin.Y);
+                form.InstanceId = pin.InstanceId;
                 if (pin.StyleMode != 0) form.StyleMode = pin.StyleMode;
                 if (pin.CustomAccentArgb != 0) { form.CustomAccent = Color.FromArgb(pin.CustomAccentArgb); form.CustomColorArgb = pin.CustomAccentArgb; }
                 form.OpacityPercent = pin.OpacityPercent > 0 ? Math.Clamp(pin.OpacityPercent, 35, 100) : 100;
@@ -246,16 +368,24 @@ namespace OpenPixel.UI
 
         public static void NotifyWidgetLayoutChanged(GlobalAppState state, DesktopWidgetForm form)
         {
+            if (string.IsNullOrWhiteSpace(form.InstanceId))
+                form.InstanceId = Guid.NewGuid().ToString("N").Substring(0, 8);
             WidgetPinRecord record = state.Settings.PinnedWidgets.Find(p =>
-                p.Type == (int)form.WidgetType &&
-                string.Equals(p.Archetype ?? "", form.Archetype ?? "", StringComparison.OrdinalIgnoreCase));
+                p != null && string.Equals(p.InstanceId, form.InstanceId, StringComparison.OrdinalIgnoreCase));
             if (record == null)
-                record = state.Settings.PinnedWidgets.Find(p => p.Type == (int)form.WidgetType);
+                record = state.Settings.PinnedWidgets.Find(p =>
+                    p != null && string.IsNullOrWhiteSpace(p.InstanceId) &&
+                    p.Type == (int)form.WidgetType &&
+                    string.Equals(p.Archetype ?? "", form.Archetype ?? "", StringComparison.OrdinalIgnoreCase));
+            if (record == null)
+                record = state.Settings.PinnedWidgets.Find(p => p != null && p.Type == (int)form.WidgetType &&
+                    string.Equals(p.Archetype ?? "", form.Archetype ?? "", StringComparison.OrdinalIgnoreCase));
             if (record == null)
             {
-                record = new WidgetPinRecord { Type = (int)form.WidgetType };
+                record = new WidgetPinRecord { InstanceId = form.InstanceId, Type = (int)form.WidgetType };
                 state.Settings.PinnedWidgets.Add(record);
             }
+            record.InstanceId = form.InstanceId;
             record.X = form.ScreenX;
             record.Y = form.ScreenY;
             record.ScalePercent = form.ScalePercent;
@@ -317,6 +447,7 @@ namespace OpenPixel.UI
 
         private static WidgetPinRecord ClonePinRecord(WidgetPinRecord p) => new()
         {
+            InstanceId = string.IsNullOrWhiteSpace(p.InstanceId) ? Guid.NewGuid().ToString("N").Substring(0, 8) : p.InstanceId,
             Type = p.Type,
             X = p.X,
             Y = p.Y,

@@ -18,15 +18,87 @@ namespace OpenPixel.Services
     public static class WallpaperService
     {
         public static readonly string[] Fits = { "Fill", "Fit", "Span", "Center", "Tile" };
-        private static readonly string[] ImageExtensions = { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp" };
-        private static readonly string[] VideoExtensions = { ".mp4", ".mkv", ".mov", ".webm" };
-        private static readonly string[] Extensions = { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".mp4", ".mkv", ".mov", ".webm" };
+        private static readonly string[] ImageExtensions = { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".heic", ".heif" };
+        private static readonly string[] VideoExtensions = { ".mp4", ".mkv", ".mov", ".webm", ".avi", ".wmv" };
+        private static readonly string[] Extensions = { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".heic", ".heif", ".mp4", ".mkv", ".mov", ".webm", ".avi", ".wmv" };
 
         public static bool IsVideoFile(string path)
         {
             if (string.IsNullOrWhiteSpace(path)) return false;
             string ext = Path.GetExtension(path);
             return VideoExtensions.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public static bool IsImageFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            string ext = Path.GetExtension(path);
+            return ImageExtensions.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public static bool IsSupportedMediaFile(string path) => IsImageFile(path) || IsVideoFile(path);
+
+        public static void RecordRecentWallpaper(GlobalAppState state, string path)
+        {
+            if (state?.Settings == null || string.IsNullOrWhiteSpace(path)) return;
+            try
+            {
+                string full = Path.GetFullPath(path.Trim());
+                if (!File.Exists(full)) return;
+                lock (state.SyncRoot)
+                {
+                    state.Settings.RecentWallpapers ??= new List<string>();
+                    state.Settings.RecentWallpapers.RemoveAll(p => string.Equals(p, full, StringComparison.OrdinalIgnoreCase));
+                    state.Settings.RecentWallpapers.Insert(0, full);
+                    if (state.Settings.RecentWallpapers.Count > 10)
+                        state.Settings.RecentWallpapers.RemoveRange(10, state.Settings.RecentWallpapers.Count - 10);
+                }
+            }
+            catch { }
+        }
+
+        public static bool ApplyLocalMediaFile(GlobalAppState state, string filePath)
+        {
+            if (state == null || string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return false;
+            if (IsVideoFile(filePath))
+            {
+                try
+                {
+                    lock (state.SyncRoot)
+                    {
+                        state.Settings.ProceduralWallpaperTheme = 0;
+                        state.Settings.LiveShaderId = "";
+                        state.Settings.ActiveBuiltInWallpaper = "";
+                        state.Settings.ActiveDesktopTemplateId = "";
+                        state.Settings.MonitorVideoWallpapers?.Clear();
+                        state.Settings.LiveVideoWallpaperPath = filePath;
+                        state.Settings.LiveVideoWallpaperEnabled = true;
+                        state.Settings.WallpaperLastChangeMs = ConfigManager.GetTickMs();
+                        state.WallpaperError = "";
+                    }
+                    RecordRecentWallpaper(state, filePath);
+                    ConfigManager.SaveAtomic(state);
+                    try { AuxiliaryWindows.UpdateLiveVideoWallpaper(state); } catch { }
+                    try { AuxiliaryWindows.UpdateProceduralWallpaper(state); } catch { }
+                    WallpaperSyncService.NotifyWallpaperChanged(filePath);
+                    SkiaLiquidGlass.InvalidateWallpaperCache();
+                    WindowsSystemHooks.RequestUiWake();
+                    return true;
+                }
+                catch { return false; }
+            }
+
+            if (IsImageFile(filePath))
+            {
+                lock (state.SyncRoot)
+                {
+                    state.Settings.ActiveBuiltInWallpaper = "";
+                    state.Settings.ActiveDesktopTemplateId = "";
+                }
+                RecordRecentWallpaper(state, filePath);
+                return ApplyImageFile(state, filePath);
+            }
+            return false;
         }
         private static readonly object ScanGate = new();
 
@@ -229,6 +301,21 @@ namespace OpenPixel.Services
                             using var fs = File.Create(jpgOut);
                             jpgData.SaveTo(fs);
                             fs.Flush(flushToDisk: true);
+                        }
+                    }
+                    else
+                    {
+                        using var wicBmp = ShelfThumbCacheService.TryDecodeWithWicAsync(imagePath, 3840).GetAwaiter().GetResult();
+                        if (wicBmp != null)
+                        {
+                            using var wicImg = SKImage.FromBitmap(wicBmp);
+                            using SKData jpgData = wicImg?.Encode(SKEncodedImageFormat.Jpeg, 96);
+                            if (jpgData != null)
+                            {
+                                using var fs = File.Create(jpgOut);
+                                jpgData.SaveTo(fs);
+                                fs.Flush(flushToDisk: true);
+                            }
                         }
                     }
                 }

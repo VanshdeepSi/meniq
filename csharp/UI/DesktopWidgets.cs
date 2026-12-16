@@ -50,6 +50,7 @@ namespace OpenPixel.UI
         public float GlassBlurOverride { get; set; } = -1.0f;
         public float CornerRadiusDip { get; set; } = 22.0f;
         public int ScalePercent { get; private set; } = 100;
+        public string InstanceId { get; set; } = "";
         public string Archetype { get; set; } = "";
         public string CustomFontFamily { get; set; } = "";
         public string CustomAlign { get; set; } = "left";
@@ -67,6 +68,8 @@ namespace OpenPixel.UI
         public void ApplyArchetypeMetadata(WidgetPinRecord rec)
         {
             if (rec == null) return;
+            if (!string.IsNullOrWhiteSpace(rec.InstanceId)) InstanceId = rec.InstanceId;
+            else if (string.IsNullOrWhiteSpace(InstanceId)) InstanceId = Guid.NewGuid().ToString("N").Substring(0, 8);
             Archetype = rec.Archetype ?? "";
             CustomFontFamily = rec.FontFamily ?? "";
             CustomAlign = string.IsNullOrWhiteSpace(rec.Align) ? "left" : rec.Align.Trim().ToLowerInvariant();
@@ -489,11 +492,16 @@ namespace OpenPixel.UI
         //
         // Any exception is contained here and reported as false: a broken widget
         // preview must never abort the Settings frame.
-        public bool DrawPreviewTo(WidgetType type, RectangleF dest)
+        public bool DrawPreviewTo(WidgetType type, RectangleF dest, string archetype = "", string sizeClass = "medium")
         {
             if (IsDisposed || _renderer?.G == null || dest.Width <= 4 || dest.Height <= 4) return false;
 
-            int baseW = BaseWidth(type), baseH = BaseHeight(type);
+            Archetype = archetype ?? "";
+            SizeClass = string.IsNullOrWhiteSpace(sizeClass) ? "medium" : sizeClass;
+            int aw = DefaultArchetypeWidth(Archetype);
+            int ah = DefaultArchetypeHeight(Archetype);
+            int baseW = aw > 0 ? aw : ((int)type >= 24 ? (SizeClass == "small" ? 176 : 364) : BaseWidth(type));
+            int baseH = ah > 0 ? ah : ((int)type >= 24 ? (SizeClass == "large" ? 364 : 176) : BaseHeight(type));
             if (Width != baseW || Height != baseH)
             {
                 Width = baseW;
@@ -565,6 +573,7 @@ namespace OpenPixel.UI
                     case WidgetType.Batteries: DrawBatteries(ink, muted, faint, accent); break;
                     case WidgetType.FocusTimer: DrawFocusTimer(ink, muted, accent); break;
                     case WidgetType.PcStats: DrawPcStats(ink, muted, faint); break;
+                    case WidgetType.StockPrices: DrawStocks(ink, muted, faint, accent); break;
                     case WidgetType.NowPlaying: DrawNowPlaying(ink, muted, accent); break;
                     case WidgetType.MinimalClock:
                         if (!string.IsNullOrWhiteSpace(Archetype)) DrawArchetypeClock(now, ink, muted, accent);
@@ -578,6 +587,15 @@ namespace OpenPixel.UI
                     case WidgetType.Countdown: DrawCountdown(now, ink, muted, accent); break;
                     case WidgetType.DailyQuote: DrawDailyQuote(ink, muted, accent); break;
                     case WidgetType.OnlineFriends: DrawOnlineFriends(ink, muted, faint, accent); break;
+                    case WidgetType.CustomTile: DrawCustomTile(ink, muted, faint, accent); break;
+                    case WidgetType.IosBatteryRings: DrawIosBatteryRings(card, ink, muted, faint, accent); break;
+                    case WidgetType.IosSmartStack: DrawIosSmartStack(card, now, ink, muted, faint, accent); break;
+                    case WidgetType.IosWeatherSky: DrawIosWeatherSky(card, now, ink, muted, accent); break;
+                    case WidgetType.IosActivityRings: DrawIosActivityRings(card, ink, muted, accent); break;
+                    case WidgetType.IosCalendarCountdown: DrawIosCalendarCountdown(card, now, ink, muted, accent); break;
+                    case WidgetType.IosWorldClock: DrawIosWorldClock(card, now, ink, muted, accent); break;
+                    case WidgetType.IosPhotosMemory: DrawIosPhotosMemory(card, ink, muted, accent); break;
+                    case WidgetType.IosNowPlaying: DrawIosNowPlaying(card, ink, muted, accent); break;
                 }
                 return true;
             }
@@ -605,43 +623,50 @@ namespace OpenPixel.UI
 
         protected override void WndProc(ref Message m)
         {
-            const int WM_WINDOWPOSCHANGING = 0x0046;
-            const int WM_DISPLAYCHANGE = 0x007E;
-            const int WM_SETTINGCHANGE = 0x001A;
-            if (m.Msg == WM_WINDOWPOSCHANGING && !_isDragging)
+            try
             {
-                var wp = Marshal.PtrToStructure<WINDOWPOS>(m.LParam);
-                wp.hwndInsertAfter = new IntPtr(1); // HWND_BOTTOM: stay under active windows
-                wp.flags &= ~0x0004u; // Clear SWP_NOZORDER so bottom placement holds
-                Marshal.StructureToPtr(wp, m.LParam, false);
-            }
-            if (m.Msg == WM_DISPLAYCHANGE || m.Msg == WM_SETTINGCHANGE)
-            {
-                // A monitor change, wallpaper change, or Explorer restart invalidates the layer
-                // host and cached wallpaper glass; invalidate cache, re-host, and repaint.
-                DesktopLayer.Reset();
-                _layerAttached = false;
-                SkiaLiquidGlass.InvalidateWallpaperCache();
-                BeginInvoke(new Action(() =>
+                const int WM_WINDOWPOSCHANGING = 0x0046;
+                const int WM_DISPLAYCHANGE = 0x007E;
+                const int WM_SETTINGCHANGE = 0x001A;
+                if (m.Msg == WM_WINDOWPOSCHANGING && !_isDragging && m.LParam != IntPtr.Zero)
                 {
-                    if (IsDisposed) return;
-                    TryAttachToDesktopLayer();
-                    PositionWindow();
-                    AuxiliaryWindows.SyncWallpaperChangeIfNeeded(_state, force: true);
-                    ForceRenderNow();
-
-                    // Second pass 350ms later in case Windows finishes writing TranscodedWallpaper asynchronously
-                    var settle = new System.Windows.Forms.Timer { Interval = 350 };
-                    settle.Tick += (_, _) =>
+                    var wp = Marshal.PtrToStructure<WINDOWPOS>(m.LParam);
+                    wp.hwndInsertAfter = new IntPtr(1); // HWND_BOTTOM: stay under active windows
+                    wp.flags &= ~0x0004u; // Clear SWP_NOZORDER so bottom placement holds
+                    Marshal.StructureToPtr(wp, m.LParam, false);
+                }
+                if (m.Msg == WM_DISPLAYCHANGE || m.Msg == WM_SETTINGCHANGE)
+                {
+                    // A monitor change, wallpaper change, or Explorer restart invalidates the layer
+                    // host and cached wallpaper glass; invalidate cache, re-host, and repaint.
+                    DesktopLayer.Reset();
+                    _layerAttached = false;
+                    SkiaLiquidGlass.InvalidateWallpaperCache();
+                    BeginInvoke(new Action(() =>
                     {
-                        settle.Stop();
-                        settle.Dispose();
-                        if (IsDisposed || !IsHandleCreated) return;
-                        SkiaLiquidGlass.InvalidateWallpaperCache();
+                        if (IsDisposed) return;
+                        TryAttachToDesktopLayer();
+                        PositionWindow();
+                        AuxiliaryWindows.SyncWallpaperChangeIfNeeded(_state, force: true);
                         ForceRenderNow();
-                    };
-                    settle.Start();
-                }));
+
+                        // Second pass 350ms later in case Windows finishes writing TranscodedWallpaper asynchronously
+                        var settle = new System.Windows.Forms.Timer { Interval = 350 };
+                        settle.Tick += (_, _) =>
+                        {
+                            settle.Stop();
+                            settle.Dispose();
+                            if (IsDisposed || !IsHandleCreated) return;
+                            SkiaLiquidGlass.InvalidateWallpaperCache();
+                            ForceRenderNow();
+                        };
+                        settle.Start();
+                    }));
+                }
+            }
+            catch (Exception ex)
+            {
+                ConfigManager.LogCrash("DesktopWidgetForm.WndProc", ex);
             }
             base.WndProc(ref m);
         }
@@ -696,7 +721,7 @@ namespace OpenPixel.UI
                     float cardR = Math.Clamp(CornerRadiusDip, 4.0f, 36.0f);
                     float effBlur = GlassBlurOverride >= 0.0f ? Math.Clamp(GlassBlurOverride, 0.0f, 40.0f) : _state.Settings.GlassBlurRadius;
                     using GraphicsPath clipPath = RoundedPath(box, cardR);
-                    Region prevClip = _renderer.G.Clip;
+                    GraphicsState prevClipState = _renderer.G.Save();
                     _renderer.G.SetClip(clipPath, CombineMode.Replace);
                     if ((WidgetType == WidgetType.NowPlaying || WidgetType == WidgetType.IosNowPlaying) && StyleMode == 0 &&
                         _state.Settings.CardBackground == CardBackgroundMode.AlbumColours && _state.Media.HasSession)
@@ -723,7 +748,7 @@ namespace OpenPixel.UI
                                  : globalTheme.Fill;
                         _renderer.FillRoundedRect(box, cardR, bg);
                     }
-                    _renderer.G.Clip = prevClip;
+                    _renderer.G.Restore(prevClipState);
                     // Crisp diagonal glass rim shine matching OpenPixel widgets
                     Color rimTop = isLightSurface ? Color.FromArgb(56, 12, 12, 14) : Color.FromArgb(useGlass ? 92 : 64, 255, 255, 255);
                     Color rimBot = isLightSurface ? Color.FromArgb(20, 12, 12, 14) : Color.FromArgb(useGlass ? 32 : 20, 255, 255, 255);
@@ -3852,6 +3877,7 @@ namespace OpenPixel.UI
         {
             int h = 14; // top + bottom pad
             h += 28;    // header
+            h += 28;    // customize in Settings
             h += 28;    // edit layout toggle
             h += 30;    // lock toggle
             h += 44;    // scale pills
@@ -4054,6 +4080,16 @@ namespace OpenPixel.UI
                 _renderer.AddHitRegion(id, rect, onClick);
                 y += rowH;
             }
+
+            // Customize in Settings Studio
+            ToggleRow("wm-customize", "Customize in Settings...", false, () =>
+            {
+                SafeClose();
+                if (string.IsNullOrWhiteSpace(_widget.InstanceId))
+                    _widget.InstanceId = Guid.NewGuid().ToString("N").Substring(0, 8);
+                SettingsWindow.PendingSelectedWidgetInstanceId = _widget.InstanceId;
+                IslandMainForm.ActiveInstance?.OpenSettingsNow(SettingsCategory.Widgets);
+            }, rowH: 28.0f);
 
             // Edit widgets layout toggle
             ToggleRow("wm-edit", _state.WidgetsEditMode ? "Done editing widgets" : "Edit All Widgets (Move/Resize)", _state.WidgetsEditMode, () =>
@@ -4281,7 +4317,7 @@ namespace OpenPixel.UI
             ToggleRow("wm-unpin", "Unpin from desktop", false, () =>
             {
                 SafeClose();
-                AuxiliaryWindows.ToggleDesktopWidget(_state, _widget.WidgetType);
+                AuxiliaryWindows.RemoveDesktopWidgetInstance(_state, _widget);
             }, rowH: 28.0f, textCol: Color.FromArgb(255, 255, 92, 84));
 
             _renderer.EndLayeredFrame(Handle, Location, 255);

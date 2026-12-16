@@ -28,6 +28,73 @@ namespace OpenPixel.UI
         private static int _lastPhoneConnectedCount = 0;
         private static ClipboardEntry? _clipCopiedEntry;
         private static long _clipCopiedUntilMs;
+        private static readonly Dictionary<string, (Bitmap Thumb, int OrigW, int OrigH)> _clipThumbCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly Queue<string> _clipThumbOrder = new();
+
+        private static (Bitmap Thumb, int OrigW, int OrigH) GetOrLoadClipboardThumb(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return (null, 0, 0);
+            lock (_clipThumbCache)
+            {
+                if (_clipThumbCache.TryGetValue(path, out var hit))
+                    return hit;
+            }
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(path);
+                using var ms = new MemoryStream(bytes);
+                using var src = Image.FromStream(ms, useEmbeddedColorManagement: false, validateImageData: false);
+                int ow = src.Width, oh = src.Height;
+                float scale = Math.Min(1.0f, 340.0f / Math.Max(1, Math.Max(ow, oh)));
+                int tw = Math.Max(16, (int)MathF.Round(ow * scale));
+                int th = Math.Max(16, (int)MathF.Round(oh * scale));
+                var thumb = new Bitmap(tw, th, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(thumb))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.DrawImage(src, 0, 0, tw, th);
+                }
+                lock (_clipThumbCache)
+                {
+                    if (!_clipThumbCache.ContainsKey(path))
+                    {
+                        while (_clipThumbCache.Count >= 12 && _clipThumbOrder.Count > 0)
+                        {
+                            string oldKey = _clipThumbOrder.Dequeue();
+                            if (_clipThumbCache.Remove(oldKey, out var oldVal))
+                            {
+                                try { oldVal.Thumb?.Dispose(); } catch { }
+                            }
+                        }
+                        _clipThumbCache[path] = (thumb, ow, oh);
+                        _clipThumbOrder.Enqueue(path);
+                    }
+                    else
+                    {
+                        thumb.Dispose();
+                    }
+                    return _clipThumbCache[path];
+                }
+            }
+            catch
+            {
+                return (null, 0, 0);
+            }
+        }
+
+        private static void ClearClipboardThumbCache()
+        {
+            lock (_clipThumbCache)
+            {
+                foreach (var kv in _clipThumbCache)
+                {
+                    try { kv.Value.Thumb?.Dispose(); } catch { }
+                }
+                _clipThumbCache.Clear();
+                _clipThumbOrder.Clear();
+            }
+        }
 
         private static bool CopyClipboardEntryNow(ClipboardEntry chosen)
         {
@@ -3172,7 +3239,7 @@ namespace OpenPixel.UI
                         r.FillRoundedRect(clearHit, 12.5f, Color.FromArgb((int)(22 * clipClrHov), 255, 255, 255));
                     r.DrawTextStr("Clear", clearHit, 11.4f, false, theme.TextMuted, hAlign: StringAlignment.Center);
                     r.AddHitRegion("clip-clear", clearHit,
-                        () => { state.ClipboardHistory.RemoveAll(e => !e.IsPinned && e.Category != ClipboardCategory.Snippets); state.ClipboardScrollOffset = 0; });
+                        () => { state.ClipboardHistory.RemoveAll(e => !e.IsPinned && e.Category != ClipboardCategory.Snippets); state.ClipboardScrollOffset = 0; ClearClipboardThumbCache(); });
                     r.DrawLucideIcon("layout-grid", bodyLeft + bodyW - 12.0f, bodyTop + 10.5f, 14.0f, theme.TextMuted);
 
                     var filtered = new List<ClipboardEntry>();
@@ -3235,137 +3302,213 @@ namespace OpenPixel.UI
                         bool justCopied = ReferenceEquals(_clipCopiedEntry, item) && nowClipMs < _clipCopiedUntilMs;
                         Color headBg, headInk;
                         string headIcon, headLabel;
-                        // Testing-HUD exact category header tints
                         switch (item.Category)
                         {
                             case ClipboardCategory.Images:
-                                headBg = Color.FromArgb(255, 46, 139, 78); headInk = Color.White;
-                                headIcon = "image"; headLabel = "Image"; break;
+                                headBg = Color.FromArgb(24, 255, 255, 255); headInk = theme.TextPrimary;
+                                headIcon = "image"; headLabel = "IMG"; break;
                             case ClipboardCategory.Files:
-                                headBg = Color.FromArgb(255, 184, 124, 30); headInk = Color.White;
+                                headBg = Color.FromArgb(24, 255, 255, 255); headInk = theme.TextPrimary;
                                 headIcon = item.FilePaths.Count == 1 ? "file-text" : "folder";
                                 headLabel = item.FilePaths.Count == 1 ? "File" : "Files"; break;
                             case ClipboardCategory.Links:
-                                headBg = Color.FromArgb(255, 42, 104, 138); headInk = Color.White;
+                                headBg = Color.FromArgb(24, 255, 255, 255); headInk = theme.TextPrimary;
                                 headIcon = "globe"; headLabel = "Link"; break;
                             case ClipboardCategory.Snippets:
-                                headBg = Color.FromArgb(255, 28, 107, 88); headInk = Color.White;
+                                headBg = Color.FromArgb(24, 255, 255, 255); headInk = theme.Accent;
                                 headIcon = "star"; headLabel = "Snippet"; break;
                             default:
                                 string rawTrim = (item.Text ?? "").Trim();
                                 bool isHexCol = rawTrim.StartsWith("#") && (rawTrim.Length == 7 || rawTrim.Length == 4);
-                                headBg = isHexCol
-                                    ? Color.FromArgb(255, 158, 42, 75)
-                                    : (item.IsPinned ? Color.FromArgb(255, 28, 107, 88) : Color.FromArgb(255, 36, 36, 40));
-                                headInk = Color.White;
+                                headBg = Color.FromArgb(24, 255, 255, 255);
+                                headInk = isHexCol ? theme.Accent : theme.TextPrimary;
                                 headIcon = isHexCol ? "sun" : "file-text";
                                 headLabel = isHexCol ? "Colour" : (item.IsPinned ? "Snippet" : "Text"); break;
                         }
                         if (justCopied)
                         {
-                            headBg = Color.FromArgb(255, 40, 175, 86);
+                            headBg = Color.FromArgb(44, theme.Accent.R, theme.Accent.G, theme.Accent.B);
+                            headInk = theme.TextPrimary;
                             headIcon = "check";
                             headLabel = "Copied";
                         }
 
-                        // Header band (28 DIP)
-                        r.FillRoundedRect(new RectangleF(card.X, card.Y, card.Width, 28.0f), 15.0f, headBg);
-                        r.FillRoundedRect(new RectangleF(card.X, card.Y + 14.0f, card.Width, 14.0f), 0.0f, headBg);
-                        r.DrawLucideIcon(headIcon, card.X + 15.0f, card.Y + 14.0f, 13.5f, headInk);
-                        r.DrawTextStr(headLabel, new RectangleF(card.X + 26.0f, card.Y, card.Width - 76.0f, 28.0f), 12.2f, true, headInk);
+                        long age = item.TimestampMs > 0 ? Math.Max(0, (nowClipMs - item.TimestampMs) / 1000) : -1;
+                        string when = age < 0 ? "" : age < 60 ? "Just now" : age < 3600 ? $"{age / 60}m" : $"{age / 3600}h";
+                        string imageDims = "IMG";
 
-                        // Bookmark/Pin toggle on text/link/snippet cards
-                        bool canPin = item.Category == ClipboardCategory.Text || item.Category == ClipboardCategory.Links || item.Category == ClipboardCategory.Snippets;
-                        if (canPin)
-                        {
-                            var pinRect = new RectangleF(card.Right - 26.0f, card.Y + 3.0f, 22.0f, 22.0f);
-                            Color pinCol = item.IsPinned ? Color.FromArgb(255, 255, 204, 0) : Color.FromArgb(165, 255, 255, 255);
-                            r.DrawLucideIcon("star", pinRect.X + 11.0f, pinRect.Y + 11.0f, 12.5f, pinCol);
-                            ClipboardEntry capPin = item;
-                            r.AddHitRegion($"clip-pin-{i}", pinRect, () =>
-                            {
-                                capPin.IsPinned = !capPin.IsPinned;
-                                ConfigManager.FlushPersistentCollectionsIfChanged(state);
-                            });
-                        }
-                        else
-                        {
-                            long age = item.TimestampMs > 0 ? Math.Max(0, (ConfigManager.GetTickMs() - item.TimestampMs) / 1000) : -1;
-                            string when = age < 0 ? "" : age < 60 ? "Now" : age < 3600 ? $"{age / 60}m" : $"{age / 3600}h";
-                            r.DrawTextStr(when, new RectangleF(card.Right - 46.0f, card.Y, 38.0f, 28.0f), 10.8f, age >= 0 && age < 60,
-                                Color.FromArgb(230, 255, 255, 255), hAlign: StringAlignment.Far);
-                        }
-
-                        string imageDims = "Image";
                         if (item.Category == ClipboardCategory.Images)
                         {
-                            var shot = new RectangleF(card.X, card.Y + 28.0f, card.Width, card.Height - 50.0f);
                             bool drew = false;
                             using (var clipPath = RoundedRectPath(card, 15.0f))
                             {
-                                using Region prev = r.G.Clip;
+                                var clipSaved = r.G.Save();
                                 r.G.SetClip(clipPath, CombineMode.Intersect);
-                                if (!string.IsNullOrEmpty(item.ImagePath) && File.Exists(item.ImagePath))
+                                var (thumb, ow, oh) = GetOrLoadClipboardThumb(item.ImagePath);
+                                if (thumb != null)
                                 {
-                                    try
+                                    // Edge-to-edge cover crop inside full rounded card
+                                    float srcAsp = (float)thumb.Width / Math.Max(1, thumb.Height);
+                                    float dstAsp = card.Width / Math.Max(1.0f, card.Height);
+                                    RectangleF drawRect;
+                                    if (srcAsp > dstAsp)
                                     {
-                                        using var img = Image.FromFile(item.ImagePath);
-                                        r.G.DrawImage(img, shot);
-                                        imageDims = $"{img.Width} \u00D7 {img.Height}";
-                                        drew = true;
+                                        float dw = card.Height * srcAsp;
+                                        drawRect = new RectangleF(card.X + (card.Width - dw) * 0.5f, card.Y, dw, card.Height);
                                     }
-                                    catch { drew = false; }
+                                    else
+                                    {
+                                        float dh = card.Width / Math.Max(0.05f, srcAsp);
+                                        drawRect = new RectangleF(card.X, card.Y + (card.Height - dh) * 0.5f, card.Width, dh);
+                                    }
+                                    r.G.DrawImage(thumb, drawRect);
+                                    imageDims = $"IMG \u00B7 {ow}\u00D7{oh}";
+                                    drew = true;
                                 }
                                 if (!drew)
                                 {
-                                    r.FillRoundedRect(shot, 0.0f, Color.FromArgb(18, 255, 255, 255));
-                                    r.DrawLucideIcon(headIcon, shot.X + shot.Width * 0.5f, shot.Y + shot.Height * 0.5f, 24.0f, headInk);
+                                    r.FillRoundedRect(card, 0.0f, Color.FromArgb(18, 255, 255, 255));
+                                    r.DrawLucideIcon("image", card.X + card.Width * 0.5f, card.Y + card.Height * 0.5f, 24.0f, theme.TextMuted);
                                 }
-                                r.FillRoundedRect(new RectangleF(card.X, card.Bottom - 22.0f, card.Width, 22.0f), 0.0f, Color.FromArgb(225, 16, 16, 18));
-                                r.G.Clip = prev;
+
+                                // Subtle dark top/bottom scrims for legibility
+                                using (var topScrim = new LinearGradientBrush(new RectangleF(card.X, card.Y, card.Width, 34.0f),
+                                    Color.FromArgb(148, 8, 9, 12), Color.FromArgb(0, 8, 9, 12), 90.0f))
+                                    r.G.FillRectangle(topScrim, card.X, card.Y, card.Width, 34.0f);
+                                if (cHov > 0.08f || justCopied)
+                                {
+                                    using var botScrim = new LinearGradientBrush(new RectangleF(card.X, card.Bottom - 36.0f, card.Width, 36.0f),
+                                        Color.FromArgb(0, 8, 9, 12), Color.FromArgb(205, 8, 9, 12), 90.0f);
+                                    r.G.FillRectangle(botScrim, card.X, card.Bottom - 36.0f, card.Width, 36.0f);
+                                }
+                                r.G.Restore(clipSaved);
                             }
-                        }
-                        else if (item.Category == ClipboardCategory.Files)
-                        {
-                            bool single = item.FilePaths.Count == 1;
-                            string singleName = single ? Path.GetFileName(item.FilePaths[0]) : "";
-                            string fileTitle = single
-                                ? (!string.IsNullOrWhiteSpace(item.Preview) && item.Preview != singleName
-                                    ? item.Preview
-                                    : Path.GetFileNameWithoutExtension(singleName))
-                                : $"{Math.Max(1, item.FilePaths.Count)} files";
-                            r.DrawLucideIcon(single ? "file-text" : "folder", card.X + 24.0f, card.Y + 52.0f, 22.0f, headInk);
-                            r.DrawTextStr(fileTitle, new RectangleF(card.X + 12.0f, card.Y + 72.0f, card.Width - 24.0f, 20.0f), 12.8f, true, theme.TextPrimary);
-                            if (item.FilePaths.Count > 0)
-                                r.DrawTextStr(EndEllipsis(Path.GetFileName(item.FilePaths[0]), 18), new RectangleF(card.X + 12.0f, card.Y + 94.0f, card.Width - 24.0f, 18.0f),
-                                    11.4f, false, theme.TextMuted);
+
+                            // Sleek dark frosted corner pills (non-truncated!)
+                            string badgeLeftText = justCopied ? "Copied" : imageDims;
+                            float badgeLeftW = Math.Clamp(MeasureButtonWidth(r, state, badgeLeftText, 8.6f, true, 14.0f, 44.0f, card.Width - 62.0f), 44.0f, card.Width - 62.0f);
+                            var leftPill = new RectangleF(card.X + 8.0f, card.Y + 8.0f, badgeLeftW, 20.0f);
+                            r.FillRoundedRect(leftPill, 10.0f, Color.FromArgb(186, 12, 13, 17));
+                            r.DrawRoundedRect(leftPill, 10.0f, Color.FromArgb(40, 255, 255, 255), 0.8f);
+                            r.DrawTextStr(badgeLeftText, leftPill, 8.6f, true, Color.White, mono: true, hAlign: StringAlignment.Center);
+
+                            if (!string.IsNullOrEmpty(when))
+                            {
+                                float badgeRightW = Math.Clamp(MeasureButtonWidth(r, state, when, 8.4f, false, 12.0f, 36.0f, 56.0f), 36.0f, 56.0f);
+                                var rightPill = new RectangleF(card.Right - badgeRightW - 8.0f, card.Y + 8.0f, badgeRightW, 20.0f);
+                                r.FillRoundedRect(rightPill, 10.0f, Color.FromArgb(186, 12, 13, 17));
+                                r.DrawTextStr(when, rightPill, 8.4f, false, Color.FromArgb(228, 255, 255, 255), hAlign: StringAlignment.Center);
+                            }
+
+                            if (cHov > 0.15f)
+                            {
+                                string[] imgBtns = { "Copy", "iPhone", "OCR" };
+                                float chW = (card.Width - 16.0f - 8.0f) / 3.0f;
+                                for (int ci = 0; ci < 3; ++ci)
+                                {
+                                    var cr = new RectangleF(card.X + 8.0f + ci * (chW + 4.0f), card.Bottom - 26.0f, chW, 19.0f);
+                                    float sHov = EaseHover(state, $"clip-img-act-{i}-{ci}", r.IsHovered(cr, state.PointerDipX, state.PointerDipY));
+                                    r.FillRoundedRect(cr, 7.0f, Color.FromArgb((int)(190 + 35 * sHov), 18, 20, 26));
+                                    r.DrawRoundedRect(cr, 7.0f, Color.FromArgb((int)(46 + 40 * sHov), 255, 255, 255), 0.8f);
+                                    r.DrawTextStr(imgBtns[ci], cr, 8.4f, true, ci == 1 ? theme.Accent : Color.White, hAlign: StringAlignment.Center);
+                                    int capAction = ci;
+                                    ClipboardEntry capEntry = item;
+                                    r.AddHitRegion($"clip-img-act-{i}-{ci}", cr, () =>
+                                    {
+                                        if (capAction == 0)
+                                        {
+                                            if (CopyClipboardEntryNow(capEntry))
+                                            {
+                                                _clipCopiedEntry = capEntry;
+                                                _clipCopiedUntilMs = ConfigManager.GetTickMs() + 1400;
+                                            }
+                                        }
+                                        else if (capAction == 1 && !string.IsNullOrEmpty(capEntry.ImagePath) && File.Exists(capEntry.ImagePath))
+                                        {
+                                            WindowsSystemHooks.AddFilesToShelf(state, new[] { capEntry.ImagePath });
+                                            _clipCopiedEntry = capEntry;
+                                            _clipCopiedUntilMs = ConfigManager.GetTickMs() + 1200;
+                                        }
+                                        else if (capAction == 2 && !string.IsNullOrEmpty(capEntry.ImagePath) && File.Exists(capEntry.ImagePath))
+                                        {
+                                            _ = FileMagicService.ExtractOcrToClipboardAsync(state, capEntry.ImagePath);
+                                        }
+                                        WindowsSystemHooks.RequestUiWake();
+                                    });
+                                }
+                            }
+                            r.DrawRoundedRect(card, 15.0f, Color.FromArgb(44, 255, 255, 255), 1.0f);
                         }
                         else
                         {
-                            string body = string.IsNullOrWhiteSpace(item.Preview) ? item.Text : item.Preview;
-                            string trimmed = (body ?? "").Trim();
-                            if (trimmed.StartsWith("#") && (trimmed.Length == 7 || trimmed.Length == 4))
+                            // Obsidian frosted monochrome card header (no loud neon solid bars)
+                            r.FillRoundedRect(new RectangleF(card.X, card.Y, card.Width, 26.0f), 15.0f, headBg);
+                            r.FillRoundedRect(new RectangleF(card.X, card.Y + 13.0f, card.Width, 13.0f), 0.0f, headBg);
+                            r.DrawLine(card.X + 10.0f, card.Y + 26.0f, card.Right - 10.0f, card.Y + 26.0f, Color.FromArgb(24, 255, 255, 255), 1.0f);
+                            r.DrawLucideIcon(headIcon, card.X + 15.0f, card.Y + 13.0f, 12.5f, headInk);
+                            r.DrawTextStr(headLabel, new RectangleF(card.X + 26.0f, card.Y, card.Width - 80.0f, 26.0f), 11.4f, true, headInk);
+
+                            bool canPin = item.Category == ClipboardCategory.Text || item.Category == ClipboardCategory.Links || item.Category == ClipboardCategory.Snippets;
+                            if (canPin)
                             {
-                                try
+                                var pinRect = new RectangleF(card.Right - 26.0f, card.Y + 2.0f, 22.0f, 22.0f);
+                                Color pinCol = item.IsPinned ? theme.Accent : Color.FromArgb(145, 255, 255, 255);
+                                r.DrawLucideIcon("star", pinRect.X + 11.0f, pinRect.Y + 11.0f, 12.0f, pinCol);
+                                ClipboardEntry capPin = item;
+                                r.AddHitRegion($"clip-pin-{i}", pinRect, () =>
                                 {
-                                    Color swatch = ColorTranslator.FromHtml(trimmed);
-                                    r.FillRoundedRect(new RectangleF(card.X + 12.0f, card.Y + 38.0f, card.Width - 24.0f, 48.0f), 10.0f, swatch);
-                                    r.DrawTextStr(trimmed.ToUpperInvariant(), new RectangleF(card.X + 12.0f, card.Y + 90.0f, card.Width - 24.0f, 18.0f), 12.4f, true, theme.TextPrimary, mono: true);
-                                }
-                                catch
-                                {
-                                    r.DrawTextStr(body, new RectangleF(card.X + 12.0f, card.Y + 36.0f, card.Width - 24.0f, card.Height - 62.0f), 12.4f, false, theme.TextPrimary, noWrap: false);
-                                }
+                                    capPin.IsPinned = !capPin.IsPinned;
+                                    ConfigManager.FlushPersistentCollectionsIfChanged(state);
+                                });
+                            }
+                            else if (!string.IsNullOrEmpty(when))
+                            {
+                                r.DrawTextStr(when, new RectangleF(card.Right - 58.0f, card.Y, 50.0f, 26.0f), 9.6f, age >= 0 && age < 60,
+                                    theme.TextMuted, hAlign: StringAlignment.Far);
+                            }
+
+                            if (item.Category == ClipboardCategory.Files)
+                            {
+                                bool single = item.FilePaths.Count == 1;
+                                string singleName = single ? Path.GetFileName(item.FilePaths[0]) : "";
+                                string fileTitle = single
+                                    ? (!string.IsNullOrWhiteSpace(item.Preview) && item.Preview != singleName
+                                        ? item.Preview
+                                        : Path.GetFileNameWithoutExtension(singleName))
+                                    : $"{Math.Max(1, item.FilePaths.Count)} files";
+                                r.DrawLucideIcon(single ? "file-text" : "folder", card.X + 24.0f, card.Y + 52.0f, 22.0f, headInk);
+                                r.DrawTextStr(fileTitle, new RectangleF(card.X + 12.0f, card.Y + 72.0f, card.Width - 24.0f, 20.0f), 12.4f, true, theme.TextPrimary);
+                                if (item.FilePaths.Count > 0)
+                                    r.DrawTextStr(EndEllipsis(Path.GetFileName(item.FilePaths[0]), 18), new RectangleF(card.X + 12.0f, card.Y + 94.0f, card.Width - 24.0f, 18.0f),
+                                        11.0f, false, theme.TextMuted);
                             }
                             else
                             {
-                                r.DrawTextStr(body, new RectangleF(card.X + 12.0f, card.Y + 36.0f, card.Width - 24.0f, card.Height - 62.0f), 12.4f, false,
-                                    theme.TextPrimary, noWrap: false);
+                                string body = string.IsNullOrWhiteSpace(item.Preview) ? item.Text : item.Preview;
+                                string trimmed = (body ?? "").Trim();
+                                if (trimmed.StartsWith("#") && (trimmed.Length == 7 || trimmed.Length == 4))
+                                {
+                                    try
+                                    {
+                                        Color swatch = ColorTranslator.FromHtml(trimmed);
+                                        r.FillRoundedRect(new RectangleF(card.X + 12.0f, card.Y + 34.0f, card.Width - 24.0f, 44.0f), 10.0f, swatch);
+                                        r.DrawTextStr(trimmed.ToUpperInvariant(), new RectangleF(card.X + 12.0f, card.Y + 82.0f, card.Width - 24.0f, 18.0f), 12.0f, true, theme.TextPrimary, mono: true);
+                                    }
+                                    catch
+                                    {
+                                        r.DrawTextStr(body, new RectangleF(card.X + 12.0f, card.Y + 32.0f, card.Width - 24.0f, Math.Max(22.0f, card.Height - 62.0f)), 11.8f, false, theme.TextPrimary, vAlign: StringAlignment.Near, noWrap: false);
+                                    }
+                                }
+                                else
+                                {
+                                    r.DrawTextStr(body, new RectangleF(card.X + 12.0f, card.Y + 32.0f, card.Width - 24.0f, Math.Max(22.0f, card.Height - 62.0f)), 11.8f, false,
+                                        theme.TextPrimary, vAlign: StringAlignment.Near, noWrap: false);
+                                }
                             }
                         }
 
                         string footer = item.Category == ClipboardCategory.Images
-                            ? imageDims
+                            ? ""
                             : (!string.IsNullOrWhiteSpace(item.SourceInfo) ? item.SourceInfo : $"{(item.Text?.Length ?? 0)} chars");
                         bool showChips = (item.Category == ClipboardCategory.Text || item.Category == ClipboardCategory.Links || item.Category == ClipboardCategory.Snippets)
                                          && !string.IsNullOrWhiteSpace(item.Text)
@@ -3446,10 +3589,9 @@ namespace OpenPixel.UI
                                 });
                             }
                         }
-                        else
+                        else if (!string.IsNullOrEmpty(footer))
                         {
-                            r.DrawTextStr(footer, new RectangleF(card.X + 12.0f, card.Bottom - 20.0f, card.Width - 24.0f, 17.0f), 11.2f, false,
-                                item.Category == ClipboardCategory.Images ? theme.TextPrimary : theme.TextMuted);
+                            r.DrawTextStr(footer, new RectangleF(card.X + 12.0f, card.Bottom - 20.0f, card.Width - 24.0f, 17.0f), 10.6f, false, theme.TextMuted);
                         }
 
                         if (item.IsCurrent)
