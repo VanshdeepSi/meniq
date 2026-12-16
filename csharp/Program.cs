@@ -1181,7 +1181,7 @@ namespace OpenPixel
                 }
                 else if (needsPassiveAmbient)
                 {
-                    wantedInterval = 60; // ~16.7 FPS light playback wave/marquee (zero DwmFlush / timeBeginPeriod)
+                    wantedInterval = 66; // ~15 FPS light playback wave/marquee (zero DwmFlush / timeBeginPeriod)
                 }
                 else if (waitingForToastExpiry)
                 {

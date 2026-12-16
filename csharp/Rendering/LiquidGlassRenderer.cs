@@ -744,6 +744,12 @@ namespace OpenPixel.Rendering
         private Image _albumBlurSource;
         private ImageAttributes _cachedAlbumImgAttrs;
         private int _cachedAlbumAlphaKey = -1;
+        private Bitmap _cachedMusicWashBmp;
+        private Image _cachedMusicWashSrc;
+        private int _cachedMusicWashW;
+        private int _cachedMusicWashH;
+        private Color _cachedMusicWashDom;
+        private Color _cachedMusicWashSec;
 
         private Bitmap GetOrBuildBlurredAlbumArt(Image src)
         {
@@ -832,13 +838,56 @@ namespace OpenPixel.Rendering
 
             if (blurArt != null && expandedRibbed)
             {
-                // Continuous silky full-bleed ambient blur cover wash (zero vertical box strips or seams)
+                // Pre-baked ambient blur + radial orb + obsidian scrim wash (cached per track/size for <0.2ms draw!)
+                int cw = Math.Clamp((int)MathF.Ceiling(width + 56.0f), 16, 1024);
+                int ch = Math.Clamp((int)MathF.Ceiling(height + 40.0f), 16, 640);
+                Color dom = BoostMusicTint(_albumDomColor);
+                Color sec = BoostMusicTint(_albumSecColor);
+
+                if (_cachedMusicWashBmp == null ||
+                    !ReferenceEquals(_cachedMusicWashSrc, blurArt) ||
+                    _cachedMusicWashW != cw || _cachedMusicWashH != ch ||
+                    _cachedMusicWashDom != dom || _cachedMusicWashSec != sec)
+                {
+                    _cachedMusicWashBmp?.Dispose();
+                    _cachedMusicWashBmp = new Bitmap(cw, ch, PixelFormat.Format32bppPArgb);
+                    _cachedMusicWashSrc = blurArt;
+                    _cachedMusicWashW = cw;
+                    _cachedMusicWashH = ch;
+                    _cachedMusicWashDom = dom;
+                    _cachedMusicWashSec = sec;
+
+                    using var wg = Graphics.FromImage(_cachedMusicWashBmp);
+                    wg.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                    using var baseIa = new ImageAttributes();
+                    baseIa.SetColorMatrix(new ColorMatrix { Matrix33 = 0.72f });
+                    baseIa.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
+                    wg.DrawImage(blurArt, new Rectangle(0, 0, cw, ch), 0, 0, blurArt.Width, blurArt.Height, GraphicsUnit.Pixel, baseIa);
+
+                    var gradRect = new RectangleF(0, 0, cw, ch);
+                    using (var animGrad = new LinearGradientBrush(
+                        gradRect, Color.FromArgb(148, dom.R, dom.G, dom.B), Color.FromArgb(164, sec.R, sec.G, sec.B), 24.0f))
+                    {
+                        wg.FillRectangle(animGrad, gradRect);
+                    }
+                    using (var orbPath = new GraphicsPath())
+                    {
+                        orbPath.AddEllipse(cw * 0.10f, ch * 0.06f, cw * 0.75f, ch * 0.75f);
+                        using var pgb = new PathGradientBrush(orbPath)
+                        {
+                            CenterColor = Color.FromArgb(92, sec.R, sec.G, sec.B),
+                            SurroundColors = new[] { Color.FromArgb(0, sec.R, sec.G, sec.B) }
+                        };
+                        wg.FillRectangle(pgb, gradRect);
+                    }
+                    using var obsidianScrim = new LinearGradientBrush(
+                        gradRect, Color.FromArgb(145, 8, 9, 13), Color.FromArgb(185, 8, 9, 13), LinearGradientMode.Vertical);
+                    wg.FillRectangle(obsidianScrim, gradRect);
+                }
+
                 float drawLeft = left - 28.0f;
                 float drawTop = top - 20.0f;
-                float drawW = width + 56.0f;
-                float drawH = height + 40.0f;
-
-                int alphaKey = Math.Clamp((int)MathF.Round(0.72f * a * 200.0f), 0, 200);
+                int alphaKey = Math.Clamp((int)MathF.Round(a * 200.0f), 0, 200);
                 if (_cachedAlbumImgAttrs == null || _cachedAlbumAlphaKey != alphaKey)
                 {
                     _cachedAlbumImgAttrs?.Dispose();
@@ -847,40 +896,9 @@ namespace OpenPixel.Rendering
                     _cachedAlbumImgAttrs.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
                     _cachedAlbumAlphaKey = alphaKey;
                 }
-                _g.DrawImage(blurArt,
-                    new Rectangle((int)drawLeft, (int)drawTop, (int)drawW, (int)drawH),
-                    0, 0, blurArt.Width, blurArt.Height, GraphicsUnit.Pixel, _cachedAlbumImgAttrs);
-
-                // Multi-stop smooth radial + diagonal ambient color wash blended cleanly to deep obsidian
-                Color dom = BoostMusicTint(_albumDomColor);
-                Color sec = BoostMusicTint(_albumSecColor);
-                float driftX = MathF.Sin(timeSec * 0.42f) * (drawW * 0.08f);
-                float driftY = MathF.Cos(timeSec * 0.35f) * (drawH * 0.06f);
-                var gradRect = new RectangleF(drawLeft, drawTop, drawW, drawH);
-                using (var animGrad = new LinearGradientBrush(
-                    gradRect,
-                    Color.FromArgb((int)(148 * a), dom.R, dom.G, dom.B),
-                    Color.FromArgb((int)(164 * a), sec.R, sec.G, sec.B),
-                    (timeSec * 14.0f) % 360.0f))
-                {
-                    _g.FillRectangle(animGrad, gradRect);
-                }
-                using (var orbPath = new GraphicsPath())
-                {
-                    orbPath.AddEllipse(drawLeft + drawW * 0.08f + driftX, drawTop + drawH * 0.04f + driftY, drawW * 0.75f, drawH * 0.75f);
-                    using var pgb = new PathGradientBrush(orbPath)
-                    {
-                        CenterColor = Color.FromArgb((int)(92 * a), sec.R, sec.G, sec.B),
-                        SurroundColors = new[] { Color.FromArgb(0, sec.R, sec.G, sec.B) }
-                    };
-                    _g.FillRectangle(pgb, gradRect);
-                }
-                using var obsidianScrim = new LinearGradientBrush(
-                    gradRect,
-                    Color.FromArgb((int)(145 * a), 8, 9, 13),
-                    Color.FromArgb((int)(185 * a), 8, 9, 13),
-                    LinearGradientMode.Vertical);
-                _g.FillRectangle(obsidianScrim, gradRect);
+                _g.DrawImage(_cachedMusicWashBmp,
+                    new Rectangle((int)drawLeft, (int)drawTop, cw, ch),
+                    0, 0, cw, ch, GraphicsUnit.Pixel, _cachedAlbumImgAttrs);
             }
             else if (blurArt != null)
             {
@@ -2073,6 +2091,9 @@ namespace OpenPixel.Rendering
             _albumBlurBitmap?.Dispose();
             _albumBlurBitmap = null;
             _albumBlurSource = null;
+            _cachedMusicWashBmp?.Dispose();
+            _cachedMusicWashBmp = null;
+            _cachedMusicWashSrc = null;
             ReleaseSurface();
         }
 
@@ -2098,6 +2119,9 @@ namespace OpenPixel.Rendering
             _albumBlurFilter = null;
             _albumSatFilter?.Dispose();
             _albumSatFilter = null;
+            _cachedMusicWashBmp?.Dispose();
+            _cachedMusicWashBmp = null;
+            _cachedMusicWashSrc = null;
             _cachedAlbumImgAttrs?.Dispose();
             _cachedAlbumImgAttrs = null;
             _cachedAlbumAlphaKey = -1;

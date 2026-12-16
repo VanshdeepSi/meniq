@@ -55,6 +55,7 @@ namespace OpenPixel.UI
         private readonly Action _onClosed;
         private readonly LiquidGlassRenderer _renderer = new();
         private readonly List<OverflowItem> _items = new();
+        private readonly Dictionary<string, Bitmap> _exeIconCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Rectangle> _cellRects = new();
         private int _hoverIdx = -1;
         private readonly ToolTip _tooltip = new() { AutoPopDelay = 4000, InitialDelay = 250, ReshowDelay = 100 };
@@ -271,22 +272,13 @@ namespace OpenPixel.UI
                             if (tip.Length > 36) tip = tip.Substring(0, 36) + "...";
                             if (seenNames.Any(s => s.Equals(tip, StringComparison.OrdinalIgnoreCase))) continue;
 
-                            Bitmap bmp = null;
-                            try
-                            {
-                                if (File.Exists(exePath))
-                                {
-                                    using Icon ico = Icon.ExtractAssociatedIcon(exePath);
-                                    if (ico != null) bmp = ico.ToBitmap();
-                                }
-                            }
-                            catch { }
+                            Bitmap bmp = GetOrExtractExeIcon(exePath);
 
                             _items.Add(new OverflowItem
                             {
                                 Name = tip,
                                 Icon = bmp,
-                                OwnsIcon = bmp != null,
+                                OwnsIcon = false,
                                 ProcessId = procInfo.Pid,
                                 ExePath = exePath,
                                 MainHwnd = procInfo.MainHwnd
@@ -311,20 +303,14 @@ namespace OpenPixel.UI
                     if (!seenPaths.Add(exePath)) continue;
                     if (seenNames.Any(s => s.Contains(pname, StringComparison.OrdinalIgnoreCase))) continue;
 
-                    Bitmap bmp = null;
-                    try
-                    {
-                        using Icon ico = Icon.ExtractAssociatedIcon(exePath);
-                        if (ico != null) bmp = ico.ToBitmap();
-                    }
-                    catch { }
+                    Bitmap bmp = GetOrExtractExeIcon(exePath);
 
                     string displayName = PrettyProcessName(pname);
                     _items.Add(new OverflowItem
                     {
                         Name = displayName,
                         Icon = bmp,
-                        OwnsIcon = bmp != null,
+                        OwnsIcon = false,
                         ProcessId = kv.Value.Pid,
                         ExePath = exePath,
                         MainHwnd = kv.Value.MainHwnd
@@ -333,6 +319,37 @@ namespace OpenPixel.UI
                 }
             }
             catch { }
+        }
+
+        private Bitmap GetOrExtractExeIcon(string exePath)
+        {
+            if (string.IsNullOrEmpty(exePath)) return null;
+            if (_exeIconCache.TryGetValue(exePath, out Bitmap cached)) return cached;
+            try
+            {
+                if (File.Exists(exePath))
+                {
+                    using Icon ico = Icon.ExtractAssociatedIcon(exePath);
+                    if (ico != null)
+                    {
+                        var bmp = new Bitmap(22, 22, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                        using (var g = Graphics.FromImage(bmp))
+                        {
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.DrawIcon(ico, new Rectangle(0, 0, 22, 22));
+                        }
+                        if (_exeIconCache.Count >= 48)
+                        {
+                            foreach (var v in _exeIconCache.Values) v?.Dispose();
+                            _exeIconCache.Clear();
+                        }
+                        _exeIconCache[exePath] = bmp;
+                        return bmp;
+                    }
+                }
+            }
+            catch { }
+            return null;
         }
 
         private static string PrettyProcessName(string pname)
@@ -589,6 +606,8 @@ namespace OpenPixel.UI
             {
                 _openAnimTimer.Dispose();
                 ClearItems();
+                foreach (var v in _exeIconCache.Values) v?.Dispose();
+                _exeIconCache.Clear();
                 _tooltip.Dispose();
                 _renderer.Dispose();
             }
