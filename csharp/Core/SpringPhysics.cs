@@ -90,9 +90,15 @@ namespace OpenPixel.Core
             }
         }
 
-        public bool IsSettled(float eps = 0.05f)
+        public bool IsSettled(float eps = 0.002f, float velEps = 0.01f)
         {
-            return MathF.Abs(Target - Value) < eps && MathF.Abs(Velocity) < eps * 12.0f;
+            bool settled = MathF.Abs(Target - Value) < eps && MathF.Abs(Velocity) < velEps;
+            if (settled)
+            {
+                Value = Target;
+                Velocity = 0.0f;
+            }
+            return settled;
         }
 
         // The hero demo's own "ease": v += (target - v) * (1 - e^(-dt * rate)).

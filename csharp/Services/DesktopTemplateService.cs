@@ -616,6 +616,7 @@ namespace OpenPixel.Services
                             AuxiliaryWindows.UpdateBottomTaskbar(state);
                             AuxiliaryWindows.ForceRepaintAllWidgets(state);
                             IslandMainForm.ActiveInstance?.RenderIslandNow();
+                            try { SkiaSharp.SKGraphics.PurgeResourceCache(); } catch { }
                         });
                     });
                 }

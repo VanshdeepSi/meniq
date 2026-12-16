@@ -63,6 +63,15 @@ namespace OpenPixel.UI
             }
         }
 
+        public static void NotifyDesktopRevealed(GlobalAppState state)
+        {
+            lock (SyncGate)
+            {
+                try { _desktopForm?.WakeFromReveal(); } catch { }
+                try { _floatingForm?.WakeFromReveal(); } catch { }
+            }
+        }
+
         public static void CloseAll()
         {
             lock (SyncGate)
@@ -183,6 +192,13 @@ namespace OpenPixel.UI
             _timer = new System.Windows.Forms.Timer { Interval = 16 };
             _timer.Tick += (_, _) => TickFrame();
             _timer.Start();
+        }
+
+        internal void WakeFromReveal()
+        {
+            if (_formDisposed || IsDisposed || !IsHandleCreated) return;
+            if (_timer.Interval != 16) _timer.Interval = 16;
+            try { BeginInvoke(new Action(TickFrame)); } catch { }
         }
 
         protected override CreateParams CreateParams
@@ -332,6 +348,12 @@ namespace OpenPixel.UI
                 }
             }
 
+            bool desktopOccluded = (_desktopLayer || cfg.WindowLayerMode != LyricsWindowLayerMode.AlwaysOnTop) &&
+                                   WindowsSystemHooks.IsDesktopOccludedCached(_state);
+            bool noSyncedLyrics = !_state.Media.LyricsFetching &&
+                                  (_state.Media.Lyrics == null || _state.Media.Lyrics.Count == 0);
+            bool hideEmptyOverlay = noSyncedLyrics && (_desktopLayer || cfg.FloatingLayout == LyricsLayoutTemplate.LyricsOnly);
+
             // Track paused duration for auto-hide
             if (playing)
             {
@@ -345,11 +367,12 @@ namespace OpenPixel.UI
             bool hiddenByPause = cfg.HideWhenPaused && !playing && _pausedSinceTicks > 0 &&
                 Stopwatch.GetElapsedTime(_pausedSinceTicks).TotalSeconds >= Math.Clamp(cfg.HidePausedDelaySec, 0.5f, 60.0f);
 
-            if (_sessionLocked || fullscreenGame || hiddenByPause || (!playing && !_state.Media.HasSession))
+            if (_sessionLocked || fullscreenGame || desktopOccluded || hiddenByPause || hideEmptyOverlay || (!playing && !_state.Media.HasSession))
             {
                 if (Visible) Hide();
                 if (!FullscreenLyricsForm.IsOpen) LoopbackAudioAnalyzer.SetDemanded(false);
-                if (_timer.Interval != 250) _timer.Interval = 250;
+                int pauseMs = (desktopOccluded || _sessionLocked) ? 600 : 250;
+                if (_timer.Interval != pauseMs) _timer.Interval = pauseMs;
                 return;
             }
 
@@ -359,7 +382,8 @@ namespace OpenPixel.UI
                 Show();
             }
 
-            bool wantAudio = playing && !batterySaver && !_desktopLayer && (cfg.ShowAudioSpectrum || cfg.AudioReactiveIntensity > 0.02f);
+            bool wantAudio = playing && !batterySaver && !_desktopLayer && !desktopOccluded &&
+                             (cfg.ShowAudioSpectrum || cfg.AudioReactiveIntensity > 0.02f);
             if (!FullscreenLyricsForm.IsOpen) LoopbackAudioAnalyzer.SetDemanded(wantAudio);
 
             int maxFps = onBattery ? Math.Clamp(cfg.MaxFpsBattery, 15, 30) : Math.Clamp(cfg.MaxFpsAC, 24, 240);

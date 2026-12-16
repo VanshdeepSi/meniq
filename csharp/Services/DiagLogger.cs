@@ -40,6 +40,11 @@ namespace OpenPixel.Services
         private static byte _notchBackdropAlpha;
         private static bool _taskbarBackdropNonNull;
 
+        private static long _cpuSampleLastTs;
+        private static TimeSpan _cpuSampleLastTime;
+        private static double _restingIdleCpuPct;
+        private static double _restingMediaCpuPct;
+
         private static readonly object FileSync = new();
 
         private static string LogPath => Path.Combine(ConfigManager.GetAppDataDirectory(), "anim_glass_diag.log");
@@ -145,6 +150,33 @@ namespace OpenPixel.Services
             WriteSnapshot("FirstTaskbarSlide", state, 0, 0.0, frames, durMs);
         }
 
+        public static void SampleCpuUsage(GlobalAppState state)
+        {
+            try
+            {
+                long nowTs = Stopwatch.GetTimestamp();
+                using var proc = Process.GetCurrentProcess();
+                TimeSpan cpuTime = proc.TotalProcessorTime;
+                if (_cpuSampleLastTs > 0)
+                {
+                    double wallSec = Stopwatch.GetElapsedTime(_cpuSampleLastTs, nowTs).TotalSeconds;
+                    if (wallSec < 0.25) return;
+                    double deltaCpu = (cpuTime - _cpuSampleLastTime).TotalSeconds;
+                    double pct = Math.Clamp((deltaCpu / Math.Max(0.1, wallSec)) / Math.Max(1, Environment.ProcessorCount) * 100.0, 0.0, 100.0);
+                    if (state != null && !state.IslandOpen)
+                    {
+                        if (state.Media.HasSession && state.Media.IsPlaying)
+                            _restingMediaCpuPct = pct;
+                        else
+                            _restingIdleCpuPct = pct;
+                    }
+                }
+                _cpuSampleLastTs = nowTs;
+                _cpuSampleLastTime = cpuTime;
+            }
+            catch { }
+        }
+
         public static void LogStartup(GlobalAppState state)
         {
             if (Interlocked.CompareExchange(ref _startupLogged, 1, 0) != 0) return;
@@ -177,12 +209,15 @@ namespace OpenPixel.Services
             else if (tbFrames > 0 && tbDurMs > 1.0)
                 achievedFps = tbFrames / (tbDurMs / 1000.0);
             int slideRedraws = Volatile.Read(ref _tbSlideRedrawCount);
-            double wsMb = 0.0, privMb = 0.0;
+            SampleCpuUsage(state);
+            double wsMb = 0.0, privMb = 0.0, managedMb = 0.0, skiaMb = 0.0;
             try
             {
                 using var proc = System.Diagnostics.Process.GetCurrentProcess();
                 wsMb = proc.WorkingSet64 / (1024.0 * 1024.0);
                 privMb = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
+                managedMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+                skiaMb = SkiaSharp.SKGraphics.GetResourceCacheTotalBytesUsed() / (1024.0 * 1024.0);
             }
             catch { }
 
@@ -192,6 +227,12 @@ namespace OpenPixel.Services
             sb.AppendLine($"Version: {AppVersion.Value} · #{AppVersion.GitHash}");
             sb.AppendLine($"WorkingSetMB: {wsMb:F1}");
             sb.AppendLine($"PrivateMemoryMB: {privMb:F1}");
+            sb.AppendLine($"ManagedHeapMB: {managedMb:F1}");
+            sb.AppendLine($"SkiaCacheMB: {skiaMb:F2}");
+            sb.AppendLine($"RestingIdleCpuPct: {_restingIdleCpuPct:F2}");
+            sb.AppendLine($"RestingMediaCpuPct: {_restingMediaCpuPct:F2}");
+            sb.AppendLine($"ActiveAnimAvgTickMs: {avgMs:F2}");
+            sb.AppendLine($"DesktopOccludedPaused: {WindowsSystemHooks.LastDesktopOccluded}");
             sb.AppendLine($"LiveBehindWindowBlur: {s?.LiveBehindWindowBlur ?? false}");
             sb.AppendLine($"ShowActiveCallIndicator: {s?.ShowActiveCallIndicator ?? true}");
             sb.AppendLine($"ActiveCallDetected: {state?.Sensors.MicActive ?? false} ({state?.Sensors.MicAppName ?? ""})");

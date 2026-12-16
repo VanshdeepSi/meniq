@@ -527,6 +527,8 @@ namespace OpenPixel.UI
 
         public static void RefreshAllDesktopWidgets(GlobalAppState state)
         {
+            if (WindowsSystemHooks.IsDesktopOccludedCached(state)) return;
+
             TelemetryHistory.Sample(state.Telemetry);
             StockQuotes.Refresh(state.Settings.StockSymbols);
             WeatherService.EnsureFresh(state);
@@ -538,6 +540,23 @@ namespace OpenPixel.UI
                 DesktopWidgetForm w = _widgets[i];
                 if (w.IsDisposed) { _widgets.RemoveAt(i); continue; }
                 if (w.Visible) w.RefreshIfStale();
+            }
+        }
+
+        public static void NotifyDesktopRevealed(GlobalAppState state)
+        {
+            if (state == null) return;
+            WindowsSystemHooks.InvalidateDesktopOcclusionCache();
+            if (WindowsSystemHooks.IsDesktopOccludedCached(state)) return;
+            WakeProceduralWallpaperIfNeeded();
+            for (int i = _widgets.Count - 1; i >= 0; --i)
+            {
+                DesktopWidgetForm w = _widgets[i];
+                if (!w.IsDisposed && w.Visible)
+                {
+                    w.RefreshIfStale();
+                    w.RenderNow();
+                }
             }
         }
 
@@ -1416,6 +1435,8 @@ namespace OpenPixel.UI
         private long _lastLocEventMs;
         private long _lastWinEventSceneMs;
         private bool _edgeRevealed;
+        private bool _postClickHideLatch;
+        private long _postClickLatchTimeMs;
         private long _edgeDwellStartMs;
         private long _edgeLeaveStartMs;
         private long _keyWakeUntilMs;
@@ -1629,12 +1650,27 @@ namespace OpenPixel.UI
                 try { _tbLocHook = SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, _tbWinEventProc, 0, 0, 0x0000); } catch { }
         }
 
+        internal void TriggerPostClickHideLatch()
+        {
+            _postClickHideLatch = true;
+            _postClickLatchTimeMs = Environment.TickCount64;
+            _edgeRevealed = false;
+            _edgeDwellStartMs = 0;
+            _edgeLeaveStartMs = 0;
+            if (GetEffectiveAutoHideMode() != TaskbarAutoHideMode.AlwaysVisible)
+            {
+                _hideSlideTarget = 1.0f;
+                WakeTaskbarAnimation();
+            }
+        }
+
         private void OnEdgeStripTriggered()
         {
             if (IsDisposed || !IsHandleCreated) return;
-            _edgeDwellStartMs = Environment.TickCount64;
-            _edgeRevealed = true;
-            _edgeLeaveStartMs = 0;
+            long nowMs = Environment.TickCount64;
+            if (_postClickHideLatch && (nowMs - _postClickLatchTimeMs) < 600)
+                return;
+            if (_edgeDwellStartMs == 0) _edgeDwellStartMs = nowMs;
             if (!_edgeCheckTimer.Enabled) _edgeCheckTimer.Start();
             ReconcileVisibilityState(fromEvent: false);
         }
@@ -2244,22 +2280,40 @@ namespace OpenPixel.UI
                 return;
             }
 
-            // Fullscreen or Auto-Hide active: manage responsive bottom-edge reveal
+            // Fullscreen or Auto-Hide active: manage responsive strict 2px bottom-edge reveal
             Point pt = Cursor.Position;
             long nowMs = Environment.TickCount64;
             bool startupConfirming = autoMode == TaskbarAutoHideMode.AlwaysAutoHide && nowMs < _startupGlideHideUntilMs;
-            bool onTriggerEdge = pt.Y >= mon.Bottom - 3 && pt.X >= mon.Left && pt.X <= mon.Right;
+            bool onTriggerEdge = pt.Y >= mon.Bottom - 2 && pt.X >= mon.Left && pt.X <= mon.Right;
             bool popupBlockingHide = AnyTaskbarPopupOpen() || _draggingPinActive;
+
+            if (_postClickHideLatch)
+            {
+                bool cursorClear = pt.Y < mon.Bottom - (BarHeight + BottomMargin + 28);
+                bool elapsedAndPushed = (nowMs - _postClickLatchTimeMs) >= 600 && onTriggerEdge;
+                if (cursorClear || elapsedAndPushed)
+                {
+                    _postClickHideLatch = false;
+                }
+                else
+                {
+                    _edgeRevealed = false;
+                    _edgeDwellStartMs = 0;
+                    _edgeLeaveStartMs = 0;
+                }
+            }
+
             bool insideKeepZone = startupConfirming ||
                                   popupBlockingHide ||
-                                  (_hideSlide01 < 0.95f && Visible && Bounds.Contains(pt)) ||
-                                  (pt.Y >= mon.Bottom - (BarHeight + 18) && pt.X >= Left - 12 && pt.X <= Right + 12) ||
-                                  nowMs < _keyWakeUntilMs;
+                                  nowMs < _keyWakeUntilMs ||
+                                  (_edgeRevealed && !_postClickHideLatch &&
+                                   ((_hideSlide01 < 0.95f && Visible && Bounds.Contains(pt)) ||
+                                    (pt.Y >= mon.Bottom - (BarHeight + 18) && pt.X >= Left - 12 && pt.X <= Right + 12)));
 
-            if (onTriggerEdge && !_edgeRevealed)
+            if (!_postClickHideLatch && onTriggerEdge && !_edgeRevealed)
             {
                 if (_edgeDwellStartMs == 0) _edgeDwellStartMs = nowMs;
-                if (nowMs - _edgeDwellStartMs >= 70)
+                if (nowMs - _edgeDwellStartMs >= 65)
                 {
                     _edgeRevealed = true;
                     _edgeDwellStartMs = 0;
@@ -2295,7 +2349,7 @@ namespace OpenPixel.UI
                 }
                 if (!_edgeCheckTimer.Enabled) _edgeCheckTimer.Start();
             }
-            else if (_edgeDwellStartMs == 0 && _edgeCheckTimer.Enabled)
+            else if ((_edgeDwellStartMs == 0 || _postClickHideLatch) && _edgeCheckTimer.Enabled)
             {
                 _edgeCheckTimer.Stop();
             }
@@ -2486,7 +2540,7 @@ namespace OpenPixel.UI
             _dwmBacking.HideBacking();
             if (Handle == IntPtr.Zero || !Win32Layered.IsWindow(Handle) || _memDc == IntPtr.Zero) return;
             int offX = mon.Left;
-            int offY = mon.Bottom + 32;
+            int offY = mon.Bottom + 48;
             if (_parkedHidden && _lastWinX == offX && _lastWinY == offY) return;
             IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
             if (screenDc != IntPtr.Zero)
@@ -3677,6 +3731,7 @@ namespace OpenPixel.UI
             _hoverPopup = new TaskbarHoverPopupForm(_state);
             _hoverPopup.MouseEnteredPopup += () => _hoverHideGraceTimer?.Stop();
             _hoverPopup.MouseLeftPopup += () => ScheduleHideHoverPopup();
+            _hoverPopup.CardActivated += TriggerPostClickHideLatch;
             _hoverPopup.WindowClosedFromPopup += () =>
             {
                 _lastAppsRefreshMs = 0;
@@ -4027,6 +4082,7 @@ namespace OpenPixel.UI
                     _lastHoverKey = "";
                     _pendingHoverKey = "";
                     TaskbarApps.Activate(app, forceNewInstance: shift);
+                    TriggerPostClickHideLatch();
                     _lastAppsRefreshMs = 0;
                     TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: true);
                 }
@@ -4482,6 +4538,7 @@ namespace OpenPixel.UI
         public event Action MouseLeftPopup;
         public event Action WindowClosedFromPopup;
         public event Action AllCardsDismissed;
+        public event Action CardActivated;
 
         public bool IsBatteryMode => _mode == PopupMode.Battery;
         public int RegisteredThumbnailCount
@@ -5098,6 +5155,7 @@ namespace OpenPixel.UI
                     HidePopup();
                     AllCardsDismissed?.Invoke();
                     TaskbarApps.ActivateWindow(target);
+                    CardActivated?.Invoke();
                     return;
                 }
             }

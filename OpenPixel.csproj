@@ -32,6 +32,11 @@
     <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
   </PropertyGroup>
 
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
+    <RuntimeHostConfigurationOption Include="System.GC.RetainVM" Value="false" />
+  </ItemGroup>
+
   <!-- version.txt is the single source of truth for the Windows app, the assembly
        metadata and (through App/build_apk.ps1) the Android APK. -->
   <PropertyGroup>

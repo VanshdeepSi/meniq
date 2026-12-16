@@ -429,8 +429,8 @@ namespace OpenPixel.Services
                         long nowTs = Stopwatch.GetTimestamp();
                         if (nowTs >= nextTargetTs) break;
                         double remMs = (nextTargetTs - nowTs) * 1000.0 / Stopwatch.Frequency;
-                        if (remMs > 2.2) Thread.Sleep((int)(remMs - 1.2));
-                        else Thread.SpinWait(24);
+                        if (remMs <= 1.0) break;
+                        Thread.Sleep(Math.Max(1, (int)(remMs - 1.0)));
                     }
                 }
                 else

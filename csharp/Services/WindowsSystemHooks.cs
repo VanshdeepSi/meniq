@@ -711,7 +711,7 @@ namespace OpenPixel.Services
         /// Checks whether visible, non-cloaked app windows collectively cover the given monitor working area
         /// (e.g. a maximized window OR two side-by-side tiled/snapped windows). Samples a 16x12 grid.
         /// </summary>
-        public static bool IsScreenCoveredByAppWindows(Rectangle workArea)
+        public static bool IsScreenCoveredByAppWindows(Rectangle workArea, float coverThreshold = 0.90f)
         {
             if (workArea.Width <= 32 || workArea.Height <= 32) return false;
             var rects = new List<Rectangle>();
@@ -760,7 +760,69 @@ namespace OpenPixel.Services
                     }
                 }
             }
-            return covered >= (int)(total * 0.90f);
+            return covered >= (int)(total * Math.Clamp(coverThreshold, 0.5f, 0.99f));
+        }
+
+        private static long _desktopOccEpoch = -1;
+        private static long _desktopOccCheckedMs;
+        private static volatile bool _cachedDesktopOccluded;
+
+        public static bool LastDesktopOccluded => _cachedDesktopOccluded;
+
+        public static void InvalidateDesktopOcclusionCache()
+        {
+            _desktopOccEpoch = -1;
+            _desktopOccCheckedMs = 0;
+        }
+
+        public static bool IsDesktopOccludedCached(GlobalAppState state)
+        {
+            long epoch = OpenPixel.Rendering.SkiaLiquidGlass.SceneEpoch;
+            long nowMs = Environment.TickCount64;
+            if (epoch == _desktopOccEpoch && (nowMs - _desktopOccCheckedMs) < 350)
+                return _cachedDesktopOccluded;
+
+            _desktopOccEpoch = epoch;
+            _desktopOccCheckedMs = nowMs;
+
+            bool occ = false;
+            try
+            {
+                if (state != null && (state.IsFullscreenGameActive || state.IsAnyFullscreenApp || state.IsForegroundMaximized))
+                {
+                    occ = true;
+                }
+                else
+                {
+                    Rectangle wa = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+                    IntPtr fg = Win32Layered.GetForegroundWindow();
+                    if (fg != IntPtr.Zero && Win32Layered.IsWindow(fg) && Win32Layered.IsWindowVisible(fg) && !IsIconic(fg) && !IsCloaked(fg))
+                    {
+                        Win32Layered.GetWindowThreadProcessId(fg, out uint pid);
+                        if (pid != 0 && (int)pid != Environment.ProcessId)
+                        {
+                            var clsSb = new StringBuilder(64);
+                            Win32Layered.GetClassNameW(fg, clsSb, clsSb.Capacity);
+                            string cls = clsSb.ToString();
+                            if (cls != "Progman" && cls != "WorkerW" && cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd")
+                            {
+                                if (IsZoomed(fg)) occ = true;
+                                else if (Win32Layered.GetWindowRect(fg, out var rc))
+                                {
+                                    var inter = Rectangle.Intersect(Rectangle.FromLTRB(rc.left, rc.top, rc.right, rc.bottom), wa);
+                                    double coverFrac = (double)(Math.Max(0, inter.Width) * Math.Max(0, inter.Height)) / Math.Max(1.0, (double)wa.Width * wa.Height);
+                                    if (coverFrac >= 0.92) occ = true;
+                                }
+                            }
+                        }
+                    }
+                    if (!occ) occ = IsScreenCoveredByAppWindows(wa, 0.92f);
+                }
+            }
+            catch { }
+
+            _cachedDesktopOccluded = occ;
+            return occ;
         }
 
         [DllImport("shell32.dll")]

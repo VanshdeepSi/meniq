@@ -663,6 +663,12 @@ namespace OpenPixel.Rendering
 
             if (!hasSession || lyrics.Count == 0)
             {
+                // Transparent desktop overlays must stay cleanly blank instead of painting a fallback notice on the wallpaper.
+                if (transparentBg && (!hasSession || !fetching))
+                {
+                    canvas.Restore();
+                    return;
+                }
                 string msg = fetching ? "Searching synced lyrics..." : (hasSession ? "No synced lyrics found for this track" : "Play music to preview lyrics");
                 float msgSz = isCompact ? 15.0f : 22.0f;
                 MultiScriptTextRenderer.GetLineMetrics(msg, cfg.FontFamily, cfg.FontWeight, cfg.Italic, msgSz, out float asc, out float desc);

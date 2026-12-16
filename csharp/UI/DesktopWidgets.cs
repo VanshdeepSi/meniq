@@ -220,6 +220,11 @@ namespace OpenPixel.UI
                 _analogSweepTimer.Tick += (_, _) =>
                 {
                     if (IsDisposed || !Visible) return;
+                    if (WindowsSystemHooks.IsDesktopOccludedCached(_state))
+                    {
+                        if (_analogSweepTimer.Interval != 600) _analogSweepTimer.Interval = 600;
+                        return;
+                    }
                     bool onBat = PowerAndDisplayProfile.IsBatteryLowPowerActive(_state);
                     int targetInt = onBat ? 1000 : 65;
                     if (_analogSweepTimer.Interval != targetInt) _analogSweepTimer.Interval = targetInt;
@@ -381,6 +386,7 @@ namespace OpenPixel.UI
         // repainted once a minute; live gauges and media widgets update every second.
         public void RefreshIfStale()
         {
+            if (!_previewOnly && WindowsSystemHooks.IsDesktopOccludedCached(_state)) return;
             string minute = DateTime.Now.ToString("yyyyMMddHHmm");
             var st = _state.Settings;
             string look = $"{(int)st.Theme}:{(int)st.CardBackground}:{(int)st.GlassBlurRadius}:{st.FontIndex}:{st.AccentColorArgb}:{st.DayClockAccentColorArgb}:{st.TextScale:0.00}:{st.WeatherTempC}:{st.WeatherCondition}:{st.WeatherCity}";

@@ -33,6 +33,7 @@ namespace OpenPixel.Services
             {
                 try
                 {
+                    try { SkiaSharp.SKGraphics.PurgeResourceCache(); } catch { }
                     if (collect)
                     {
                         GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
@@ -49,13 +50,14 @@ namespace OpenPixel.Services
             });
         }
 
-        public static void RequestDelayedOptimizedTrim(int delayMs = 500)
+        public static void RequestDelayedOptimizedTrim(int delayMs = 600)
         {
             _ = Task.Run(async () =>
             {
                 try
                 {
                     await Task.Delay(Math.Clamp(delayMs, 100, 5000)).ConfigureAwait(false);
+                    try { SkiaSharp.SKGraphics.PurgeResourceCache(); } catch { }
                     GC.Collect(2, GCCollectionMode.Optimized, false);
                     SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
                 }

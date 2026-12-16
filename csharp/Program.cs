@@ -198,7 +198,13 @@ namespace OpenPixel
                 bool hiddenForFs = gameHide && !_state.IslandOpen && !_state.ToastActive;
                 if (changed)
                 {
+                    WindowsSystemHooks.InvalidateDesktopOcclusionCache();
                     AuxiliaryWindows.WakeProceduralWallpaperIfNeeded();
+                    if (!WindowsSystemHooks.IsDesktopOccludedCached(_state))
+                    {
+                        AuxiliaryWindows.NotifyDesktopRevealed(_state);
+                        LyricsWindowManager.NotifyDesktopRevealed(_state);
+                    }
                     if (!hiddenForFs && !_state.IslandHidden)
                     {
                         if (!Visible) Show();
@@ -335,6 +341,12 @@ namespace OpenPixel
 
                 if (windowStateChanged)
                 {
+                    WindowsSystemHooks.InvalidateDesktopOcclusionCache();
+                    if (!WindowsSystemHooks.IsDesktopOccludedCached(_state))
+                    {
+                        AuxiliaryWindows.NotifyDesktopRevealed(_state);
+                        LyricsWindowManager.NotifyDesktopRevealed(_state);
+                    }
                     if (!hiddenForFs && !_state.IslandHidden && !Visible) Show();
                     if (!hiddenForFs && !_state.IslandHidden && Visible)
                     {
@@ -365,8 +377,10 @@ namespace OpenPixel
                     (!_state.IsFullscreenGameActive || _state.IsGameCursorShowing))
                 {
                     Point cur = Cursor.Position;
-                    // Multi-monitor auto-follow: only query Screen.AllScreens if cursor left current monitor bounds (0 alloc on idle)
-                    if (_state.Settings.FollowActiveMonitor && (cur.X < Bounds.Left || cur.X >= Bounds.Right))
+                    // Multi-monitor auto-follow: only query Screen.AllScreens if cursor left active monitor bounds (0 alloc on idle)
+                    if (_state.Settings.FollowActiveMonitor &&
+                        (cur.X < _activeMonBounds.Left || cur.X >= _activeMonBounds.Right ||
+                         cur.Y < _activeMonBounds.Top || cur.Y >= _activeMonBounds.Bottom))
                     {
                         Screen[] allScr = Screen.AllScreens;
                         if (allScr.Length > 1)
@@ -476,8 +490,11 @@ namespace OpenPixel
                     try { WallpaperService.Tick(_state); } catch { }
                 }
 
+                if (tick % 2 == 0)
+                    DiagLogger.SampleCpuUsage(_state);
+
                 subStart = Stopwatch.GetTimestamp();
-                if (_state.Settings.PinnedWidgets.Count > 0)
+                if (_state.Settings.PinnedWidgets.Count > 0 && !WindowsSystemHooks.IsDesktopOccludedCached(_state))
                     AuxiliaryWindows.RefreshAllDesktopWidgets(_state);
                 if (_state.IslandOpen || tick % 5 == 0)
                     WindowsSystemHooks.ApplyCaptureAffinityToOwnedWindows(_state);
@@ -601,14 +618,14 @@ namespace OpenPixel
             catch { }
             if (AmbienceShouldAnimate()) StartAnimTimer();
 
-            // Trim startup working-set spike once initialization settles, then periodically while idle
+            // Trim startup working-set spike + purge Skia caches once initialization settles (4s), then gently while idle
             _ = System.Threading.Tasks.Task.Run(async () =>
             {
-                await System.Threading.Tasks.Task.Delay(8000).ConfigureAwait(false);
+                await System.Threading.Tasks.Task.Delay(4000).ConfigureAwait(false);
                 MemoryTrimmer.RequestTrim(collect: true, minIntervalMs: 0);
                 while (!IsDisposed)
                 {
-                    await System.Threading.Tasks.Task.Delay(25000).ConfigureAwait(false);
+                    await System.Threading.Tasks.Task.Delay(30000).ConfigureAwait(false);
                     if (!IsDisposed && !_state.IslandOpen)
                         MemoryTrimmer.RequestTrim(collect: true, minIntervalMs: 45000);
                     if (!IsDisposed && _state.Settings.MemoryAutoCleanEnabled)
@@ -746,6 +763,7 @@ namespace OpenPixel
         }
 
         private int _activeFollowMonitorIdx = -1;
+        private Rectangle _activeMonBounds = new Rectangle(0, 0, 1920, 1080);
 
         public void PositionOnTargetMonitor(int? overrideMonitorIdx = null)
         {
@@ -756,6 +774,7 @@ namespace OpenPixel
             int idx = Math.Clamp(desiredIdx, 0, Math.Max(0, screens.Length - 1));
             if (_activeFollowMonitorIdx < 0) _activeFollowMonitorIdx = idx;
             Rectangle mon = screens.Length > 0 ? screens[idx].Bounds : new Rectangle(0, 0, 1920, 1080);
+            _activeMonBounds = mon;
 
             float textFit = _state.Settings.TextScale > 1.0f
                 ? Math.Clamp(1.0f + (_state.Settings.TextScale - 1.0f) * 0.45f, 1.0f, 1.30f)
@@ -763,12 +782,25 @@ namespace OpenPixel
             float scale = Math.Clamp(Math.Max(
                 _state.Settings.OpenSizePercent / 100.0f,
                 1.0f + Math.Max(0.0f, _state.Settings.PillSizePercent / 100.0f - 1.0f) * 0.55f) * textFit, 0.7f, 2.0f);
-            float maxCardW = Math.Max(DipMetrics.CardW + 24.0f, Math.Max(DipMetrics.CardWTerminal, DipMetrics.CardWGitHub));
-            float maxCardH = Math.Max(
-                Math.Max(DipMetrics.HNotifications, DipMetrics.HMusic + 152.0f),
-                Math.Max(DipMetrics.HAiChat, Math.Max(DipMetrics.HTerminal, DipMetrics.HGitHub)));
-            int w = Math.Min(mon.Width, Math.Max(520, (int)MathF.Ceiling(maxCardW * scale) + 80));
-            int h = Math.Min(mon.Height, Math.Max(300, (int)MathF.Ceiling(maxCardH * scale) + 64));
+            int w, h;
+            bool compactResting = !_state.IslandOpen && !_state.ToastActive &&
+                                  _state.OpenSpring.Value < 0.5f &&
+                                  _state.FadeSpring.Value < 0.5f &&
+                                  _state.ToastSpring.Value < 0.5f;
+            if (compactResting)
+            {
+                w = Math.Min(mon.Width, Math.Max(460, (int)MathF.Ceiling(420.0f * scale)));
+                h = Math.Min(mon.Height, Math.Max(78, (int)MathF.Ceiling(68.0f * scale)));
+            }
+            else
+            {
+                float maxCardW = Math.Max(DipMetrics.CardW + 24.0f, Math.Max(DipMetrics.CardWTerminal, DipMetrics.CardWGitHub));
+                float maxCardH = Math.Max(
+                    Math.Max(DipMetrics.HNotifications, DipMetrics.HMusic + 152.0f),
+                    Math.Max(DipMetrics.HAiChat, Math.Max(DipMetrics.HTerminal, DipMetrics.HGitHub)));
+                w = Math.Min(mon.Width, Math.Max(520, (int)MathF.Ceiling(maxCardW * scale) + 80));
+                h = Math.Min(mon.Height, Math.Max(300, (int)MathF.Ceiling(maxCardH * scale) + 64));
+            }
             int x = mon.Left + (mon.Width - w) / 2;
             int y = mon.Top;
             if (_state.Settings.Edge == EdgePlacement.LeftEdge) x = mon.Left;
@@ -899,7 +931,9 @@ namespace OpenPixel
             _lastAnimTimestamp = nowTs;
             float nowSec = (float)Stopwatch.GetElapsedTime(AnimClockStart, nowTs).TotalSeconds;
 
-            float liveAudioPeak = (_state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted)
+            bool inSlimResting = !_state.IslandOpen && !_state.ToastActive && !_state.PointerInsideIsland && _state.SlimIdleSpring.Value >= 95.0f;
+            float liveAudioPeak = (!_state.MasterOutputMuted && _state.Media.HasSession && _state.Media.IsPlaying &&
+                                   (_state.IslandOpen && _state.ShownPanel == PanelId.Music || !inSlimResting))
                 ? CoreAudioInterop.TryGetRenderPeakLevel()
                 : 0.0f;
             float liveMicPeak = (_state.Settings.ShowActiveCallIndicator &&
@@ -1102,11 +1136,14 @@ namespace OpenPixel
 
             // Two-tier pacing:
             // Tier 1: Locked native monitor refresh rate (60-360Hz via DwmFlush) ONLY while interactive springs/blends move.
-            // Tier 2: Passive ambient cadence capped at ~28 FPS (36ms) for active unmuted media/mic/ambience,
-            //         1 FPS (1000ms) for passive clock/timer countdowns, and 0 FPS (stopped) when paused/muted/idle/hidden.
+            // Tier 2: Low-overhead resting media/marquee (~18 FPS / 56ms only when visible pill is animating, NOT slim strip over maximized apps),
+            //         1 FPS (1000ms) for clock/timer countdowns, and 0 FPS (stopped) when paused/muted/idle/hidden.
             bool waitingForToastExpiry = _state.ToastActive && !_state.ToastIsReminder;
-            bool playingUnmuted = _state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted;
-            bool liveCallWave = _state.Settings.ShowActiveCallIndicator && _state.Sensors.MicActive && !_state.GlobalMicMuted;
+            bool inSlimIdle = !_state.IslandOpen && !_state.ToastActive && !_state.PointerInsideIsland && _state.SlimIdleSpring.Value >= 95.0f;
+            bool playingUnmuted = _state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted &&
+                                  (_state.IslandOpen || !inSlimIdle);
+            bool liveCallWave = _state.Settings.ShowActiveCallIndicator && _state.Sensors.MicActive && !_state.GlobalMicMuted &&
+                                (_state.IslandOpen || !inSlimIdle);
             bool hasSecondsTicker = _state.IsRecordingScreen || _state.ObsRecordingActive ||
                                     _state.FocusTimerRunning || _state.PowerTimerRemainingSec > 0 ||
                                     (_state.IslandOpen && _state.ShownPanel == PanelId.Memory);
@@ -1141,7 +1178,7 @@ namespace OpenPixel
                 }
                 else if (needsPassiveAmbient)
                 {
-                    wantedInterval = 36; // ~27.8 FPS passive ambient cadence (zero DwmFlush / timeBeginPeriod)
+                    wantedInterval = 56; // ~18 FPS gentle marquee/visualizer cadence (zero DwmFlush / timeBeginPeriod)
                 }
                 else if (waitingForToastExpiry)
                 {
@@ -1190,7 +1227,9 @@ namespace OpenPixel
             _animTimer.Stop();
             if (!_state.IslandOpen && !_state.ToastActive && !_state.PointerInsideIsland)
             {
+                PositionOnTargetMonitor();
                 _renderer.TrimIdleMemory();
+                try { SkiaSharp.SKGraphics.PurgeResourceCache(); } catch { }
                 MemoryTrimmer.RequestTrim(collect: true, minIntervalMs: 4000);
             }
         }
@@ -1223,6 +1262,8 @@ namespace OpenPixel
             bool ambience = ThemeSpec.HasAmbience(s.Theme) ||
                             (_state.IsThemeBlending &&
                              (ThemeSpec.HasAmbience(_state.ThemeBlendFrom) || ThemeSpec.HasAmbience(_state.ThemeBlendTo)));
+            if (!_state.IslandOpen && !_state.PointerInsideIsland && !_state.ToastActive && _state.SlimIdleSpring.Value >= 95.0f)
+                return false;
             if (ambience && (_state.IslandOpen || _state.PointerInsideIsland)) return true;
 
             if (_state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted) return true;
@@ -2962,6 +3003,12 @@ namespace OpenPixel
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            try
+            {
+                SkiaSharp.SKGraphics.SetResourceCacheTotalByteLimit(8 * 1024 * 1024);
+                SkiaSharp.SKGraphics.SetFontCacheLimit(4 * 1024 * 1024);
+            }
+            catch { }
 
             // A single bad GDI+/theme frame must never terminate the whole app.
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);

@@ -591,7 +591,7 @@ namespace OpenPixel.UI
                 _lyricsPreviewRenderer = null;
                 _installedFontFamilies = null;
                 _renderer.TrimIdleMemory();
-                MemoryTrimmer.RequestDelayedOptimizedTrim(500);
+                MemoryTrimmer.RequestDelayedOptimizedTrim(600);
             }
         }
 

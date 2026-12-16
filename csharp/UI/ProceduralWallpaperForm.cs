@@ -190,18 +190,7 @@ namespace OpenPixel.UI
             _lastOcclusionEpoch = curEpoch;
             _lastOcclusionCheckMs = nowMs;
 
-            Rectangle mon = TargetBounds();
-            bool occ = false;
-            IntPtr fg = Win32Layered.GetForegroundWindow();
-            if (fg != IntPtr.Zero && Win32Layered.IsWindow(fg) && Win32Layered.IsWindowVisible(fg) && !IsIconic(fg))
-            {
-                Win32Layered.GetWindowThreadProcessId(fg, out uint fgPid);
-                if (fgPid != 0 && fgPid != (uint)Environment.ProcessId && IsZoomed(fg))
-                    occ = true;
-            }
-            if (!occ)
-                occ = _state.IsForegroundMaximized || WindowsSystemHooks.IsScreenCoveredByAppWindows(mon);
-
+            bool occ = WindowsSystemHooks.IsDesktopOccludedCached(_state);
             _cachedOccluded = occ;
             return occ;
         }
