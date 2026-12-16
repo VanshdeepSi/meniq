@@ -49,6 +49,29 @@ namespace OpenPixel.Services
         private const ulong WnfQuietHoursProfile = 0xD83063EA3BC1035UL; // WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED
         private const int SqliteRow = 100;
         private const int SqliteOpenReadOnly = 1;
+        private const uint EVENT_OBJECT_SHOW = 0x8002;
+        private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+
+        private delegate void WinEventProc(
+            IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
+            int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetWinEventHook(
+            uint eventMin, uint eventMax, IntPtr hmodWinEventProc,
+            WinEventProc lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
 
         private static readonly object Gate = new();
         private static readonly HashSet<uint> SeenWinRtIds = new();
@@ -59,6 +82,8 @@ namespace OpenPixel.Services
         private static UserNotificationListener _winRtListener;
         private static FileSystemWatcher _dbWatcher;
         private static System.Threading.Timer _coalesceTimer;
+        private static IntPtr _showWinEventHook;
+        private static WinEventProc _showWinEventDelegate;
 
         public static void Start(GlobalAppState state)
         {
@@ -71,12 +96,58 @@ namespace OpenPixel.Services
             }
 
             SyncSuppression(state.Settings, state);
+            InstallToastPopupShowHook();
 
             _ = Task.Run(async () =>
             {
                 await TryInitWinRtListenerAsync(state).ConfigureAwait(false);
                 StartWpnDbWatcher(state);
             });
+        }
+
+        private static void InstallToastPopupShowHook()
+        {
+            try
+            {
+                if (_showWinEventHook != IntPtr.Zero) return;
+                _showWinEventDelegate = OnObjectShowWinEvent;
+                _showWinEventHook = SetWinEventHook(
+                    EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW,
+                    IntPtr.Zero, _showWinEventDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
+            }
+            catch { }
+        }
+
+        private static void OnObjectShowWinEvent(
+            IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
+            int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+        {
+            if (hwnd == IntPtr.Zero || idObject != 0 || idChild != 0) return;
+            GlobalAppState st = _state;
+            if (!_started || st?.Settings == null || !st.Settings.NotificationsInIsland || !st.Settings.SuppressWindowsDefaultToasts)
+                return;
+            try
+            {
+                var clsSb = new StringBuilder(48);
+                if (GetClassName(hwnd, clsSb, clsSb.Capacity) <= 0) return;
+                string cls = clsSb.ToString();
+                if (!string.Equals(cls, "Windows.UI.Core.CoreWindow", StringComparison.Ordinal)) return;
+
+                var titleSb = new StringBuilder(96);
+                if (GetWindowText(hwnd, titleSb, titleSb.Capacity) <= 0) return;
+                string title = titleSb.ToString();
+                // Match Windows 10/11 native toast banner popup ("New notification") while sparing Action Center / Quick Settings
+                bool isToastPopup = title.IndexOf("New notification", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                    title.IndexOf("notification toast", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!isToastPopup) return;
+                if (title.IndexOf("Notification Center", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    title.IndexOf("Quick settings", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return;
+
+                ShowWindowAsync(hwnd, 0); // SW_HIDE without cross-process deadlock
+                try { _coalesceTimer?.Change(20, Timeout.Infinite); } catch { }
+            }
+            catch { }
         }
 
         public static void Stop(GlobalAppState state)
@@ -101,6 +172,12 @@ namespace OpenPixel.Services
                 {
                     try { _winRtListener.NotificationChanged -= OnWinRtNotificationChanged; } catch { }
                     _winRtListener = null;
+                }
+                if (_showWinEventHook != IntPtr.Zero)
+                {
+                    try { UnhookWinEvent(_showWinEventHook); } catch { }
+                    _showWinEventHook = IntPtr.Zero;
+                    _showWinEventDelegate = null;
                 }
             }
 
@@ -255,7 +332,7 @@ namespace OpenPixel.Services
                 FileSystemEventHandler onChanged = (_, _) =>
                 {
                     if (!_started) return;
-                    _coalesceTimer?.Change(140, Timeout.Infinite);
+                    _coalesceTimer?.Change(65, Timeout.Infinite);
                 };
                 w.Changed += onChanged;
                 w.Created += onChanged;
@@ -309,6 +386,16 @@ namespace OpenPixel.Services
         {
             if (!_started || state == null || state.Settings == null) return;
             if (!state.Settings.NotificationsInIsland || !state.Settings.CaptureWindowsNotifications) return;
+            if (state.Settings.SuppressWindowsDefaultToasts)
+            {
+                try
+                {
+                    int profile = 2;
+                    RtlPublishWnfStateData(WnfQuietHoursProfile, IntPtr.Zero, ref profile, 4, IntPtr.Zero);
+                    _suppressedWindowsPopups = true;
+                }
+                catch { }
+            }
 
             string dbPath = Path.Combine(GetWpnDir(), "wpndatabase.db");
             if (!File.Exists(dbPath)) return;

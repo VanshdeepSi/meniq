@@ -5,28 +5,34 @@
 <h1 align="center">meniq</h1>
 
 <p align="center">
-  <strong>Dynamic Island, hardware Liquid Glass taskbar, multi-script Lyrics Studio, desktop templates, and mobile PWA companion for Windows 10 and 11.</strong>
+  <strong>Optical Liquid Glass Dynamic Notch, Docked Glass Taskbar, Start &amp; Quick Control Center, Multi-Script Lyrics Studio, Desktop Templates &amp; Mobile PWA for Windows 10 and 11.</strong>
 </p>
 
-## What Is Included
+## Quick Install (Windows 10 / 11 x64)
 
-- **Dynamic Notch & Liquid Glass Taskbar**: Hardware Windows DWM Acrylic backing paired with SkiaSharp rendering, smart intellihide & fullscreen auto-hide, 100% Win32 + UWP pinned apps, live DWM window hover thumbnails, and 1-click Core Audio device switching + per-app mixer.
+1. Download **`meniq-Setup-x64.exe`** (1-click per-user installer, zero UAC prompt, Start Menu + optional auto-start) or **`meniq-Portable-x64.exe`** from [GitHub Releases](https://github.com/VanshdeepSi/meniq/releases).
+2. All releases include verified `SHA256SUMS.txt` checksums checked automatically by meniq's built-in updater.
+
+## Highlights
+
+- **Dynamic Notch & Docked Liquid Glass Taskbar**: Precision hardware optical Liquid Glass across Notch, Docked Glass Bar / Floating Pill Taskbar, themed Start Menu (instant cached fuzzy launcher + calculator), anchored Quick Control Center (`Wi-Fi`, `Bluetooth`, `Night Light`, `Focus Assist`, `Keep Awake`, `Mic Mute`, `Brightness`, `Volume`, and 1-click Audio Output switcher), live DWM window hover previews, and spring-animated tray overflow.
+- **Exclusive Notch Alerts & Focus Discipline**: Captures Windows toast notifications directly into the Notch Alerts tab while keeping unwanted default toast banners quiet when enabled.
 - **Creative Lyrics Studio**: HarfBuzz multi-script text shaping (Gurmukhi, Devanagari, Arabic/Urdu RTL, CJK, Latin, Emoji), synced LRCLIB / TTML lyrics, custom fonts, and desktop-layer glass or floating presets.
-- **Downloads Auto-Catch Shelf & File Magic**: Real-time Downloads & Win+Shift+S screenshot catching with OLE copy drag-and-drop, HEIC/WebP conversion, `< 1 MB` compression, multi-image PDF export, OCR text snip, Color Loupe, and Keep Awake.
+- **Downloads Auto-Catch Shelf & File Magic**: Real-time Downloads & Win+Shift+S screenshot catching with OLE copy drag-and-drop, HEIC/WebP conversion, `&lt; 1 MB` compression, multi-image PDF export, OCR text snip, Color Loupe, and Keep Awake.
 - **Live & 4K Desktop Templates ([meniq Hub](https://meniq-beta.vercel.app))**: Real-time interactive SkSL shaders, hardware-decoded video wallpapers that pause automatically when covered or in games, synchronized widgets + iOS-style Smart Stack, and 1-click **Publish to meniq Hub**.
-- **meniq Link (iPhone & Mobile OLED PWA)**: Persistent-token QR / 6-digit PIN pairing over Wi-Fi, USB tethering, or Cloudflare Quick Tunnel with multi-touch trackpad, clipboard & file sync, and Control Center Brightness/Volume + PC Power controls.
+- **meniq Link (iPhone & Mobile OLED PWA)**: Persistent-token QR / 6-digit PIN pairing over Wi-Fi, USB tethering, or Cloudflare Quick Tunnel with multi-touch trackpad, clipboard & file drop sync, and handheld Control Center controls.
 
-## Building from Source
+## Building & Packaging from Source
 
 ### Prerequisites
 - .NET 10 SDK (`net10.0-windows10.0.19041.0`)
-- Windows 10 or Windows 11
+- Windows 10 or Windows 11 (optional: Inno Setup 6 for `meniq-Setup-x64.exe`)
 - Optional for `meniq-hub`: Node.js 20+
 
-### Desktop App
+### Desktop Build, Installer & Portable Binary
 ```powershell
 dotnet build OpenPixel.csproj -c Release
-dotnet publish OpenPixel.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishReadyToRun=true -o "$env:LOCALAPPDATA\Programs\meniq"
+.\scripts\build-installer.ps1
 ```
 
 ### Templates Website (`meniq-hub`)
@@ -37,9 +43,6 @@ cd meniq-hub
 npm install
 npm run build
 ```
-
-## Releases
-Download prebuilt single-file Windows builds (`meniq-win-x64.exe` / `meniq-win-x64.zip`) from [GitHub Releases](https://github.com/VanshdeepSi/meniq/releases).
 
 ## License
 

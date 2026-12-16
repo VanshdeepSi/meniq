@@ -14,6 +14,7 @@ App/main.apk
 .dotnet_localappdata/
 .dotnet_home/
 publish/
+dist/
 native/openpixel_native/target/
 *.user
 

@@ -28,9 +28,11 @@ namespace OpenPixel.UI
         internal static string PendingSelectedWidgetInstanceId = "";
         internal static double LastMeasuredScrollFrameMs = 0.0;
 
-        // Cached thumbnails for Recent Wallpapers & Native Widget Gallery previews (zero OnPaint File I/O or per-frame card rasterization during scroll)
+        // Cached thumbnails for Recent Wallpapers, Live Shader Cards & Native Widget Gallery previews (zero OnPaint File I/O, SkSL eval, or per-frame card rasterization during scroll)
         private readonly Dictionary<string, Bitmap> _wallThumbCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _wallThumbLoading = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Bitmap> _shaderThumbCache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _shaderThumbLoading = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Bitmap> _widgetThumbCache = new(StringComparer.Ordinal);
         private LiquidGlassRenderer _widgetThumbRenderer;
         private DesktopWidgetForm _widgetThumbForm;
@@ -46,6 +48,12 @@ namespace OpenPixel.UI
                 }
                 _wallThumbCache.Clear();
                 _wallThumbLoading.Clear();
+                foreach (var kv in _shaderThumbCache)
+                {
+                    try { kv.Value?.Dispose(); } catch { }
+                }
+                _shaderThumbCache.Clear();
+                _shaderThumbLoading.Clear();
             }
             foreach (var kv in _widgetThumbCache)
             {
@@ -56,6 +64,67 @@ namespace OpenPixel.UI
             _widgetThumbForm = null;
             try { _widgetThumbRenderer?.Dispose(); } catch { }
             _widgetThumbRenderer = null;
+        }
+
+        private Bitmap TryGetOrBakeShaderThumb(LiveShaderPresetInfo lp)
+        {
+            if (lp == null || string.IsNullOrWhiteSpace(lp.Id)) return null;
+            lock (_wallThumbLock)
+            {
+                if (_shaderThumbCache.TryGetValue(lp.Id, out var cached)) return cached;
+                if (_shaderThumbLoading.Contains(lp.Id)) return null;
+                _shaderThumbLoading.Add(lp.Id);
+            }
+
+            _ = Task.Run(() =>
+            {
+                Bitmap result = null;
+                try
+                {
+                    const int tw = 96;
+                    const int th = 64;
+                    using var shaders = new LiveWallpaperShaders();
+                    using var surf = SKSurface.Create(new SKImageInfo(tw, th, SKColorType.Bgra8888, SKAlphaType.Premul));
+                    if (surf != null)
+                    {
+                        shaders.Render(
+                            surf.Canvas, tw, th, lp.Id, 2.4f, 0.5f, 0.45f, 0.25f,
+                            lp.AccentA, lp.AccentB, 1.0f);
+                        surf.Flush();
+                        using var pix = surf.PeekPixels();
+                        if (pix != null)
+                        {
+                            var bmp = new Bitmap(tw, th, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                            var bd = bmp.LockBits(new Rectangle(0, 0, tw, th),
+                                System.Drawing.Imaging.ImageLockMode.WriteOnly,
+                                System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                            try
+                            {
+                                var info = new SKImageInfo(tw, th, SKColorType.Bgra8888, SKAlphaType.Premul);
+                                pix.ReadPixels(info, bd.Scan0, bd.Stride, 0, 0);
+                            }
+                            finally { bmp.UnlockBits(bd); }
+                            result = bmp;
+                        }
+                    }
+                }
+                catch { result?.Dispose(); result = null; }
+
+                lock (_wallThumbLock)
+                {
+                    _shaderThumbLoading.Remove(lp.Id);
+                    if (result != null)
+                    {
+                        if (IsDisposed) { result.Dispose(); return; }
+                        _shaderThumbCache[lp.Id] = result;
+                    }
+                }
+                if (result != null && !IsDisposed && IsHandleCreated)
+                {
+                    try { BeginInvoke(new Action(() => { if (!IsDisposed && Visible) RequestRender(); })); } catch { }
+                }
+            });
+            return null;
         }
 
         private void SetupDragDropHandlers()
@@ -511,11 +580,24 @@ namespace OpenPixel.UI
                         _renderer.FillRoundedRect(rc, 12.0f, Color.FromArgb(255, 16, 17, 21));
 
                         var swatch = new RectangleF(rc.X + 8, rc.Y + 8, 52, cardH - 16);
-                        Color cA = ColorTranslator.FromHtml(string.IsNullOrWhiteSpace(lp.AccentA) ? "#3B82F6" : lp.AccentA);
-                        Color cB = ColorTranslator.FromHtml(string.IsNullOrWhiteSpace(lp.AccentB) ? "#818CF8" : lp.AccentB);
+                        Bitmap shThumb = TryGetOrBakeShaderThumb(lp);
                         using (var gp = CreateRoundedPath(swatch, 8.0f))
-                        using (var br = new LinearGradientBrush(swatch, cA, cB, 45.0f))
-                            _renderer.G.FillPath(br, gp);
+                        {
+                            if (shThumb != null)
+                            {
+                                var prevClip = _renderer.G.Clip;
+                                _renderer.G.SetClip(gp, CombineMode.Intersect);
+                                _renderer.G.DrawImage(shThumb, swatch);
+                                _renderer.G.Clip = prevClip;
+                            }
+                            else
+                            {
+                                Color cA = ColorTranslator.FromHtml(string.IsNullOrWhiteSpace(lp.AccentA) ? "#3B82F6" : lp.AccentA);
+                                Color cB = ColorTranslator.FromHtml(string.IsNullOrWhiteSpace(lp.AccentB) ? "#818CF8" : lp.AccentB);
+                                using var br = new LinearGradientBrush(swatch, cA, cB, 45.0f);
+                                _renderer.G.FillPath(br, gp);
+                            }
+                        }
                         _renderer.DrawRoundedRect(swatch, 8.0f, Color.FromArgb(40, 255, 255, 255), 0.8f);
 
                         _renderer.DrawTextStr(lp.Name, new RectangleF(swatch.Right + 10, rc.Y + 12, rc.Width - 134, 18), 10.2f, true, act ? theme.Accent : theme.TextPrimary);

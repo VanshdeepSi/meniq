@@ -171,8 +171,14 @@ namespace OpenPixel.Services
             return b[0] == 169 && b[1] == 254;
         }
 
-        public static bool DetectPrivateNetworkAndLocalIp(GlobalAppState state)
+        private static long _lastNetDetectMs;
+        private static bool _lastNetDetectResult;
+
+        public static bool DetectPrivateNetworkAndLocalIp(GlobalAppState state, bool force = false)
         {
+            long nowMs = Environment.TickCount64;
+            if (!force && _lastNetDetectMs != 0 && (nowMs - _lastNetDetectMs) < 5000 && state != null && !string.IsNullOrEmpty(state.LocalPrivateIp))
+                return _lastNetDetectResult;
             string bestIp = "127.0.0.1";
             string bestMac = "00:00:00:00:00:00";
             string bestLabel = "Localhost";
@@ -289,6 +295,8 @@ namespace OpenPixel.Services
             catch { }
 
             Volatile.Write(ref _lastNetRefreshTickMs, Environment.TickCount64);
+            _lastNetDetectMs = Environment.TickCount64;
+            _lastNetDetectResult = isRfc1918Private;
             lock (state.SyncRoot)
             {
                 state.NetworkAdapters.Clear();
@@ -304,7 +312,7 @@ namespace OpenPixel.Services
         public static NetworkAdapterOption CycleSelectedNetworkAdapter(GlobalAppState state)
         {
             if (state == null) return null;
-            DetectPrivateNetworkAndLocalIp(state);
+            DetectPrivateNetworkAndLocalIp(state, force: true);
             lock (state.SyncRoot)
             {
                 if (state.NetworkAdapters.Count == 0) return null;

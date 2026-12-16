@@ -960,7 +960,8 @@ namespace OpenPixel.UI
                 if (MathF.Abs(nextOpen - openTarget) > 0.004f) moved = true; else nextOpen = openTarget;
                 _previewOpenAnim = nextOpen;
 
-                if (!_state.Settings.ReduceMotion && (_previewPlaying || _state.Media.IsPlaying) && !_previewResting)
+                bool activeScrolling = MathF.Abs(_scrollTarget - _scrollShown) > 0.6f || MathF.Abs(_scrollSpring.Velocity) > 1.5f;
+                if (!activeScrolling && !_state.Settings.ReduceMotion && (_previewPlaying || _state.Media.IsPlaying) && !_previewResting)
                 {
                     _previewTimeSec += dt;
                     if (_previewPlaying && !_state.Media.HasSession)
@@ -968,7 +969,7 @@ namespace OpenPixel.UI
                         _previewProgress += dt * 0.018f;
                         if (_previewProgress > 1.0f) _previewProgress = 0.0f;
                     }
-                    if (now - _lastPreviewAnimMs >= 66)
+                    if (now - _lastPreviewAnimMs >= 80)
                     {
                         _lastPreviewAnimMs = now;
                         moved = true;
@@ -2272,6 +2273,21 @@ namespace OpenPixel.UI
                             });
 
                         Segmented(
+                            "Taskbar style",
+                            "Flush glass dock along the bottom edge or detached floating pill",
+                            paneX, ref py, paneW,
+                            new[] { "Docked Glass", "Floating Pill" },
+                            (int)s.TaskbarDockStyle,
+                            "tb-dock-style", contentTheme, idx =>
+                            {
+                                s.TaskbarDockStyle = idx == 1 ? TaskbarDockStyle.FloatingPill : TaskbarDockStyle.DockedGlassBar;
+                                AuxiliaryWindows.UpdateBottomTaskbar(_state);
+                                AuxiliaryWindows.NotifyTaskbarAutoHideChanged();
+                                NotifyChanged();
+                            });
+                        py += 6.0f;
+
+                        Segmented(
                             "Taskbar auto-hide",
                             "Always On, Smart overlap, or Always Auto-Hide",
                             paneX, ref py, paneW,
@@ -2286,6 +2302,27 @@ namespace OpenPixel.UI
                                 NotifyChanged();
                             });
                         py += 8.0f;
+
+                        FlatToggleRow(
+                            "Compact utility chip",
+                            "Show the mini Now Playing art toggle and active Focus timer right inside the taskbar.",
+                            paneX, ref py, paneW, s.TaskbarShowUtilitySlot, "tb-util-slot", contentTheme, 64.0f, tbOn,
+                            () =>
+                            {
+                                s.TaskbarShowUtilitySlot = !s.TaskbarShowUtilitySlot;
+                                AuxiliaryWindows.UpdateBottomTaskbar(_state);
+                                NotifyChanged();
+                            });
+
+                        FlatToggleRow(
+                            "meniq themed Start menu",
+                            "Open meniq's instant translucent app launcher when clicking Start (Turn off to use Windows' built-in Start).",
+                            paneX, ref py, paneW, s.UseMeniqStartMenu, "tb-start-themed", contentTheme, 68.0f, tbOn,
+                            () =>
+                            {
+                                s.UseMeniqStartMenu = !s.UseMeniqStartMenu;
+                                NotifyChanged();
+                            });
 
                         FlatToggleRow(
                             "Window previews",
@@ -2700,7 +2737,7 @@ namespace OpenPixel.UI
                         ToggleCard("PC Deck (local Wi-Fi remote)", deckDesc, paneX, ref py, paneW,
                             s.PcDeckEnabled, "pcdeck", cardBg, hairline, contentTheme, () =>
                             {
-                                if (LocalNetworkServers.DetectPrivateNetworkAndLocalIp(_state))
+                                if (LocalNetworkServers.DetectPrivateNetworkAndLocalIp(_state, force: true))
                                 {
                                     s.PcDeckEnabled = !s.PcDeckEnabled;
                                     if (s.PcDeckEnabled) LocalNetworkServers.GenerateTwoMinutePairingCode(_state);
@@ -3824,29 +3861,36 @@ namespace OpenPixel.UI
         {
             if (_wheelBitmap != null) return;
             const int size = 160;
-            var bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            var bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            var buf = new int[size * size];
             float center = (size - 1) * 0.5f;
             float radius = center - 1.0f;
             for (int y = 0; y < size; ++y)
             {
+                float dy = y - center;
+                int rowOff = y * size;
                 for (int x = 0; x < size; ++x)
                 {
                     float dx = x - center;
-                    float dy = y - center;
                     float dist = MathF.Sqrt(dx * dx + dy * dy);
-                    if (dist > radius + 1.0f)
-                    {
-                        bmp.SetPixel(x, y, Color.Transparent);
-                        continue;
-                    }
+                    if (dist > radius + 1.0f) continue;
                     float alpha = dist > radius ? Math.Clamp(1.0f - (dist - radius), 0.0f, 1.0f) : 1.0f;
                     float sat = Math.Clamp(dist / radius, 0.0f, 1.0f);
                     float hue = MathF.Atan2(dy, dx) * 180.0f / MathF.PI;
                     if (hue < 0.0f) hue += 360.0f;
                     Color c = HsvToRgb(hue, sat, 1.0f);
-                    bmp.SetPixel(x, y, Color.FromArgb((int)(alpha * 255.0f), c.R, c.G, c.B));
+                    int a = (int)(alpha * 255.0f);
+                    int r = c.R * a / 255;
+                    int g = c.G * a / 255;
+                    int b = c.B * a / 255;
+                    buf[rowOff + x] = (a << 24) | (r << 16) | (g << 8) | b;
                 }
             }
+            var bd = bmp.LockBits(new Rectangle(0, 0, size, size),
+                System.Drawing.Imaging.ImageLockMode.WriteOnly,
+                System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            try { System.Runtime.InteropServices.Marshal.Copy(buf, 0, bd.Scan0, buf.Length); }
+            finally { bmp.UnlockBits(bd); }
             _wheelBitmap = bmp;
         }
 
@@ -4634,7 +4678,8 @@ namespace OpenPixel.UI
             try
             {
                 long pNow = Environment.TickCount64;
-                bool allowTick = (pNow - _lastLyricsPreviewRenderMs >= 32) || !_studioSyncPending;
+                bool isScrolling = MathF.Abs(_scrollTarget - _scrollShown) > 0.6f || MathF.Abs(_scrollSpring.Velocity) > 1.5f;
+                bool allowTick = !isScrolling && ((pNow - _lastLyricsPreviewRenderMs >= 80) || !_studioSyncPending || _lastLyricsPreviewRenderMs == 0);
                 if (allowTick)
                 {
                     _lastLyricsPreviewRenderMs = pNow;

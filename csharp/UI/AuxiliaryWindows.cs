@@ -1367,10 +1367,12 @@ namespace OpenPixel.UI
     // ========================================================================
     public sealed class BottomTaskbarForm : Form
     {
-        private const int BarHeight = 56;
-        private const int BottomMargin = 0;
-        private const int FlarePad = 18;
+        private const int BarHeight = 54;
+        private const int FlarePad = 16;
         private const float TopWavePad = 8.0f;
+
+        private bool IsDockedStyle => _state?.Settings?.TaskbarDockStyle != TaskbarDockStyle.FloatingPill;
+        private int BottomMargin => IsDockedStyle ? 0 : 10;
 
         private const uint ABM_NEW = 0x00000000;
         private const uint ABM_REMOVE = 0x00000001;
@@ -1474,6 +1476,7 @@ namespace OpenPixel.UI
         private readonly SKRoundRect _artRoundRect = new();
         private SKPath _cachedDockSkPath;
         private float _dockPathX = float.NaN, _dockPathY, _dockPathW, _dockPathH, _dockPathR, _dockPathWaveX, _dockPathWaveAmp;
+        private bool _dockPathDocked = true;
 
         private readonly Dictionary<Bitmap, SKImage> _traySkCache = new();
         private IReadOnlyList<TrayEntry> _lastTrayCacheSrc;
@@ -1528,8 +1531,13 @@ namespace OpenPixel.UI
         private TaskbarHoverPopupForm _hoverPopup;
         private TaskbarContextMenuForm _glassContextMenu;
         private TrayOverflowPopupForm _trayOverflowPopup;
+        private StartMenuForm _startMenuForm;
+        private QuickControlCenterForm _quickControlCenter;
         private SettingsWindow _taskbarSettingsWnd;
         private int _chevronScreenX;
+        private int _startBtnScreenX;
+        private int _quickClusterCenterX;
+        private int _lastDockShownY;
         private string _lastHoverKey = "";
         private bool _trayExpanded;
         private long _lastPaintTicks;
@@ -2160,6 +2168,8 @@ namespace OpenPixel.UI
             if (_hoverPopup != null && !_hoverPopup.IsDisposed && fg == _hoverPopup.Handle) return true;
             if (_glassContextMenu != null && !_glassContextMenu.IsDisposed && fg == _glassContextMenu.Handle) return true;
             if (_trayOverflowPopup != null && !_trayOverflowPopup.IsDisposed && fg == _trayOverflowPopup.Handle) return true;
+            if (_startMenuForm != null && !_startMenuForm.IsDisposed && fg == _startMenuForm.Handle) return true;
+            if (_quickControlCenter != null && !_quickControlCenter.IsDisposed && fg == _quickControlCenter.Handle) return true;
             return false;
         }
 
@@ -2168,6 +2178,8 @@ namespace OpenPixel.UI
             return (_glassContextMenu != null && !_glassContextMenu.IsDisposed && _glassContextMenu.Visible) ||
                    (_hoverPopup != null && !_hoverPopup.IsDisposed && _hoverPopup.Visible) ||
                    (_trayOverflowPopup != null && !_trayOverflowPopup.IsDisposed && _trayOverflowPopup.Visible) ||
+                   (_startMenuForm != null && !_startMenuForm.IsDisposed && _startMenuForm.Visible) ||
+                   (_quickControlCenter != null && !_quickControlCenter.IsDisposed && _quickControlCenter.Visible) ||
                    _trayExpanded;
         }
 
@@ -2797,7 +2809,9 @@ namespace OpenPixel.UI
         {
             int width = FlarePad * 2 + 24;
             width += 40 + 8;
-            if (_state.Media.HasSession) width += 62;
+            bool showUtil = _state?.Settings?.TaskbarShowUtilitySlot ?? true;
+            if (showUtil && _state.Media.HasSession) width += 62;
+            if (showUtil && _state.FocusTimerRunning) width += 58;
             width += 8 + 1 + 8;
             width += tray * 26;
             width += 24;
@@ -2808,9 +2822,10 @@ namespace OpenPixel.UI
             return width;
         }
 
-        private SKPath GetOrCreateWavyBottomTaskbarSkPath(float x, float y, float w, float h, float r, float waveX, float waveAmp)
+        private SKPath GetOrCreateWavyBottomTaskbarSkPath(float x, float y, float w, float h, float r, float waveX, float waveAmp, bool dockedStyle)
         {
             if (_cachedDockSkPath != null &&
+                _dockPathDocked == dockedStyle &&
                 !float.IsNaN(_dockPathX) &&
                 MathF.Abs(_dockPathX - x) < 0.01f &&
                 MathF.Abs(_dockPathY - y) < 0.01f &&
@@ -2825,12 +2840,23 @@ namespace OpenPixel.UI
 
             _dockPathX = x; _dockPathY = y; _dockPathW = w; _dockPathH = h;
             _dockPathR = r; _dockPathWaveX = waveX; _dockPathWaveAmp = waveAmp;
+            _dockPathDocked = dockedStyle;
             SKPathBuilder path = _dockPathBuilder;
             path.Reset();
             float right = x + w;
             float bottom = y + h;
-            float flare = Math.Clamp(FlarePad, 8.0f, 18.0f);
-            float rr = Math.Clamp(r, 4.0f, MathF.Min(w * 0.25f, h * 0.45f));
+
+            if (!dockedStyle)
+            {
+                float pr = Math.Clamp(r, 6.0f, MathF.Min(w * 0.25f, h * 0.48f));
+                path.AddRoundRect(new SKRect(x, y, right, bottom), pr, pr);
+                _cachedDockSkPath?.Dispose();
+                _cachedDockSkPath = path.Detach();
+                return _cachedDockSkPath;
+            }
+
+            float flare = Math.Clamp(FlarePad, 8.0f, 16.0f);
+            float rr = Math.Clamp(r, 6.0f, MathF.Min(w * 0.25f, 16.0f));
 
             path.MoveTo(x - flare, bottom);
             path.CubicTo(x - flare * 0.35f, bottom, x, bottom - flare * 0.35f, x, bottom - flare);
@@ -3108,12 +3134,13 @@ namespace OpenPixel.UI
             _pinSlots.Clear();
 
             ThemeSpec theme = ThemeSpec.Get(_state.Settings.Theme);
+            _lastDockShownY = shownY;
             var barRect = new RectangleF(FlarePad, TopWavePad, logicalW - FlarePad * 2, BarHeight);
-            float notchR = Math.Min((BarHeight - 4) * 0.45f, 18.0f * Math.Clamp(_state.Settings.CornerRadiusScale, 0.4f, 1.4f));
+            float notchR = Math.Min((BarHeight - 4) * 0.45f, (IsDockedStyle ? 16.0f : 18.0f) * Math.Clamp(_state.Settings.CornerRadiusScale, 0.4f, 1.4f));
             bool dockHovered = _mouseX >= barRect.X && _mouseX <= barRect.Right && _mouseY >= 0 && _mouseY <= logicalH;
-            _waveTargetAmp = dockHovered ? 6.5f : 0.0f;
+            _waveTargetAmp = (IsDockedStyle || !dockHovered) ? 0.0f : 5.5f;
 
-            SKPath skPath = GetOrCreateWavyBottomTaskbarSkPath(barRect.X, barRect.Y, barRect.Width, barRect.Height, notchR, _waveX, _waveAmp);
+            SKPath skPath = GetOrCreateWavyBottomTaskbarSkPath(barRect.X, barRect.Y, barRect.Width, barRect.Height, notchR, _waveX, _waveAmp, IsDockedStyle);
             SKCanvas canvas = _skSurf.Canvas;
             canvas.Save();
             canvas.Clear(SKColors.Transparent);
@@ -3202,11 +3229,13 @@ namespace OpenPixel.UI
 
             // Start button
             var startBtn = new RectangleF(cursor, cy - 20, 40, 40);
+            _startBtnScreenX = Left + (int)(startBtn.X * tbScale);
             _hoverZones.Add((startBtn, "Start", null, false));
             float startHover = Animate("tb-start", startBtn.Contains(_mouseX, _mouseY) ? 1.0f : 0.0f);
-            if (startHover > 0.01f)
+            if (startHover > 0.01f || (_startMenuForm != null && !_startMenuForm.IsDisposed && _startMenuForm.Visible))
             {
-                _skFillPaint.Color = new SKColor(255, 255, 255, (byte)(40 * startHover));
+                bool sOpen = _startMenuForm != null && !_startMenuForm.IsDisposed && _startMenuForm.Visible;
+                _skFillPaint.Color = new SKColor(255, 255, 255, (byte)(sOpen ? 46 : 40 * startHover));
                 canvas.DrawRoundRect(ToSkRect(startBtn), 10, 10, _skFillPaint);
             }
             DrawStartGridGlyph(canvas, startBtn.X + 20, cy, priInk);
@@ -3301,8 +3330,9 @@ namespace OpenPixel.UI
             }
             _dockAreaRect = new RectangleF(appsStartX, 0, Math.Max(40.0f, cursor - appsStartX), logicalH);
 
-            // Inline mini music widget
-            if (_state.Media.HasSession)
+            // Inline mini music & focus timer utility chips
+            bool showUtil = _state?.Settings?.TaskbarShowUtilitySlot ?? true;
+            if (showUtil && _state.Media.HasSession)
             {
                 var mediaZone = new RectangleF(cursor, cy - 17, 58, 34);
                 float medHover = Animate("tb-media", mediaZone.Contains(_mouseX, _mouseY) ? 1.0f : 0.0f);
@@ -3331,6 +3361,26 @@ namespace OpenPixel.UI
                 _hoverZones.Add((mediaZone, string.IsNullOrWhiteSpace(songLabel) ? "Now Playing" : songLabel, null, false));
                 _hitRegions.Add(("tb-media-toggle", mediaZone, () => { WindowsSystemHooks.MediaTogglePlayPause(_state); RenderNow(); }));
                 cursor += 62;
+            }
+            if (showUtil && _state.FocusTimerRunning)
+            {
+                var focZone = new RectangleF(cursor, cy - 14, 54, 28);
+                float focHov = Animate("tb-focus-chip", focZone.Contains(_mouseX, _mouseY) ? 1.0f : 0.0f);
+                _skFillPaint.Color = new SKColor(255, 255, 255, (byte)(focHov > 0.01f ? 38 : 20));
+                canvas.DrawRoundRect(ToSkRect(focZone), 8, 8, _skFillPaint);
+                int rem = Math.Max(0, _state.FocusTimerRemainingSec);
+                string remTxt = $"{rem / 60:D2}:{rem % 60:D2}";
+                _skFillPaint.Color = ToSk(theme.Accent);
+                canvas.DrawCircle(cursor + 9, cy, 2.5f, _skFillPaint);
+                _skFillPaint.Color = tbInk;
+                DrawTextVerticalCenter(canvas, remTxt, _fontBattPct, _skFillPaint, cursor + 33, cy, SKTextAlign.Center);
+                _hoverZones.Add((focZone, $"Focus timer \u00B7 {remTxt}", null, false));
+                _hitRegions.Add(("tb-focus-chip", focZone, () =>
+                {
+                    _state.FocusTimerRunning = !_state.FocusTimerRunning;
+                    RenderNow();
+                }));
+                cursor += 58;
             }
 
             // Divider
@@ -3384,10 +3434,12 @@ namespace OpenPixel.UI
             RefreshNetworkState();
             float clusterW = 24.0f + 24.0f + preBattW;
             var quickCluster = new RectangleF(cursor, cy - 16, clusterW, 32);
+            _quickClusterCenterX = Left + (int)((quickCluster.X + quickCluster.Width * 0.5f) * tbScale);
             float qsHover = Animate("tb-qs", quickCluster.Contains(_mouseX, _mouseY) ? 1.0f : 0.0f);
-            if (qsHover > 0.01f)
+            bool qcOpen = _quickControlCenter != null && !_quickControlCenter.IsDisposed && _quickControlCenter.Visible;
+            if (qsHover > 0.01f || qcOpen)
             {
-                _skFillPaint.Color = new SKColor(255, 255, 255, (byte)(36 * qsHover));
+                _skFillPaint.Color = new SKColor(255, 255, 255, (byte)(qcOpen ? 44 : 36 * qsHover));
                 canvas.DrawRoundRect(ToSkRect(quickCluster), 9, 9, _skFillPaint);
             }
 
@@ -3581,22 +3633,22 @@ namespace OpenPixel.UI
 
             if (app.Running)
             {
-                float pillW = app.IsActive ? 14.0f : 5.0f;
-                SKColor indCol = app.IsActive ? tbInk : new SKColor(tbInk.Red, tbInk.Green, tbInk.Blue, 200);
+                float pillW = app.IsActive ? 16.0f : 9.0f;
+                SKColor indCol = app.IsActive ? tbInk : new SKColor(tbInk.Red, tbInk.Green, tbInk.Blue, 180);
                 if (app.Windows.Count > 1)
                 {
                     float dotW = 3.5f, gap = 2.5f, totalW = pillW + gap + dotW;
                     float sx = drawXBase + (slot.Width - totalW) * 0.5f;
                     _skFillPaint.Color = indCol;
-                    canvas.DrawRoundRect(new SKRect(sx, slot.Bottom - 3.0f, sx + pillW, slot.Bottom - 0.2f), 1.4f, 1.4f, _skFillPaint);
-                    _skFillPaint.Color = new SKColor(tbInk.Red, tbInk.Green, tbInk.Blue, 150);
-                    canvas.DrawRoundRect(new SKRect(sx + pillW + gap, slot.Bottom - 3.0f, sx + pillW + gap + dotW, slot.Bottom - 0.2f), 1.4f, 1.4f, _skFillPaint);
+                    canvas.DrawRoundRect(new SKRect(sx, slot.Bottom - 2.6f, sx + pillW, slot.Bottom - 0.2f), 1.2f, 1.2f, _skFillPaint);
+                    _skFillPaint.Color = new SKColor(tbInk.Red, tbInk.Green, tbInk.Blue, 145);
+                    canvas.DrawRoundRect(new SKRect(sx + pillW + gap, slot.Bottom - 2.6f, sx + pillW + gap + dotW, slot.Bottom - 0.2f), 1.2f, 1.2f, _skFillPaint);
                 }
                 else
                 {
                     float sx = drawXBase + (slot.Width - pillW) * 0.5f;
                     _skFillPaint.Color = indCol;
-                    canvas.DrawRoundRect(new SKRect(sx, slot.Bottom - 3.0f, sx + pillW, slot.Bottom - 0.2f), 1.4f, 1.4f, _skFillPaint);
+                    canvas.DrawRoundRect(new SKRect(sx, slot.Bottom - 2.6f, sx + pillW, slot.Bottom - 0.2f), 1.2f, 1.2f, _skFillPaint);
                 }
             }
 
@@ -3761,21 +3813,22 @@ namespace OpenPixel.UI
             float innerW = Math.Max(0, (body.Width - 3.6f) * pct01);
             if (innerW > 1.0f)
             {
-                _skFillPaint.Color = charging
-                    ? new SKColor(82, 214, 128, 255)
-                    : (percent <= 15 ? new SKColor(255, 92, 88, 255) : col);
-                c.DrawRoundRect(new SKRect(body.Left + 1.8f, body.Top + 1.8f, body.Left + 1.8f + innerW, body.Bottom - 1.8f), 1.4f, 1.4f, _skFillPaint);
+                _skFillPaint.Color = percent <= 15
+                    ? new SKColor(255, 92, 88, 245)
+                    : new SKColor(col.Red, col.Green, col.Blue, charging ? (byte)220 : (byte)235);
+                c.DrawRoundRect(new SKRect(body.Left + 1.8f, body.Top + 1.8f, body.Left + 1.8f + innerW, body.Bottom - 1.8f), 1.2f, 1.2f, _skFillPaint);
             }
             if (charging)
             {
                 float bx = body.MidX, by = body.MidY;
-                _skFillPaint.Color = new SKColor(255, 255, 255, 245);
+                bool darkFill = col.Red + col.Green + col.Blue > 380;
+                _skFillPaint.Color = darkFill ? new SKColor(14, 16, 22, 245) : new SKColor(255, 255, 255, 245);
                 _dockPathBuilder.Reset();
-                _dockPathBuilder.MoveTo(bx + 1.0f, by - 4.0f);
-                _dockPathBuilder.LineTo(bx - 2.4f, by + 0.4f);
+                _dockPathBuilder.MoveTo(bx + 1.0f, by - 3.8f);
+                _dockPathBuilder.LineTo(bx - 2.3f, by + 0.4f);
                 _dockPathBuilder.LineTo(bx + 0.1f, by + 0.4f);
-                _dockPathBuilder.LineTo(bx - 1.0f, by + 4.0f);
-                _dockPathBuilder.LineTo(bx + 2.4f, by - 0.4f);
+                _dockPathBuilder.LineTo(bx - 1.0f, by + 3.8f);
+                _dockPathBuilder.LineTo(bx + 2.3f, by - 0.4f);
                 _dockPathBuilder.LineTo(bx - 0.1f, by - 0.4f);
                 _dockPathBuilder.Close();
                 using SKPath bolt = _dockPathBuilder.Detach();
@@ -3800,11 +3853,55 @@ namespace OpenPixel.UI
 
         private void OpenStartMenu()
         {
-            _keyWakeUntilMs = Environment.TickCount64 + 1200;
+            if (_state?.Settings?.UseMeniqStartMenu == false)
+            {
+                _keyWakeUntilMs = Environment.TickCount64 + 1200;
+                try
+                {
+                    Win32Layered.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
+                    Win32Layered.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+                }
+                catch { }
+                return;
+            }
+
+            if (_startMenuForm != null && !_startMenuForm.IsDisposed && _startMenuForm.Visible)
+            {
+                _startMenuForm.Close();
+                _startMenuForm = null;
+                RenderNow();
+                return;
+            }
+
+            if (_hideSlide01 > 0.001f)
+            {
+                _edgeRevealed = true;
+                _hideSlideTarget = 0.0f;
+                _hideSlide01 = 0.0f;
+                _hideSlideSpring.Snap(0.0f);
+            }
+            _quickControlCenter?.HidePopup();
+            _trayOverflowPopup?.HidePopup();
+
             try
             {
-                Win32Layered.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-                Win32Layered.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+                _startMenuForm?.Dispose();
+                _startMenuForm = new StartMenuForm(_state, OpenTaskbarSettingsPanel, () =>
+                {
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        BeginInvoke(new Action(() =>
+                        {
+                            if (!IsDisposed) { RenderNow(); ReconcileVisibilityState(fromEvent: true); }
+                        }));
+                    }
+                });
+                Rectangle mon = TargetMonitor().Bounds;
+                var (shownY, _, _) = ComputeDockY(mon, _surfH > 8 ? _surfH : Height, 0.0f);
+                int anchorX = _startBtnScreenX > 0 ? _startBtnScreenX : Left + 12;
+                int anchorY = shownY - _startMenuForm.Height - 8;
+                _startMenuForm.ShowAt(new Point(anchorX, anchorY));
+                RenderNow();
             }
             catch { }
         }
@@ -3851,16 +3948,60 @@ namespace OpenPixel.UI
             catch { }
         }
 
-        private static void OpenQuickSettings()
+        private void OpenQuickSettings()
         {
+            if (_quickControlCenter != null && !_quickControlCenter.IsDisposed && _quickControlCenter.Visible)
+            {
+                _quickControlCenter.HidePopup();
+                RenderNow();
+                return;
+            }
+            if (_quickControlCenter != null && Environment.TickCount64 - _quickControlCenter.LastHiddenMs < 240)
+                return;
+
+            if (_hideSlide01 > 0.001f)
+            {
+                _edgeRevealed = true;
+                _hideSlideTarget = 0.0f;
+                _hideSlide01 = 0.0f;
+                _hideSlideSpring.Snap(0.0f);
+            }
+            _trayOverflowPopup?.HidePopup();
+            if (_startMenuForm != null && !_startMenuForm.IsDisposed && _startMenuForm.Visible)
+                _startMenuForm.Close();
+
             try
             {
-                Win32Layered.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-                Win32Layered.keybd_event(0x41, 0, 0, UIntPtr.Zero);
-                Win32Layered.keybd_event(0x41, 0, 2, UIntPtr.Zero);
-                Win32Layered.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+                if (_quickControlCenter == null || _quickControlCenter.IsDisposed)
+                {
+                    _quickControlCenter = new QuickControlCenterForm(_state, () =>
+                    {
+                        if (!IsDisposed && IsHandleCreated)
+                        {
+                            BeginInvoke(new Action(() =>
+                            {
+                                if (!IsDisposed) { RenderNow(); ReconcileVisibilityState(fromEvent: true); }
+                            }));
+                        }
+                    }, OpenTaskbarSettingsPanel);
+                }
+                Rectangle mon = TargetMonitor().Bounds;
+                var (shownY, _, _) = ComputeDockY(mon, _surfH > 8 ? _surfH : Height, 0.0f);
+                int centerX = _quickClusterCenterX > 0 ? _quickClusterCenterX : (Left + Width - 130);
+                _quickControlCenter.ShowAt(centerX, shownY, mon);
+                RenderNow();
             }
-            catch { }
+            catch
+            {
+                try
+                {
+                    Win32Layered.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
+                    Win32Layered.keybd_event(0x41, 0, 0, UIntPtr.Zero);
+                    Win32Layered.keybd_event(0x41, 0, 2, UIntPtr.Zero);
+                    Win32Layered.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+                }
+                catch { }
+            }
         }
 
         private static void OpenNotificationCenter()
@@ -4574,6 +4715,8 @@ namespace OpenPixel.UI
                 _hoverPopup?.Dispose();
                 _glassContextMenu?.Dispose();
                 _trayOverflowPopup?.Dispose();
+                _startMenuForm?.Dispose();
+                _quickControlCenter?.Dispose();
                 _taskbarSettingsWnd?.Dispose();
 
                 foreach (var img in _traySkCache.Values) img?.Dispose();
@@ -5419,7 +5562,7 @@ namespace OpenPixel.UI
     public sealed class StartMenuForm : Form
     {
         private const float PanelW = 680.0f;
-        private const float PanelH = 520.0f;
+        private const float PanelH = 548.0f;
 
         private sealed class StartAppEntry
         {
@@ -5430,7 +5573,13 @@ namespace OpenPixel.UI
             public Color Accent = Color.FromArgb(255, 10, 132, 255);
         }
 
+        private static readonly object _appsCacheLock = new();
+        private static List<StartAppEntry> _cachedInstalledApps;
+        private static long _appsCacheTicks;
+
         private readonly GlobalAppState _state;
+        private readonly Action _onOpenSettings;
+        private readonly Action _onClosed;
         private readonly LiquidGlassRenderer _renderer = new();
         private readonly DwmGlassBackingForm _dwmBacking = new();
         private readonly System.Windows.Forms.Timer _timer = new() { Interval = 15 };
@@ -5438,16 +5587,26 @@ namespace OpenPixel.UI
         private readonly Dictionary<string, float> _hoverTarget = new();
         private readonly List<StartAppEntry> _allApps = new();
         private readonly List<StartAppEntry> _filtered = new();
+        private readonly List<(RectangleF Rect, StartAppEntry Entry)> _tileHits = new();
         private string _searchQuery = "";
+        private string _calcResult = "";
+        private string _calcCopiedFlash = "";
         private float _scrollY = 0.0f;
         private long _openedMs;
         private long _lastMs;
         private float _mouseX = -1000.0f;
         private float _mouseY = -1000.0f;
+        private bool _powerMenuOpen = false;
+        private bool _contextMenuOpen = false;
+        private TaskbarContextMenuForm _ctxMenu;
 
-        public StartMenuForm(GlobalAppState state)
+        [DllImport("user32.dll")] private static extern bool LockWorkStation();
+
+        public StartMenuForm(GlobalAppState state, Action onOpenSettings = null, Action onClosed = null)
         {
             _state = state;
+            _onOpenSettings = onOpenSettings;
+            _onClosed = onClosed;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
@@ -5455,22 +5614,25 @@ namespace OpenPixel.UI
             StartPosition = FormStartPosition.Manual;
             Bounds = new Rectangle(-32000, -32000, (int)PanelW, (int)PanelH);
 
-            LoadAllInstalledApps();
+            LoadAllInstalledAppsAsyncFirst();
             ApplyFilter();
             _openedMs = Environment.TickCount64;
             _timer.Tick += (_, _) => Step();
             _timer.Start();
             Shown += (_, _) => RenderNow();
+            FormClosed += (_, _) =>
+            {
+                try { _onClosed?.Invoke(); } catch { }
+            };
         }
 
-        private void LoadAllInstalledApps()
+        private void LoadAllInstalledAppsAsyncFirst()
         {
             _allApps.Clear();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // 1. Pinned & running taskbar apps first
-            TaskbarApps.Refresh();
-            foreach (var app in TaskbarApps.All(24))
+            // 1. Pinned & running taskbar apps immediately (0ms)
+            foreach (var app in TaskbarApps.DockItems(48))
             {
                 if (string.IsNullOrWhiteSpace(app.Label)) continue;
                 if (seen.Add(app.Label))
@@ -5478,7 +5640,7 @@ namespace OpenPixel.UI
                     _allApps.Add(new StartAppEntry
                     {
                         Name = app.Label,
-                        LaunchPath = app.LaunchPath ?? "",
+                        LaunchPath = app.LaunchPath ?? app.ExePath ?? "",
                         RunningApp = app,
                         IsPinnedOrRunning = true,
                         Accent = app.Accent
@@ -5486,8 +5648,68 @@ namespace OpenPixel.UI
                 }
             }
 
-            // 2. Every installed application shortcut from Windows Start Menu (All Users + Current User)
+            // 2. Append cached Start Menu shortcuts immediately if fresh, otherwise scan off-thread
+            List<StartAppEntry> cached = null;
+            bool needRefresh = false;
+            lock (_appsCacheLock)
+            {
+                if (_cachedInstalledApps != null && _cachedInstalledApps.Count > 0)
+                {
+                    cached = new List<StartAppEntry>(_cachedInstalledApps);
+                    needRefresh = (Environment.TickCount64 - _appsCacheTicks) > 300_000;
+                }
+                else
+                {
+                    needRefresh = true;
+                }
+            }
+
+            if (cached != null)
+            {
+                foreach (var entry in cached)
+                {
+                    if (seen.Add(entry.Name))
+                        _allApps.Add(entry);
+                }
+            }
+
+            if (needRefresh)
+            {
+                _ = System.Threading.Tasks.Task.Run(() =>
+                {
+                    var scanned = ScanStartMenuShortcuts();
+                    lock (_appsCacheLock)
+                    {
+                        _cachedInstalledApps = scanned;
+                        _appsCacheTicks = Environment.TickCount64;
+                    }
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        try
+                        {
+                            BeginInvoke(new Action(() =>
+                            {
+                                if (IsDisposed) return;
+                                var curSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                                foreach (var x in _allApps) curSeen.Add(x.Name);
+                                bool added = false;
+                                foreach (var entry in scanned)
+                                {
+                                    if (curSeen.Add(entry.Name)) { _allApps.Add(entry); added = true; }
+                                }
+                                if (added) { ApplyFilter(); if (Visible) RenderNow(); }
+                            }));
+                        }
+                        catch { }
+                    }
+                });
+            }
+        }
+
+        private static List<StartAppEntry> ScanStartMenuShortcuts()
+        {
             var installed = new List<StartAppEntry>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             string[] roots =
             {
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Programs"),
@@ -5527,19 +5749,126 @@ namespace OpenPixel.UI
             }
 
             installed.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
-            _allApps.AddRange(installed);
+            return installed;
         }
 
         private void ApplyFilter()
         {
             _filtered.Clear();
+            _calcCopiedFlash = "";
             string q = _searchQuery.Trim();
-            foreach (var app in _allApps)
+            _calcResult = TryEvaluateMath(q, out string res) ? res : "";
+            if (string.IsNullOrEmpty(q))
             {
-                if (string.IsNullOrEmpty(q) || app.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
-                    _filtered.Add(app);
+                _filtered.AddRange(_allApps);
+            }
+            else
+            {
+                var scored = new List<(int Score, StartAppEntry Entry)>();
+                foreach (var app in _allApps)
+                {
+                    int s = FuzzyScore(app.Name, q);
+                    if (s > 0) scored.Add((s + (app.IsPinnedOrRunning ? 15 : 0), app));
+                }
+                scored.Sort((a, b) =>
+                {
+                    int c = b.Score.CompareTo(a.Score);
+                    return c != 0 ? c : StringComparer.OrdinalIgnoreCase.Compare(a.Entry.Name, b.Entry.Name);
+                });
+                foreach (var item in scored) _filtered.Add(item.Entry);
             }
             _scrollY = 0.0f;
+        }
+
+        private static int FuzzyScore(string text, string query)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(query)) return 0;
+            if (text.StartsWith(query, StringComparison.OrdinalIgnoreCase)) return 100;
+            if (text.Contains(query, StringComparison.OrdinalIgnoreCase)) return 70;
+            int qi = 0;
+            for (int ti = 0; ti < text.Length && qi < query.Length; ++ti)
+            {
+                if (char.ToLowerInvariant(text[ti]) == char.ToLowerInvariant(query[qi])) qi++;
+            }
+            return qi == query.Length ? 40 : 0;
+        }
+
+        private static bool TryEvaluateMath(string raw, out string result)
+        {
+            result = "";
+            string s = (raw ?? "").Trim();
+            if (s.StartsWith('=')) s = s.Substring(1).Trim();
+            if (s.Length < 2) return false;
+            bool hasOp = false;
+            foreach (char ch in s)
+            {
+                if ("+-*/%^".IndexOf(ch) >= 0) hasOp = true;
+                else if (!char.IsDigit(ch) && ch != '.' && ch != '(' && ch != ')' && !char.IsWhiteSpace(ch))
+                    return false;
+            }
+            if (!hasOp) return false;
+            try
+            {
+                int pos = 0;
+                double val = ParseExpr(s, ref pos);
+                if (pos < s.Length || double.IsNaN(val) || double.IsInfinity(val)) return false;
+                result = Math.Abs(val - Math.Round(val)) < 1e-9
+                    ? ((long)Math.Round(val)).ToString()
+                    : val.ToString("G10");
+                return true;
+            }
+            catch { return false; }
+
+            static double ParseExpr(string expr, ref int p)
+            {
+                double v = ParseTerm(expr, ref p);
+                while (p < expr.Length)
+                {
+                    while (p < expr.Length && char.IsWhiteSpace(expr[p])) p++;
+                    if (p < expr.Length && expr[p] == '+') { p++; v += ParseTerm(expr, ref p); }
+                    else if (p < expr.Length && expr[p] == '-') { p++; v -= ParseTerm(expr, ref p); }
+                    else break;
+                }
+                return v;
+            }
+            static double ParseTerm(string expr, ref int p)
+            {
+                double v = ParsePow(expr, ref p);
+                while (p < expr.Length)
+                {
+                    while (p < expr.Length && char.IsWhiteSpace(expr[p])) p++;
+                    if (p < expr.Length && expr[p] == '*') { p++; v *= ParsePow(expr, ref p); }
+                    else if (p < expr.Length && expr[p] == '/') { p++; double d = ParsePow(expr, ref p); v = Math.Abs(d) < 1e-12 ? double.NaN : v / d; }
+                    else if (p < expr.Length && expr[p] == '%') { p++; v %= ParsePow(expr, ref p); }
+                    else break;
+                }
+                return v;
+            }
+            static double ParsePow(string expr, ref int p)
+            {
+                double v = ParsePrimary(expr, ref p);
+                while (p < expr.Length && char.IsWhiteSpace(expr[p])) p++;
+                if (p < expr.Length && expr[p] == '^') { p++; v = Math.Pow(v, ParsePow(expr, ref p)); }
+                return v;
+            }
+            static double ParsePrimary(string expr, ref int p)
+            {
+                while (p < expr.Length && char.IsWhiteSpace(expr[p])) p++;
+                if (p >= expr.Length) return double.NaN;
+                if (expr[p] == '-') { p++; return -ParsePrimary(expr, ref p); }
+                if (expr[p] == '+') { p++; return ParsePrimary(expr, ref p); }
+                if (expr[p] == '(')
+                {
+                    p++;
+                    double inner = ParseExpr(expr, ref p);
+                    while (p < expr.Length && char.IsWhiteSpace(expr[p])) p++;
+                    if (p < expr.Length && expr[p] == ')') p++;
+                    return inner;
+                }
+                int start = p;
+                while (p < expr.Length && (char.IsDigit(expr[p]) || expr[p] == '.')) p++;
+                return p > start && double.TryParse(expr.Substring(start, p - start), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d) ? d : double.NaN;
+            }
         }
 
         public void ShowAt(Point location)
@@ -5634,24 +5963,42 @@ namespace OpenPixel.UI
             _renderer.DrawRoundedRect(panel, 20, fx.Edge, 1.0f);
 
             // Header + Live Search bar
-            var searchBox = new RectangleF(24, offsetY + 20, Width - 48, 36);
+            var searchBox = new RectangleF(24, offsetY + 18, Width - 48, 36);
             _renderer.FillRoundedRect(searchBox, 12, Color.FromArgb(24, 255, 255, 255));
             _renderer.DrawRoundedRect(searchBox, 12, Color.FromArgb(40, 255, 255, 255), 1.0f);
             _renderer.DrawLucideIcon("search", searchBox.X + 18, searchBox.Y + 18, 14, fx.TextMuted);
             string searchDisplay = string.IsNullOrEmpty(_searchQuery)
-                ? $"Search {_allApps.Count} installed apps..."
+                ? $"Type to search {_allApps.Count} apps or calculate (= 42 * 1.5)..."
                 : _searchQuery + "|";
             _renderer.DrawTextStr(searchDisplay, new RectangleF(searchBox.X + 36, searchBox.Y + 7, searchBox.Width - 48, 22),
-                11.5f, false, string.IsNullOrEmpty(_searchQuery) ? fx.TextFaint : fx.TextPrimary);
+                11.2f, false, string.IsNullOrEmpty(_searchQuery) ? fx.TextFaint : fx.TextPrimary);
 
-            _renderer.DrawTextStr(string.IsNullOrEmpty(_searchQuery) ? "All Apps" : $"Results ({_filtered.Count})",
-                new RectangleF(24, offsetY + 66, 260, 20), 11.5f, true, fx.TextMuted);
-            _renderer.DrawTextStr("Scroll to browse  \u00B7  Esc to close",
-                new RectangleF(Width - 260, offsetY + 67, 236, 18), 9.0f, false, fx.TextFaint, hAlign: StringAlignment.Far);
+            float sectionHeaderY = offsetY + 62;
+            if (!string.IsNullOrEmpty(_calcResult))
+            {
+                var calcR = new RectangleF(24, sectionHeaderY, Width - 48, 30);
+                float chov = Hover("calc-res", _renderer.IsHovered(calcR, _mouseX, _mouseY));
+                _renderer.FillRoundedRect(calcR, 9, Color.FromArgb((int)(22 + 24 * chov), theme.Accent.R, theme.Accent.G, theme.Accent.B));
+                _renderer.DrawRoundedRect(calcR, 9, Color.FromArgb(72, theme.Accent.R, theme.Accent.G, theme.Accent.B), 1.0f);
+                _renderer.DrawTextStr($"= {_calcResult}", new RectangleF(calcR.X + 12, calcR.Y + 4, calcR.Width - 110, 22), 11.5f, true, fx.TextPrimary, mono: true);
+                _renderer.DrawTextStr(string.IsNullOrEmpty(_calcCopiedFlash) ? "Click or Enter to copy" : _calcCopiedFlash,
+                    new RectangleF(calcR.Right - 140, calcR.Y + 6, 128, 18), 8.6f, false, fx.TextMuted, hAlign: StringAlignment.Far);
+                _renderer.AddHitRegion("calc-copy", calcR, () =>
+                {
+                    try { Clipboard.SetText(_calcResult); _calcCopiedFlash = "Copied"; } catch { }
+                    RenderNow();
+                });
+                sectionHeaderY += 36.0f;
+            }
+
+            _renderer.DrawTextStr(string.IsNullOrEmpty(_searchQuery) ? "Pinned & All Apps" : $"Results ({_filtered.Count})",
+                new RectangleF(24, sectionHeaderY, 260, 20), 11.0f, true, fx.TextMuted);
+            _renderer.DrawTextStr("Right-click app to pin  \u00B7  Esc to close",
+                new RectangleF(Width - 270, sectionHeaderY + 1, 246, 18), 8.8f, false, fx.TextFaint, hAlign: StringAlignment.Far);
 
             // Scrollable 5-column All-Apps grid
-            float gridTop = offsetY + 94;
-            float gridBottom = Height - 20;
+            float gridTop = sectionHeaderY + 26;
+            float gridBottom = Height - 60;
             float gridH = Math.Max(60.0f, gridBottom - gridTop);
             int cols = 5;
             float tileW = 118.0f;
@@ -5662,6 +6009,7 @@ namespace OpenPixel.UI
             float maxScroll = Math.Max(0.0f, contentH - gridH);
             _scrollY = Math.Clamp(_scrollY, 0.0f, maxScroll);
 
+            _tileHits.Clear();
             Region prevClip = _renderer.G.Clip;
             _renderer.G.SetClip(new RectangleF(20, gridTop, Width - 40, gridH), CombineMode.Replace);
 
@@ -5675,8 +6023,12 @@ namespace OpenPixel.UI
 
                 StartAppEntry entry = _filtered[i];
                 var tile = new RectangleF(tx, ty, tileW, tileH);
+                _tileHits.Add((tile, entry));
                 float hover = Hover($"tile-{i}", _renderer.IsHovered(tile, _mouseX, _mouseY));
                 _renderer.FillRoundedRect(tile, 12, Color.FromArgb((int)(12 + 22 * hover), 255, 255, 255));
+
+                if (entry.IsPinnedOrRunning)
+                    _renderer.FillCircle(tile.Right - 10, tile.Y + 10, 2.2f, entry.RunningApp?.Running == true ? theme.Accent : Color.FromArgb(140, 255, 255, 255));
 
                 Bitmap icon = entry.RunningApp != null
                     ? AppIcons.ForTaskbarApp(entry.RunningApp)
@@ -5713,7 +6065,7 @@ namespace OpenPixel.UI
 
             _renderer.G.Clip = prevClip;
 
-            if (_filtered.Count == 0)
+            if (_filtered.Count == 0 && string.IsNullOrEmpty(_calcResult))
             {
                 _renderer.DrawTextStr("No matching apps found", new RectangleF(24, gridTop + 20, Width - 48, 24), 11.5f, false, fx.TextMuted, hAlign: StringAlignment.Center);
             }
@@ -5724,6 +6076,61 @@ namespace OpenPixel.UI
                 float barH = Math.Max(28.0f, gridH * (gridH / contentH));
                 float barY = gridTop + (_scrollY / maxScroll) * (gridH - barH);
                 _renderer.FillRoundedRect(new RectangleF(Width - 14, barY, 4, barH), 2, Color.FromArgb(95, 255, 255, 255));
+            }
+
+            // Footer Rail: User Profile + Settings + Power Menu
+            float footerTop = Height - 50.0f;
+            _renderer.DrawLine(20, footerTop - 2, Width - 20, footerTop - 2, Color.FromArgb(28, 255, 255, 255), 1.0f);
+
+            string userName = string.IsNullOrWhiteSpace(Environment.UserName) ? "User" : Environment.UserName;
+            string userInit = userName.Substring(0, 1).ToUpperInvariant();
+            _renderer.FillCircle(38, footerTop + 20, 12, Color.FromArgb(46, 255, 255, 255));
+            _renderer.DrawTextStr(userInit, new RectangleF(26, footerTop + 10, 24, 20), 10.0f, true, fx.TextPrimary, hAlign: StringAlignment.Center);
+            _renderer.DrawTextStr(userName, new RectangleF(56, footerTop + 11, 200, 18), 9.8f, true, fx.TextPrimary);
+
+            var setBtn = new RectangleF(Width - 102, footerTop + 6, 34, 30);
+            float setH = Hover("sm-settings", _renderer.IsHovered(setBtn, _mouseX, _mouseY));
+            _renderer.FillRoundedRect(setBtn, 8, Color.FromArgb((int)(16 + 24 * setH), 255, 255, 255));
+            _renderer.DrawLucideIcon("settings", setBtn.X + 17, setBtn.Y + 15, 14, fx.TextPrimary);
+            _renderer.AddHitRegion("sm-settings", setBtn, () =>
+            {
+                Close();
+                try { _onOpenSettings?.Invoke(); } catch { }
+            });
+
+            var pwrBtn = new RectangleF(Width - 62, footerTop + 6, 38, 30);
+            float pwrH = Hover("sm-power", _renderer.IsHovered(pwrBtn, _mouseX, _mouseY));
+            _renderer.FillRoundedRect(pwrBtn, 8, Color.FromArgb((int)(_powerMenuOpen ? 44 : 16 + 24 * pwrH), 255, 255, 255));
+            _renderer.DrawLucideIcon("power", pwrBtn.X + 19, pwrBtn.Y + 15, 14, fx.TextPrimary);
+            _renderer.AddHitRegion("sm-power", pwrBtn, () =>
+            {
+                _powerMenuOpen = !_powerMenuOpen;
+                RenderNow();
+            });
+
+            if (_powerMenuOpen)
+            {
+                var pMenu = new RectangleF(Width - 166, footerTop - 134, 142, 128);
+                _renderer.FillRoundedRect(pMenu, 12, Color.FromArgb(245, 18, 20, 26));
+                _renderer.DrawRoundedRect(pMenu, 12, Color.FromArgb(56, 255, 255, 255), 1.0f);
+                var pItems = new (string Label, string Icon, Action Act)[]
+                {
+                    ("Lock", "lock", () => { Close(); try { LockWorkStation(); } catch { } }),
+                    ("Sleep", "moon", () => { Close(); try { Application.SetSuspendState(PowerState.Suspend, false, false); } catch { } }),
+                    ("Restart", "refresh-cw", () => { Close(); try { Process.Start(new ProcessStartInfo("shutdown", "/r /t 0") { CreateNoWindow = true, UseShellExecute = false }); } catch { } }),
+                    ("Shut down", "power", () => { Close(); try { Process.Start(new ProcessStartInfo("shutdown", "/s /t 0") { CreateNoWindow = true, UseShellExecute = false }); } catch { } }),
+                };
+                for (int pi = 0; pi < pItems.Length; ++pi)
+                {
+                    var pr = new RectangleF(pMenu.X + 6, pMenu.Y + 6 + pi * 29, pMenu.Width - 12, 27);
+                    float ph = Hover($"sm-pwr-{pi}", _renderer.IsHovered(pr, _mouseX, _mouseY));
+                    if (ph > 0.01f)
+                        _renderer.FillRoundedRect(pr, 7, Color.FromArgb((int)(28 * ph), 255, 255, 255));
+                    _renderer.DrawLucideIcon(pItems[pi].Icon, pr.X + 14, pr.Y + 13.5f, 12.5f, fx.TextMuted);
+                    _renderer.DrawTextStr(pItems[pi].Label, new RectangleF(pr.X + 28, pr.Y + 4, pr.Width - 32, 18), 9.4f, false, fx.TextPrimary);
+                    Action capAct = pItems[pi].Act;
+                    _renderer.AddHitRegion($"sm-pwr-{pi}", pr, capAct);
+                }
             }
 
             _renderer.EndLayeredFrame(Handle, Location, 254);
@@ -5751,13 +6158,22 @@ namespace OpenPixel.UI
                 ApplyFilter();
                 RenderNow();
             }
-            else if (e.KeyCode == Keys.Enter && _filtered.Count > 0)
+            else if (e.KeyCode == Keys.Enter)
             {
-                var first = _filtered[0];
-                if (first.RunningApp != null) TaskbarApps.Activate(first.RunningApp);
-                else if (!string.IsNullOrWhiteSpace(first.LaunchPath))
-                    try { Process.Start(new ProcessStartInfo(first.LaunchPath) { UseShellExecute = true }); } catch { }
-                Close();
+                if (!string.IsNullOrEmpty(_calcResult) && _filtered.Count == 0)
+                {
+                    try { Clipboard.SetText(_calcResult); _calcCopiedFlash = "Copied"; } catch { }
+                    RenderNow();
+                    return;
+                }
+                if (_filtered.Count > 0)
+                {
+                    var first = _filtered[0];
+                    if (first.RunningApp != null) TaskbarApps.Activate(first.RunningApp);
+                    else if (!string.IsNullOrWhiteSpace(first.LaunchPath))
+                        try { Process.Start(new ProcessStartInfo(first.LaunchPath) { UseShellExecute = true }); } catch { }
+                    Close();
+                }
             }
         }
 
@@ -5792,10 +6208,103 @@ namespace OpenPixel.UI
             base.OnMouseDown(e);
             _mouseX = e.X;
             _mouseY = e.Y;
+            if (e.Button == MouseButtons.Right)
+            {
+                foreach (var item in _tileHits)
+                {
+                    if (item.Rect.Contains(e.X, e.Y))
+                    {
+                        ShowStartAppContextMenu(item.Entry, PointToScreen(e.Location));
+                        return;
+                    }
+                }
+                return;
+            }
             bool handled = false;
             try { handled = _renderer.DispatchClick(e.X, e.Y); } catch { }
             if (!handled) Close();
-            else RenderNow();
+            else if (!IsDisposed) RenderNow();
+        }
+
+        private void ShowStartAppContextMenu(StartAppEntry entry, Point screenPt)
+        {
+            if (entry == null) return;
+            _ctxMenu ??= new TaskbarContextMenuForm(_state);
+            var menuItems = new List<TaskbarMenuItemSpec>
+            {
+                new()
+                {
+                    Label = "Open",
+                    Icon = "open",
+                    OnClick = () =>
+                    {
+                        if (entry.RunningApp != null) TaskbarApps.Activate(entry.RunningApp);
+                        else if (!string.IsNullOrWhiteSpace(entry.LaunchPath))
+                            try { Process.Start(new ProcessStartInfo(entry.LaunchPath) { UseShellExecute = true }); } catch { }
+                        Close();
+                    }
+                }
+            };
+            if (!string.IsNullOrWhiteSpace(entry.LaunchPath))
+            {
+                menuItems.Add(new TaskbarMenuItemSpec
+                {
+                    Label = "Run as administrator",
+                    Icon = "open",
+                    OnClick = () =>
+                    {
+                        try { Process.Start(new ProcessStartInfo(entry.LaunchPath) { UseShellExecute = true, Verb = "runas" }); } catch { }
+                        Close();
+                    }
+                });
+                menuItems.Add(new TaskbarMenuItemSpec
+                {
+                    Label = "Open file location",
+                    Icon = "folder",
+                    OnClick = () =>
+                    {
+                        try
+                        {
+                            if (File.Exists(entry.LaunchPath))
+                                Process.Start("explorer.exe", $"/select,\"{entry.LaunchPath}\"");
+                        }
+                        catch { }
+                        Close();
+                    }
+                });
+            }
+            TaskbarApp pinTarget = entry.RunningApp ?? new TaskbarApp
+            {
+                Label = entry.Name,
+                LaunchPath = entry.LaunchPath,
+                ExePath = entry.LaunchPath,
+                Accent = entry.Accent
+            };
+            if (TaskbarApps.CanPinOrUnpin(pinTarget))
+            {
+                bool isPinned = TaskbarApps.IsPinnedApp(pinTarget);
+                menuItems.Add(new TaskbarMenuItemSpec
+                {
+                    Label = isPinned ? "Unpin from taskbar" : "Pin to taskbar",
+                    Icon = isPinned ? "unpin" : "pin",
+                    OnClick = () =>
+                    {
+                        if (isPinned) TaskbarApps.UnpinApp(_state, pinTarget);
+                        else TaskbarApps.PinApp(_state, pinTarget);
+                        AuxiliaryWindows.UpdateBottomTaskbar(_state);
+                        Close();
+                    }
+                });
+            }
+            _contextMenuOpen = true;
+            _ctxMenu.ShowMenu(menuItems, screenPt.X, screenPt.Y, 1.0f, onDismissed: () => _contextMenuOpen = false);
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            if (_contextMenuOpen || Environment.TickCount64 - _openedMs < 180) return;
+            Close();
         }
 
         protected override void Dispose(bool disposing)
@@ -5803,6 +6312,8 @@ namespace OpenPixel.UI
             if (disposing)
             {
                 _timer.Dispose();
+                _ctxMenu?.Dispose();
+                _dwmBacking.Dispose();
                 _renderer.Dispose();
             }
             base.Dispose(disposing);

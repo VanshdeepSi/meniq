@@ -235,6 +235,93 @@ half4 main(float2 fragCoord) {
         private ImageAttributes _cachedWpImgAttrs;
         private int _cachedWpAlphaKey = -1;
 
+        private struct OccSlot
+        {
+            public Rectangle Rect;
+            public long TickMs;
+            public IntPtr FgHwnd;
+            public bool Result;
+        }
+        private static readonly OccSlot[] _occSlots = new OccSlot[4];
+        private static int _occNextSlot;
+        private static readonly object _occGate = new();
+
+        public static bool HasAppWindowUnderRect(Rectangle screenRect)
+        {
+            if (screenRect.Width <= 2 || screenRect.Height <= 2) return false;
+            long nowMs = Environment.TickCount64;
+            IntPtr fg = Win32Layered.GetForegroundWindow();
+            lock (_occGate)
+            {
+                for (int i = 0; i < _occSlots.Length; ++i)
+                {
+                    if (_occSlots[i].Rect == screenRect &&
+                        _occSlots[i].FgHwnd == fg &&
+                        (nowMs - _occSlots[i].TickMs) < 120)
+                    {
+                        return _occSlots[i].Result;
+                    }
+                }
+            }
+
+            bool hit = false;
+            int ownPid = Environment.ProcessId;
+            try
+            {
+                Win32Layered.EnumWindows((hwnd, _) =>
+                {
+                    if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd) || WindowsSystemHooks.IsCloaked(hwnd))
+                        return true;
+                    Win32Layered.GetWindowThreadProcessId(hwnd, out uint pid);
+                    if (pid == 0 || (int)pid == ownPid) return true;
+                    long ex = Win32Layered.GetWindowLongPtr(hwnd, -20).ToInt64();
+                    if ((ex & 0x80L) != 0 || (ex & 0x20L) != 0) return true; // skip WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT
+                    string cls = GetWindowClassFast(hwnd);
+                    if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                        cls == "Shell_SecondaryTrayWnd" || cls == "NotifyIconOverflowWindow" ||
+                        cls == "ApplicationManager_DesktopShellWindow" || cls == "tooltips_class32" ||
+                        cls == "EdgeUiInputTopWndClass" || cls == "EdgeUiInputWndClass")
+                        return true;
+                    if (!Win32Layered.GetWindowRect(hwnd, out Win32Layered.RECT rc)) return true;
+                    int w = rc.right - rc.left;
+                    int h = rc.bottom - rc.top;
+                    if (w < 64 || h < 32) return true;
+                    // Ignore shell overlay CoreWindows that don't actually represent an app surface
+                    if (cls == "Windows.UI.Core.CoreWindow" && (w < 220 || h < 220)) return true;
+                    var wr = Rectangle.FromLTRB(rc.left, rc.top, rc.right, rc.bottom);
+                    var inter = Rectangle.Intersect(wr, screenRect);
+                    if (inter.Width >= 12 && inter.Height >= 6)
+                    {
+                        hit = true;
+                        return false;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+
+            lock (_occGate)
+            {
+                int idx = _occNextSlot++ % _occSlots.Length;
+                _occSlots[idx] = new OccSlot { Rect = screenRect, TickMs = nowMs, FgHwnd = fg, Result = hit };
+            }
+            return hit;
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        private static string GetWindowClassFast(IntPtr hwnd)
+        {
+            var sb = new System.Text.StringBuilder(64);
+            int len = GetClassName(hwnd, sb, sb.Capacity);
+            return len > 0 ? sb.ToString() : "";
+        }
+
         private bool RenderZeroCaptureTranslucentGlass(
             Graphics targetGraphics,
             Rectangle screenRect,
@@ -257,6 +344,7 @@ half4 main(float2 fragCoord) {
             Rectangle mon = Screen.FromPoint(new Point(screenRect.Left + screenRect.Width / 2, Math.Max(0, screenRect.Top + screenRect.Height / 2))).Bounds;
             float safeBlur = Math.Clamp(blurRadiusPx, 0.0f, 40.0f);
             float blur01 = safeBlur / 40.0f;
+            bool behindApp = HasAppWindowUnderRect(screenRect);
 
             // Base semi-transparent glass fill:
             // - Glass / CandyGlass / Soft tints: 0.62..0.78 (158..199)
@@ -298,18 +386,26 @@ half4 main(float2 fragCoord) {
                 fillRgb = Color.FromArgb(10, 13, 20);
             }
 
+            if (behindApp && !customTint.HasValue)
+            {
+                // When another app window is underneath, never bleed desktop wallpaper color through the glass;
+                // boost base obsidian/tint legibility smoothly for crisp dark/light smoked optical glass.
+                baseAlpha = Math.Clamp(baseAlpha + 16, 176, 228);
+            }
+
             using (var baseBr = new SolidBrush(Color.FromArgb(baseAlpha, fillRgb.R, fillRgb.G, fillRgb.B)))
             {
                 targetGraphics.FillRectangle(baseBr, dipX, dipY, dipW, dipH);
             }
 
-            // Overlay tiny shared 0.5 MB pre-blurred wallpaper slice at controlled translucent opacity
-            Bitmap wpBmp = WallpaperSyncService.AcquireSharedBlurredWallpaperBitmapUi(mon, safeBlur, out Rectangle wpMon);
+            // Overlay tiny shared 0.5 MB pre-blurred wallpaper slice ONLY when open desktop is underneath
+            Rectangle wpMon = Rectangle.Empty;
+            Bitmap wpBmp = behindApp ? null : WallpaperSyncService.AcquireSharedBlurredWallpaperBitmapUi(mon, safeBlur, out wpMon);
             if (wpBmp != null && wpMon.Width > 0 && wpMon.Height > 0)
             {
                 float wpOpacity = surfaceTheme == SurfaceTheme.Acrylic
-                    ? (0.16f + 0.14f * blur01)
-                    : (spec.IsLight ? (0.18f + 0.14f * blur01) : (0.24f + 0.18f * blur01));
+                    ? (0.14f + 0.12f * blur01)
+                    : (spec.IsLight ? (0.16f + 0.12f * blur01) : (0.18f + 0.14f * blur01));
                 int alphaKey = Math.Clamp((int)MathF.Round(wpOpacity * 100.0f), 5, 80);
                 if (_cachedWpImgAttrs == null || _cachedWpAlphaKey != alphaKey)
                 {
@@ -352,17 +448,17 @@ half4 main(float2 fragCoord) {
             var sheenRect = new RectangleF(dipX, dipY, dipW, sheenH);
             using (var sheenBr = new LinearGradientBrush(
                 sheenRect,
-                Color.FromArgb(spec.IsLight ? 28 : 18, 255, 255, 255),
+                Color.FromArgb(spec.IsLight ? 24 : 14, 255, 255, 255),
                 Color.FromArgb(0, 255, 255, 255),
                 LinearGradientMode.Vertical))
             {
                 targetGraphics.FillRectangle(sheenBr, sheenRect);
             }
 
-            LastAverageLuminance = WallpaperSyncService.SampleRegionLuminance(screenRect, mon);
+            LastAverageLuminance = behindApp ? (spec.IsLight ? 0.84f : 0.16f) : WallpaperSyncService.SampleRegionLuminance(screenRect, mon);
             LastBackdropAlphaSample = (byte)Math.Clamp(baseAlpha + 28, 0, 255);
             LastVariance = 0.16;
-            LastOutputHash = (ulong)WallpaperSyncService.CurrentGeneration ^ ((ulong)surfaceTheme << 32) ^ (ulong)(int)MathF.Round(safeBlur * 10.0f);
+            LastOutputHash = (ulong)WallpaperSyncService.CurrentGeneration ^ ((ulong)surfaceTheme << 32) ^ (ulong)(int)MathF.Round(safeBlur * 10.0f) ^ (behindApp ? 0x9E3779B97F4A7C15UL : 0UL);
             return true;
         }
 

@@ -309,7 +309,8 @@ namespace OpenPixel
             {
                 long nowTickMs = Environment.TickCount64;
                 bool activeUi = (!_state.IslandOpen && (_state.PointerInsideIsland || _state.ToastActive || _state.IsFullscreenGameActive)) ||
-                                (_state.IslandOpen && (nowTickMs - lastHeavyTelemetryMs) >= 250);
+                                (_state.IslandOpen && _state.ShownPanel == PanelId.Memory && (nowTickMs - lastHeavyTelemetryMs) >= 250) ||
+                                (_state.IslandOpen && (nowTickMs - lastHeavyTelemetryMs) >= 1000);
                 // True 0% idle CPU: run heavy telemetry at 4Hz max when notch is open and 0.5Hz when idle.
                 bool runHeavy = activeUi || (nowTickMs - lastHeavyTelemetryMs) >= 2000;
                 bool windowStateChanged = false;
@@ -450,10 +451,10 @@ namespace OpenPixel
                 int want = (_state.IsFullscreenGameActive && !_state.IslandOpen)
                     ? 750
                     : (_state.IslandOpen
-                        ? 250
+                        ? (_state.ShownPanel == PanelId.Memory ? 250 : 1000)
                         : (_state.PointerInsideIsland ? 33 : 200));
                 if (_telemetryTimer.Interval != want) _telemetryTimer.Interval = want;
-                if (!_animTimer.Enabled && !hiddenForFs && (AmbienceShouldAnimate() || IdleFramesShouldRun()))
+                if (!_animTimer.Enabled && !hiddenForFs && !_state.IslandOpen && (AmbienceShouldAnimate() || IdleFramesShouldRun()))
                     StartAnimTimer();
             };
             _telemetryTimer.Start();
@@ -1143,10 +1144,10 @@ namespace OpenPixel
             //         1 FPS (1000ms) for clock/timer countdowns, and 0 FPS (stopped) when paused/muted/idle/hidden.
             bool waitingForToastExpiry = _state.ToastActive && !_state.ToastIsReminder;
             bool inSlimIdle = !_state.IslandOpen && !_state.ToastActive && !_state.PointerInsideIsland && _state.SlimIdleSpring.Value >= 95.0f;
-            bool musicVisualsVisible = !_state.IslandOpen || _state.ShownPanel == PanelId.Music || _state.ShownPanel == PanelId.Chat;
+            bool musicVisualsVisible = (!_state.IslandOpen && _state.SlimIdleSpring.Value < 95.0f) || _state.ShownPanel == PanelId.Music || _state.ShownPanel == PanelId.Chat;
             bool playingUnmuted = musicVisualsVisible && _state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted &&
                                   (_state.IslandOpen || !inSlimIdle);
-            bool callVisualsVisible = !_state.IslandOpen || _state.ShownPanel == PanelId.Calls || _state.ShownPanel == PanelId.Music;
+            bool callVisualsVisible = (!_state.IslandOpen && _state.SlimIdleSpring.Value < 95.0f) || _state.ShownPanel == PanelId.Calls || _state.ShownPanel == PanelId.Music;
             bool liveCallWave = callVisualsVisible && _state.Settings.ShowActiveCallIndicator && _state.Sensors.MicActive && !_state.GlobalMicMuted &&
                                 (_state.IslandOpen || !inSlimIdle);
             bool hasSecondsTicker = _state.IsRecordingScreen || _state.ObsRecordingActive ||
@@ -1171,8 +1172,8 @@ namespace OpenPixel
             }
             else
             {
-                if (!_animTimer.Enabled) StartAnimTimer();
                 bool needsHighHz = (moving || _state.IsThemeBlending) && !_state.IsFullscreenGameActive && !_state.Settings.ReduceMotion;
+                if (!_animTimer.Enabled) StartAnimTimer(wakeVsync: needsHighHz);
                 if (needsHighHz) EnsureVsyncPacer().Wake(_islandHwnd);
                 else _notchPacer?.Sleep();
 
@@ -1183,7 +1184,7 @@ namespace OpenPixel
                 }
                 else if (needsPassiveAmbient)
                 {
-                    wantedInterval = 66; // ~15 FPS light playback wave/marquee (zero DwmFlush / timeBeginPeriod)
+                    wantedInterval = 80; // ~12.5 FPS light playback wave/marquee (zero DwmFlush / timeBeginPeriod)
                 }
                 else if (waitingForToastExpiry)
                 {
@@ -1210,18 +1211,20 @@ namespace OpenPixel
                     : _notchMonitorHz);
         }
 
-        private void StartAnimTimer()
+        private void StartAnimTimer(bool wakeVsync = true)
         {
             if (_islandHwnd == IntPtr.Zero && IsHandleCreated)
                 _islandHwnd = Handle;
             if (_notchMonitorHz <= 0.0f || MathF.Abs(_notchMonitorHz - 60.0f) < 0.1f)
                 _notchMonitorHz = PowerAndDisplayProfile.RefreshDisplayRefreshRate(_state, hwnd: _islandHwnd);
             DwmVSyncPacer pacer = EnsureVsyncPacer();
-            if (!_state.IsFullscreenGameActive && !_state.Settings.ReduceMotion)
+            if (wakeVsync && !_state.IsFullscreenGameActive && !_state.Settings.ReduceMotion)
                 pacer.Wake(_islandHwnd);
+            else if (!wakeVsync)
+                pacer.Sleep();
             if (_animTimer.Enabled) return;
             _lastAnimTimestamp = Stopwatch.GetTimestamp() - (long)(0.008 * Stopwatch.Frequency);
-            _animTimer.Interval = pacer.IsAwake ? 45 : 16;
+            _animTimer.Interval = (wakeVsync && pacer.IsAwake) ? 45 : 80;
             _animTimer.Start();
         }
 
@@ -1269,11 +1272,13 @@ namespace OpenPixel
                              (ThemeSpec.HasAmbience(_state.ThemeBlendFrom) || ThemeSpec.HasAmbience(_state.ThemeBlendTo)));
             if (!_state.IslandOpen && !_state.PointerInsideIsland && !_state.ToastActive && _state.SlimIdleSpring.Value >= 95.0f)
                 return false;
-            if (ambience && (_state.IslandOpen || _state.PointerInsideIsland)) return true;
-
-            if (_state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted) return true;
+            if (ambience && (_state.PointerInsideIsland || !_state.OpenSpring.IsSettled())) return true;
+            if (!_state.IslandOpen && _state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted) return true;
+            if (_state.IslandOpen && (_state.ShownPanel == PanelId.Music || _state.ShownPanel == PanelId.Chat) &&
+                _state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted) return true;
             if (_state.IsRecordingScreen || _state.ObsRecordingActive) return true;
-            if (s.ShowActiveCallIndicator && _state.Sensors.MicActive && !_state.GlobalMicMuted) return true;
+            if (s.ShowActiveCallIndicator && _state.Sensors.MicActive && !_state.GlobalMicMuted &&
+                (!_state.IslandOpen || _state.ShownPanel == PanelId.Calls || _state.ShownPanel == PanelId.Music)) return true;
             if (_state.Media.LyricsFetching || _state.WebDrawerVisible) return true;
             return false;
         }

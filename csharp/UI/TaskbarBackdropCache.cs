@@ -126,19 +126,21 @@ namespace OpenPixel.UI
                 _glassEngine.TrimIdleMemory();
 
                 long wpGen = WallpaperSyncService.CurrentGeneration;
+                bool behindApp = SkiaLiquidGlass.HasAppWindowUnderRect(screenBounds);
                 if (!sceneChanged &&
                     _liveGlassImg != null &&
                     _liveW == physW && _liveH == physH &&
                     _liveTheme == theme &&
                     MathF.Abs(_liveBlur - blurRadiusPx) < 0.8f &&
                     _liveScreenRect == screenBounds &&
-                    _lastWpGen == wpGen)
+                    _lastWpGen == wpGen &&
+                    _lastBehindApp == behindApp)
                 {
                     usedLiveGlass = false; // Already baked with balanced translucent legibility
                     return _liveGlassImg;
                 }
 
-                if (RefreshZeroCaptureBackdrop(screenBounds, physW, physH, theme, blurRadiusPx, wpGen))
+                if (RefreshZeroCaptureBackdrop(screenBounds, physW, physH, theme, blurRadiusPx, wpGen, behindApp))
                 {
                     _lastSceneEpoch = curEpoch;
                     return _liveGlassImg;
@@ -187,20 +189,25 @@ namespace OpenPixel.UI
             return smoked;
         }
 
+        private bool _lastBehindApp;
+
         private bool RefreshZeroCaptureBackdrop(
             Rectangle screenBounds,
             int physW,
             int physH,
             SurfaceTheme theme,
             float blurRadiusPx,
-            long wpGen)
+            long wpGen,
+            bool behindApp)
         {
             try
             {
                 Rectangle mon = Screen.FromPoint(new Point(screenBounds.Left + screenBounds.Width / 2, Math.Max(0, screenBounds.Top + screenBounds.Height / 2))).Bounds;
                 float safeBlur = Math.Clamp(blurRadiusPx, 0.0f, 40.0f);
                 float blur01 = safeBlur / 40.0f;
-                SKImage wpImg = WallpaperSyncService.AcquireSharedBlurredWallpaperUi(mon, safeBlur, out Rectangle wpMon);
+                Rectangle wpMon = Rectangle.Empty;
+                SKImage wpImg = behindApp ? null : WallpaperSyncService.AcquireSharedBlurredWallpaperUi(mon, safeBlur, out wpMon);
+                Rectangle wpMonSafe = wpImg != null ? wpMon : Rectangle.Empty;
 
                 using var surf = SKSurface.Create(new SKImageInfo(physW, physH, SKColorType.Bgra8888, SKAlphaType.Premul));
                 if (surf == null) return false;
@@ -238,20 +245,23 @@ namespace OpenPixel.UI
                     fillCol = new SKColor(10, 13, 20, baseA);
                 }
 
+                if (behindApp)
+                    fillCol = new SKColor(fillCol.Red, fillCol.Green, fillCol.Blue, (byte)Math.Clamp(baseA + 16, 176, 228));
+
                 using (var basePaint = new SKPaint { Color = fillCol, IsAntialias = false })
                 {
                     c.DrawRect(0, 0, physW, physH, basePaint);
                 }
 
-                if (wpImg != null && wpMon.Width > 0 && wpMon.Height > 0)
+                if (wpImg != null && wpMonSafe.Width > 0 && wpMonSafe.Height > 0)
                 {
-                    float sx = (float)wpImg.Width / wpMon.Width;
-                    float sy = (float)wpImg.Height / wpMon.Height;
-                    float srcX = Math.Clamp((screenBounds.Left - wpMon.Left) * sx, 0.0f, Math.Max(0.0f, wpImg.Width - 2.0f));
-                    float srcY = Math.Clamp((screenBounds.Top - wpMon.Top) * sy, 0.0f, Math.Max(0.0f, wpImg.Height - 2.0f));
+                    float sx = (float)wpImg.Width / wpMonSafe.Width;
+                    float sy = (float)wpImg.Height / wpMonSafe.Height;
+                    float srcX = Math.Clamp((screenBounds.Left - wpMonSafe.Left) * sx, 0.0f, Math.Max(0.0f, wpImg.Width - 2.0f));
+                    float srcY = Math.Clamp((screenBounds.Top - wpMonSafe.Top) * sy, 0.0f, Math.Max(0.0f, wpImg.Height - 2.0f));
                     float srcW = Math.Clamp(screenBounds.Width * sx, 1.0f, wpImg.Width - srcX);
                     float srcH = Math.Clamp(screenBounds.Height * sy, 1.0f, wpImg.Height - srcY);
-                    byte wpA = (byte)Math.Clamp((int)MathF.Round(255.0f * (theme == SurfaceTheme.Acrylic ? (0.16f + 0.14f * blur01) : (0.24f + 0.18f * blur01))), 20, 140);
+                    byte wpA = (byte)Math.Clamp((int)MathF.Round(255.0f * (theme == SurfaceTheme.Acrylic ? (0.14f + 0.12f * blur01) : (0.18f + 0.14f * blur01))), 16, 110);
                     using var wpPaint = new SKPaint { Color = new SKColor(255, 255, 255, wpA), IsAntialias = true };
                     c.DrawImage(wpImg, new SKRect(srcX, srcY, srcX + srcW, srcY + srcH), new SKRect(0, 0, physW, physH),
                         new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None), wpPaint);
@@ -260,7 +270,7 @@ namespace OpenPixel.UI
                 // Subtle top-edge optical sheen without harsh white glare blowout
                 using (var sheen = SKShader.CreateLinearGradient(
                     new SKPoint(0, 0), new SKPoint(0, physH * 0.42f),
-                    new[] { new SKColor(255, 255, 255, (byte)(spec.IsLight ? 24 : 12)), new SKColor(255, 255, 255, 0) },
+                    new[] { new SKColor(255, 255, 255, (byte)(spec.IsLight ? 22 : 10)), new SKColor(255, 255, 255, 0) },
                     SKShaderTileMode.Clamp))
                 using (var sp = new SKPaint { Shader = sheen })
                 {
@@ -278,7 +288,8 @@ namespace OpenPixel.UI
                 _liveBlur = blurRadiusPx;
                 _liveScreenRect = screenBounds;
                 _lastWpGen = wpGen;
-                LastLuminance = WallpaperSyncService.SampleRegionLuminance(screenBounds, mon);
+                _lastBehindApp = behindApp;
+                LastLuminance = behindApp ? (spec.IsLight ? 0.84f : 0.16f) : WallpaperSyncService.SampleRegionLuminance(screenBounds, mon);
                 return true;
             }
             catch

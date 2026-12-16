@@ -115,7 +115,10 @@ namespace OpenPixel.Services
 
                 string exeAssetUrl = "";
                 string exeAssetName = "";
+                string zipAssetUrl = "";
+                string zipAssetName = "";
                 string shaAssetUrl = "";
+                int bestPriority = int.MaxValue;
                 if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
                 {
                     foreach (JsonElement asset in assetsEl.EnumerateArray())
@@ -124,19 +127,33 @@ namespace OpenPixel.Services
                         string dl = asset.TryGetProperty("browser_download_url", out var dEl) ? (dEl.GetString() ?? "") : "";
                         if (string.IsNullOrEmpty(dl)) continue;
                         if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
-                            shaAssetUrl = dl;
-                        else if (name.Equals("meniq-win-x64.exe", StringComparison.OrdinalIgnoreCase) ||
-                                 name.Equals("meniq.exe", StringComparison.OrdinalIgnoreCase))
                         {
+                            shaAssetUrl = dl;
+                            continue;
+                        }
+                        if (name.Contains("Setup", StringComparison.OrdinalIgnoreCase))
+                            continue; // Installer EXE is for fresh installs; background updater swaps the standalone binary
+                        int prio = name.Equals("meniq-Portable-x64.exe", StringComparison.OrdinalIgnoreCase) ? 1
+                                 : name.Equals("meniq-win-x64.exe", StringComparison.OrdinalIgnoreCase) ? 2
+                                 : name.Equals("meniq.exe", StringComparison.OrdinalIgnoreCase) ? 3
+                                 : int.MaxValue;
+                        if (prio < bestPriority)
+                        {
+                            bestPriority = prio;
                             exeAssetUrl = dl;
                             exeAssetName = name;
                         }
-                        else if (string.IsNullOrEmpty(exeAssetUrl) && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                        else if (string.IsNullOrEmpty(zipAssetUrl) && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                         {
-                            exeAssetUrl = dl;
-                            exeAssetName = name;
+                            zipAssetUrl = dl;
+                            zipAssetName = name;
                         }
                     }
+                }
+                if (string.IsNullOrEmpty(exeAssetUrl) && !string.IsNullOrEmpty(zipAssetUrl))
+                {
+                    exeAssetUrl = zipAssetUrl;
+                    exeAssetName = zipAssetName;
                 }
 
                 if (string.IsNullOrEmpty(exeAssetUrl))

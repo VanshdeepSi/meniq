@@ -235,25 +235,32 @@ namespace OpenPixel.Services
             WindowsSystemHooks.RequestUiWake();
         }
 
+        private static string _cachedFfmpegPath;
+        private static long _lastFfmpegProbeMs;
+
         public static string FindFfmpeg()
         {
+            long nowMs = Environment.TickCount64;
+            if (_cachedFfmpegPath != null && (_cachedFfmpegPath.Length > 0 || (nowMs - _lastFfmpegProbeMs) < 15_000))
+                return _cachedFfmpegPath;
+            _lastFfmpegProbeMs = nowMs;
             try
             {
                 string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
                 foreach (string dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
                 {
                     string candidate = Path.Combine(dir.Trim(), "ffmpeg.exe");
-                    if (File.Exists(candidate)) return candidate;
+                    if (File.Exists(candidate)) return _cachedFfmpegPath = candidate;
                 }
                 string localBin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "meniq", "bin", "ffmpeg.exe");
-                if (File.Exists(localBin)) return localBin;
+                if (File.Exists(localBin)) return _cachedFfmpegPath = localBin;
                 string localTool = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "meniq", "tools", "ffmpeg.exe");
-                if (File.Exists(localTool)) return localTool;
+                if (File.Exists(localTool)) return _cachedFfmpegPath = localTool;
                 string wingetLinks = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WinGet", "Links", "ffmpeg.exe");
-                if (File.Exists(wingetLinks)) return wingetLinks;
+                if (File.Exists(wingetLinks)) return _cachedFfmpegPath = wingetLinks;
             }
             catch { }
-            return "";
+            return _cachedFfmpegPath = "";
         }
 
         public static async Task<string> EnsureFfmpegAsync(GlobalAppState state)
