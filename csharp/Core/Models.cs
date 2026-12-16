@@ -1110,6 +1110,8 @@ namespace OpenPixel.Core
     {
         public bool MicActive { get; set; }
         public string MicAppName { get; set; } = "";
+        public string MicExe { get; set; } = "";
+        public int MicPid { get; set; }
         public long MicCallStartMs { get; set; }
 
         public bool CamActive { get; set; }

@@ -232,6 +232,140 @@ half4 main(float2 fragCoord) {
         private readonly SKPaint _asyncBlurOnlyCompPaint = new();
         private readonly SKPaint _asyncBlurOnlyTintPaint = new();
 
+        private ImageAttributes _cachedWpImgAttrs;
+        private int _cachedWpAlphaKey = -1;
+
+        private bool RenderZeroCaptureTranslucentGlass(
+            Graphics targetGraphics,
+            Rectangle screenRect,
+            float dipX, float dipY, float dipW, float dipH,
+            float blurRadiusPx, SurfaceTheme surfaceTheme,
+            Color? customTint = null)
+        {
+            if (targetGraphics == null || dipW <= 2.0f || dipH <= 0.5f) return false;
+
+            // Release any leftover screen-capture or zone buffers when running in fast zero-capture mode
+            if (_capDc != IntPtr.Zero || _workerCapDc != IntPtr.Zero || _zoneBitmap != null || _outputBitmap != null || _blurSurface != null)
+            {
+                TrimIdleMemory();
+                _zoneBitmap?.Dispose();
+                _zoneBitmap = null;
+                _outputBitmap?.Dispose();
+                _outputBitmap = null;
+            }
+
+            Rectangle mon = Screen.FromPoint(new Point(screenRect.Left + screenRect.Width / 2, Math.Max(0, screenRect.Top + screenRect.Height / 2))).Bounds;
+            float safeBlur = Math.Clamp(blurRadiusPx, 0.0f, 40.0f);
+            float blur01 = safeBlur / 40.0f;
+
+            // Base semi-transparent glass fill:
+            // - Glass / CandyGlass / Soft tints: 0.62..0.78 (158..199)
+            // - Acrylic: 0.76..0.86 (194..219)
+            // - Light: 0.72..0.84 (184..214)
+            ThemeSpec spec = ThemeSpec.Get(surfaceTheme);
+            int baseAlpha;
+            Color fillRgb;
+            if (customTint.HasValue)
+            {
+                Color ct = customTint.Value;
+                baseAlpha = Math.Clamp((int)ct.A, 150, 224);
+                fillRgb = ct;
+            }
+            else if (surfaceTheme == SurfaceTheme.Acrylic)
+            {
+                baseAlpha = (int)MathF.Round(194 + 25 * blur01);
+                fillRgb = Color.FromArgb(14, 17, 24);
+            }
+            else if (surfaceTheme == SurfaceTheme.CandyGlass)
+            {
+                baseAlpha = (int)MathF.Round(162 + 36 * blur01);
+                fillRgb = Color.FromArgb(34, 14, 38);
+            }
+            else if (spec.IsLight)
+            {
+                baseAlpha = (int)MathF.Round(184 + 30 * blur01);
+                fillRgb = spec.Fill;
+            }
+            else if (surfaceTheme == SurfaceTheme.Rose || surfaceTheme == SurfaceTheme.Lavender ||
+                     surfaceTheme == SurfaceTheme.Peach || surfaceTheme == SurfaceTheme.Sakura)
+            {
+                baseAlpha = (int)MathF.Round(158 + 38 * blur01);
+                fillRgb = spec.Fill;
+            }
+            else
+            {
+                baseAlpha = (int)MathF.Round(158 + 40 * blur01);
+                fillRgb = Color.FromArgb(10, 13, 20);
+            }
+
+            using (var baseBr = new SolidBrush(Color.FromArgb(baseAlpha, fillRgb.R, fillRgb.G, fillRgb.B)))
+            {
+                targetGraphics.FillRectangle(baseBr, dipX, dipY, dipW, dipH);
+            }
+
+            // Overlay tiny shared 0.5 MB pre-blurred wallpaper slice at controlled translucent opacity
+            Bitmap wpBmp = WallpaperSyncService.AcquireSharedBlurredWallpaperBitmapUi(mon, safeBlur, out Rectangle wpMon);
+            if (wpBmp != null && wpMon.Width > 0 && wpMon.Height > 0)
+            {
+                float wpOpacity = surfaceTheme == SurfaceTheme.Acrylic
+                    ? (0.16f + 0.14f * blur01)
+                    : (spec.IsLight ? (0.18f + 0.14f * blur01) : (0.24f + 0.18f * blur01));
+                int alphaKey = Math.Clamp((int)MathF.Round(wpOpacity * 100.0f), 5, 80);
+                if (_cachedWpImgAttrs == null || _cachedWpAlphaKey != alphaKey)
+                {
+                    _cachedWpImgAttrs?.Dispose();
+                    _cachedWpImgAttrs = new ImageAttributes();
+                    _cachedWpImgAttrs.SetColorMatrix(new ColorMatrix { Matrix33 = alphaKey / 100.0f });
+                    _cachedWpAlphaKey = alphaKey;
+                }
+
+                float sx = (float)wpBmp.Width / wpMon.Width;
+                float sy = (float)wpBmp.Height / wpMon.Height;
+                float srcX = Math.Clamp((screenRect.Left - wpMon.Left) * sx, 0.0f, Math.Max(0.0f, wpBmp.Width - 2.0f));
+                float srcY = Math.Clamp((screenRect.Top - wpMon.Top) * sy, 0.0f, Math.Max(0.0f, wpBmp.Height - 2.0f));
+                float srcW = Math.Clamp(screenRect.Width * sx, 1.0f, wpBmp.Width - srcX);
+                float srcH = Math.Clamp(screenRect.Height * sy, 1.0f, wpBmp.Height - srcY);
+
+                var prevInterp = targetGraphics.InterpolationMode;
+                targetGraphics.InterpolationMode = InterpolationMode.Bilinear;
+                try
+                {
+                    targetGraphics.DrawImage(
+                        wpBmp,
+                        Rectangle.FromLTRB(
+                            (int)MathF.Floor(dipX),
+                            (int)MathF.Floor(dipY),
+                            (int)MathF.Ceiling(dipX + dipW),
+                            (int)MathF.Ceiling(dipY + dipH)),
+                        srcX, srcY, srcW, srcH,
+                        GraphicsUnit.Pixel,
+                        _cachedWpImgAttrs);
+                }
+                finally
+                {
+                    targetGraphics.InterpolationMode = prevInterp;
+                }
+            }
+
+            // Subtle top-edge optical refraction sheen
+            float sheenH = Math.Clamp(dipH * 0.34f, 4.0f, 36.0f);
+            var sheenRect = new RectangleF(dipX, dipY, dipW, sheenH);
+            using (var sheenBr = new LinearGradientBrush(
+                sheenRect,
+                Color.FromArgb(spec.IsLight ? 28 : 18, 255, 255, 255),
+                Color.FromArgb(0, 255, 255, 255),
+                LinearGradientMode.Vertical))
+            {
+                targetGraphics.FillRectangle(sheenBr, sheenRect);
+            }
+
+            LastAverageLuminance = WallpaperSyncService.SampleRegionLuminance(screenRect, mon);
+            LastBackdropAlphaSample = (byte)Math.Clamp(baseAlpha + 28, 0, 255);
+            LastVariance = 0.16;
+            LastOutputHash = (ulong)WallpaperSyncService.CurrentGeneration ^ ((ulong)surfaceTheme << 32) ^ (ulong)(int)MathF.Round(safeBlur * 10.0f);
+            return true;
+        }
+
         private ulong _lastHash;
         private int _lastW;
         private int _lastH;
@@ -777,6 +911,9 @@ half4 main(float2 fragCoord) {
             if (PowerAndDisplayProfile.IsBatterySaverActiveForEffects(GlobalAppState.Instance))
                 return RenderBatterySmokedGlass(targetGraphics, dipX, dipY, dipW, dipH, SurfaceTheme.LiquidGlass, tintOverlay);
 
+            if (GlobalAppState.Instance?.Settings?.LiveBehindWindowBlur != true)
+                return RenderZeroCaptureTranslucentGlass(targetGraphics, screenRect, dipX, dipY, dipW, dipH, blurRadiusPx, SurfaceTheme.LiquidGlass, tintOverlay);
+
             try
             {
                 float safeBlur = Math.Clamp(blurRadiusPx, 0.0f, 40.0f);
@@ -930,6 +1067,9 @@ half4 main(float2 fragCoord) {
 
             if (PowerAndDisplayProfile.IsBatterySaverActiveForEffects(GlobalAppState.Instance))
                 return RenderBatterySmokedGlass(targetGraphics, dipX, dipY, dipW, dipH, surfaceTheme);
+
+            if (GlobalAppState.Instance?.Settings?.LiveBehindWindowBlur != true)
+                return RenderZeroCaptureTranslucentGlass(targetGraphics, screenRect, dipX, dipY, dipW, dipH, blurRadiusPx, surfaceTheme);
 
             try
             {
@@ -1326,6 +1466,9 @@ half4 main(float2 fragCoord) {
             _outputBitmap = null;
             _zoneBitmap?.Dispose();
             _zoneBitmap = null;
+            _cachedWpImgAttrs?.Dispose();
+            _cachedWpImgAttrs = null;
+            _cachedWpAlphaKey = -1;
             Volatile.Write(ref _screenSnap, null);
             Volatile.Write(ref _ambientSnap, null);
         }

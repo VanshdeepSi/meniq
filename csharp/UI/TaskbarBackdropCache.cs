@@ -2,8 +2,10 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Windows.Forms;
 using OpenPixel.Core;
 using OpenPixel.Rendering;
+using OpenPixel.Services;
 using SkiaSharp;
 
 namespace OpenPixel.UI
@@ -28,6 +30,7 @@ namespace OpenPixel.UI
         private Rectangle _liveScreenRect = Rectangle.Empty;
         private long _lastCaptureMs = 0;
         private long _lastSceneEpoch = -1;
+        private long _lastWpGen = -1;
 
         public void Invalidate()
         {
@@ -111,6 +114,38 @@ namespace OpenPixel.UI
                 return smoked;
             }
 
+            // Default zero-capture optical translucent glass mode:
+            // Uses the single shared 480x270 pre-blurred wallpaper SKImage blended with refined
+            // semi-transparent obsidian/tinted glass fill (zero GetDC/StretchBlt, zero capture RAM).
+            if (GlobalAppState.Instance?.Settings?.LiveBehindWindowBlur != true)
+            {
+                _scratchG?.Dispose();
+                _scratchG = null;
+                _scratchBmp?.Dispose();
+                _scratchBmp = null;
+                _glassEngine.TrimIdleMemory();
+
+                long wpGen = WallpaperSyncService.CurrentGeneration;
+                if (!sceneChanged &&
+                    _liveGlassImg != null &&
+                    _liveW == physW && _liveH == physH &&
+                    _liveTheme == theme &&
+                    MathF.Abs(_liveBlur - blurRadiusPx) < 0.8f &&
+                    _liveScreenRect == screenBounds &&
+                    _lastWpGen == wpGen)
+                {
+                    usedLiveGlass = false; // Already baked with balanced translucent legibility
+                    return _liveGlassImg;
+                }
+
+                if (RefreshZeroCaptureBackdrop(screenBounds, physW, physH, theme, blurRadiusPx, wpGen))
+                {
+                    _lastSceneEpoch = curEpoch;
+                    return _liveGlassImg;
+                }
+                return smoked;
+            }
+
             // During slide animations or drag-reorder: freeze existing texture cleanly so animation locks at native Hz
             // (never run synchronous StretchBlt or Gaussian blur mid-slide!).
             if (isAnimatingOrInteracting)
@@ -150,6 +185,106 @@ namespace OpenPixel.UI
             }
 
             return smoked;
+        }
+
+        private bool RefreshZeroCaptureBackdrop(
+            Rectangle screenBounds,
+            int physW,
+            int physH,
+            SurfaceTheme theme,
+            float blurRadiusPx,
+            long wpGen)
+        {
+            try
+            {
+                Rectangle mon = Screen.FromPoint(new Point(screenBounds.Left + screenBounds.Width / 2, Math.Max(0, screenBounds.Top + screenBounds.Height / 2))).Bounds;
+                float safeBlur = Math.Clamp(blurRadiusPx, 0.0f, 40.0f);
+                float blur01 = safeBlur / 40.0f;
+                SKImage wpImg = WallpaperSyncService.AcquireSharedBlurredWallpaperUi(mon, safeBlur, out Rectangle wpMon);
+
+                using var surf = SKSurface.Create(new SKImageInfo(physW, physH, SKColorType.Bgra8888, SKAlphaType.Premul));
+                if (surf == null) return false;
+                SKCanvas c = surf.Canvas;
+                c.Clear(SKColors.Transparent);
+
+                ThemeSpec spec = ThemeSpec.Get(theme);
+                bool isSoftTint = theme == SurfaceTheme.Rose || theme == SurfaceTheme.Lavender ||
+                                  theme == SurfaceTheme.Peach || theme == SurfaceTheme.Sakura;
+                byte baseA;
+                SKColor fillCol;
+                if (theme == SurfaceTheme.Acrylic)
+                {
+                    baseA = (byte)MathF.Round(194 + 25 * blur01);
+                    fillCol = new SKColor(14, 17, 24, baseA);
+                }
+                else if (theme == SurfaceTheme.CandyGlass)
+                {
+                    baseA = (byte)MathF.Round(162 + 36 * blur01);
+                    fillCol = new SKColor(34, 14, 38, baseA);
+                }
+                else if (spec.IsLight)
+                {
+                    baseA = (byte)MathF.Round(184 + 30 * blur01);
+                    fillCol = new SKColor(spec.Fill.R, spec.Fill.G, spec.Fill.B, baseA);
+                }
+                else if (isSoftTint)
+                {
+                    baseA = (byte)MathF.Round(158 + 38 * blur01);
+                    fillCol = new SKColor(spec.Fill.R, spec.Fill.G, spec.Fill.B, baseA);
+                }
+                else
+                {
+                    baseA = (byte)MathF.Round(158 + 40 * blur01);
+                    fillCol = new SKColor(10, 13, 20, baseA);
+                }
+
+                using (var basePaint = new SKPaint { Color = fillCol, IsAntialias = false })
+                {
+                    c.DrawRect(0, 0, physW, physH, basePaint);
+                }
+
+                if (wpImg != null && wpMon.Width > 0 && wpMon.Height > 0)
+                {
+                    float sx = (float)wpImg.Width / wpMon.Width;
+                    float sy = (float)wpImg.Height / wpMon.Height;
+                    float srcX = Math.Clamp((screenBounds.Left - wpMon.Left) * sx, 0.0f, Math.Max(0.0f, wpImg.Width - 2.0f));
+                    float srcY = Math.Clamp((screenBounds.Top - wpMon.Top) * sy, 0.0f, Math.Max(0.0f, wpImg.Height - 2.0f));
+                    float srcW = Math.Clamp(screenBounds.Width * sx, 1.0f, wpImg.Width - srcX);
+                    float srcH = Math.Clamp(screenBounds.Height * sy, 1.0f, wpImg.Height - srcY);
+                    byte wpA = (byte)Math.Clamp((int)MathF.Round(255.0f * (theme == SurfaceTheme.Acrylic ? (0.16f + 0.14f * blur01) : (0.24f + 0.18f * blur01))), 20, 140);
+                    using var wpPaint = new SKPaint { Color = new SKColor(255, 255, 255, wpA), IsAntialias = true };
+                    c.DrawImage(wpImg, new SKRect(srcX, srcY, srcX + srcW, srcY + srcH), new SKRect(0, 0, physW, physH),
+                        new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None), wpPaint);
+                }
+
+                // Subtle top-edge optical sheen without harsh white glare blowout
+                using (var sheen = SKShader.CreateLinearGradient(
+                    new SKPoint(0, 0), new SKPoint(0, physH * 0.42f),
+                    new[] { new SKColor(255, 255, 255, (byte)(spec.IsLight ? 24 : 12)), new SKColor(255, 255, 255, 0) },
+                    SKShaderTileMode.Clamp))
+                using (var sp = new SKPaint { Shader = sheen })
+                {
+                    c.DrawRect(0, 0, physW, physH * 0.42f, sp);
+                }
+
+                c.Flush();
+                SKImage nextImg = surf.Snapshot();
+                if (nextImg == null) return false;
+                _liveGlassImg?.Dispose();
+                _liveGlassImg = nextImg;
+                _liveW = physW;
+                _liveH = physH;
+                _liveTheme = theme;
+                _liveBlur = blurRadiusPx;
+                _liveScreenRect = screenBounds;
+                _lastWpGen = wpGen;
+                LastLuminance = WallpaperSyncService.SampleRegionLuminance(screenBounds, mon);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private bool RefreshLiveBackdrop(

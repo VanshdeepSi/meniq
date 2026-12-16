@@ -177,11 +177,24 @@ namespace OpenPixel.Services
             else if (tbFrames > 0 && tbDurMs > 1.0)
                 achievedFps = tbFrames / (tbDurMs / 1000.0);
             int slideRedraws = Volatile.Read(ref _tbSlideRedrawCount);
+            double wsMb = 0.0, privMb = 0.0;
+            try
+            {
+                using var proc = System.Diagnostics.Process.GetCurrentProcess();
+                wsMb = proc.WorkingSet64 / (1024.0 * 1024.0);
+                privMb = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
+            }
+            catch { }
 
             var sb = new StringBuilder();
             sb.AppendLine($"=== [{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {stage} ===");
             sb.AppendLine($"RunningExePath: {Environment.ProcessPath ?? ""}");
             sb.AppendLine($"Version: {AppVersion.Value} · #{AppVersion.GitHash}");
+            sb.AppendLine($"WorkingSetMB: {wsMb:F1}");
+            sb.AppendLine($"PrivateMemoryMB: {privMb:F1}");
+            sb.AppendLine($"LiveBehindWindowBlur: {s?.LiveBehindWindowBlur ?? false}");
+            sb.AppendLine($"ShowActiveCallIndicator: {s?.ShowActiveCallIndicator ?? true}");
+            sb.AppendLine($"ActiveCallDetected: {state?.Sensors.MicActive ?? false} ({state?.Sensors.MicAppName ?? ""})");
             sb.AppendLine($"DetectedMonitorHz: {monHz:F2}");
             sb.AppendLine($"ResolvedWallpaperPath: {wpPath}");
             sb.AppendLine($"WallpaperLastWriteUtc: {(wpMtime == DateTime.MinValue ? "unknown" : wpMtime.ToString("O"))}");

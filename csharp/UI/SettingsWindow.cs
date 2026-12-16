@@ -355,7 +355,16 @@ namespace OpenPixel.UI
             if (Visible) RequestRender();
         }
 
-        private bool WantsSettingsHardwareDwmGlass(AppSettings s) => false;
+        private bool WantsSettingsHardwareDwmGlass(AppSettings s) =>
+            !s.LiveBehindWindowBlur &&
+            Environment.OSVersion.Version.Build >= 22621 &&
+            (s.Theme == SurfaceTheme.LiquidGlass ||
+             s.Theme == SurfaceTheme.CandyGlass ||
+             s.Theme == SurfaceTheme.Acrylic ||
+             s.Theme == SurfaceTheme.Rose ||
+             s.Theme == SurfaceTheme.Lavender ||
+             s.Theme == SurfaceTheme.Peach ||
+             s.Theme == SurfaceTheme.Sakura);
 
         private static uint GetSettingsDwmTint(AppSettings s) => s.Theme switch
         {
@@ -572,8 +581,17 @@ namespace OpenPixel.UI
                 FlushPendingSave();
                 _bgCacheBitmap?.Dispose();
                 _bgCacheBitmap = null;
+                _wheelBitmap?.Dispose();
+                _wheelBitmap = null;
+                _lyricsPreviewSurf?.Dispose();
+                _lyricsPreviewSurf = null;
+                _lyricsPreviewBmp?.Dispose();
+                _lyricsPreviewBmp = null;
+                _lyricsPreviewRenderer?.Dispose();
+                _lyricsPreviewRenderer = null;
+                _installedFontFamilies = null;
                 _renderer.TrimIdleMemory();
-                MemoryTrimmer.RequestTrim();
+                MemoryTrimmer.RequestDelayedOptimizedTrim(500);
             }
         }
 
@@ -1078,10 +1096,19 @@ namespace OpenPixel.UI
                     _bgCacheBitmap?.Dispose();
                     _bgCacheBitmap = null;
 
+                    float blur01 = Math.Clamp(s.GlassBlurRadius / 40.0f, 0.0f, 1.0f);
                     Color veilTint = s.Theme == SurfaceTheme.CandyGlass
-                        ? Color.FromArgb(62, 30, 12, 34)
-                        : (s.Theme == SurfaceTheme.Acrylic ? Color.FromArgb(72, 13, 15, 22) : Color.FromArgb(52, 10, 12, 18));
-                    _renderer.FillRoundedRect(frame, 12, veilTint);
+                        ? Color.FromArgb((int)MathF.Round(56 + 44 * blur01), 30, 12, 34)
+                        : (s.Theme == SurfaceTheme.Acrylic
+                            ? Color.FromArgb((int)MathF.Round(70 + 50 * blur01), 13, 15, 22)
+                            : Color.FromArgb((int)MathF.Round(48 + 46 * blur01), 10, 12, 18));
+                    using (var gp = CreateRoundedPath(frame, 12))
+                    {
+                        var hwClipState = _renderer.G.Save();
+                        _renderer.G.SetClip(gp, CombineMode.Replace);
+                        _renderer.RenderBlurBackdrop(Bounds, 0, 0, LW, LH, s.GlassBlurRadius, veilTint);
+                        _renderer.G.Restore(hwClipState);
+                    }
                     using (var topSheen = new LinearGradientBrush(
                         new RectangleF(frame.X, frame.Y, frame.Width, Math.Min(64.0f, frame.Height * 0.2f)),
                         Color.FromArgb(14, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90.0f))
@@ -1100,95 +1127,49 @@ namespace OpenPixel.UI
                 else
                 {
                     _dwmBacking.HideBacking();
-                    bool activelyScrolling = MathF.Abs(_scrollShown - _scrollTarget) > 0.4f || _draggingTitlebar || _draggingWheel || _draggingValBar || animatingWindow;
+                    _bgCacheBitmap?.Dispose();
+                    _bgCacheBitmap = null;
                     float effectiveBlur = Math.Clamp(s.GlassBlurRadius, 0.0f, 40.0f);
-                    long bgNow = Environment.TickCount64;
-                    bool interactingOrDragging = activelyScrolling || (Control.MouseButtons & MouseButtons.Left) != 0;
-                    long curSceneEpoch = SkiaLiquidGlass.SceneEpoch;
-                    long curWpGen = OpenPixel.Services.WallpaperSyncService.CurrentGeneration;
-                    bool bgCacheValid = _bgCacheBitmap != null &&
-                                        _bgCacheBitmap.Width == Width &&
-                                        _bgCacheBitmap.Height == Height &&
-                                        (_draggingTitlebar || animatingWindow || (_bgCacheBounds == Bounds && _bgCacheSceneEpoch == curSceneEpoch)) &&
-                                        _bgCacheWallpaperGen == curWpGen &&
-                                        _bgCacheTheme == s.Theme &&
-                                        MathF.Abs(_bgCacheBlur - effectiveBlur) < 0.25f &&
-                                        MathF.Abs(_bgCacheScale - _uiScale) < 0.001f &&
-                                        (!wantsSoftBlur || interactingOrDragging || (bgNow - _bgCacheMs < 6000));
-
-                    if (bgCacheValid)
+                    bool drewSettingsBlur = false;
+                    if (wantsSoftBlur)
                     {
-                        var prevState = _renderer.G.Save();
-                        _renderer.G.ResetTransform();
-                        _renderer.G.CompositingMode = CompositingMode.SourceCopy;
-                        _renderer.G.DrawImage(_bgCacheBitmap,
-                            new Rectangle(0, 0, Width, Height),
-                            new Rectangle(0, 0, _bgCacheBitmap.Width, _bgCacheBitmap.Height),
-                            GraphicsUnit.Pixel);
-                        _renderer.G.Restore(prevState);
+                        using var gp = CreateRoundedPath(frame, 12);
+                        var blurClipState = _renderer.G.Save();
+                        _renderer.G.SetClip(gp, CombineMode.Replace);
+                        float blur01 = Math.Clamp(effectiveBlur / 40.0f, 0.0f, 1.0f);
+                        bool isSoftTint = s.Theme == SurfaceTheme.Rose || s.Theme == SurfaceTheme.Lavender ||
+                                          s.Theme == SurfaceTheme.Peach || s.Theme == SurfaceTheme.Sakura;
+                        Color tf = ThemeSpec.Get(s.Theme).Fill;
+                        Color blurTint = s.Theme == SurfaceTheme.CandyGlass
+                            ? Color.FromArgb((int)(96 + 56 * blur01), 36, 12, 40)
+                            : (s.Theme == SurfaceTheme.Acrylic
+                                ? Color.FromArgb((int)(122 + 64 * blur01), 11, 14, 21)
+                                : (isSoftTint
+                                    ? Color.FromArgb((int)(64 + 62 * blur01), tf.R, tf.G, tf.B)
+                                    : Color.FromArgb((int)(78 + 70 * blur01), 8, 10, 15)));
+                        drewSettingsBlur = _renderer.RenderBlurBackdrop(
+                            Bounds, 0, 0, LW, LH,
+                            effectiveBlur, blurTint);
+                        _renderer.G.Restore(blurClipState);
                     }
-                    else
+                    if (!drewSettingsBlur)
                     {
-                        bool drewSettingsBlur = false;
-                        if (wantsSoftBlur)
+                        _renderer.FillRoundedRect(frame, 12, winFill);
+                        if (s.Theme == SurfaceTheme.CandyGlass)
                         {
+                            using var candyGlow = new LinearGradientBrush(frame,
+                                Color.FromArgb(46, 225, 85, 165), Color.FromArgb(16, 120, 45, 155), LinearGradientMode.ForwardDiagonal);
                             using var gp = CreateRoundedPath(frame, 12);
-                            var blurClipState = _renderer.G.Save();
-                            _renderer.G.SetClip(gp, CombineMode.Replace);
-                            float blur01 = Math.Clamp(effectiveBlur / 40.0f, 0.0f, 1.0f);
-                            bool isSoftTint = s.Theme == SurfaceTheme.Rose || s.Theme == SurfaceTheme.Lavender ||
-                                              s.Theme == SurfaceTheme.Peach || s.Theme == SurfaceTheme.Sakura;
-                            Color tf = ThemeSpec.Get(s.Theme).Fill;
-                            Color blurTint = s.Theme == SurfaceTheme.CandyGlass
-                                ? Color.FromArgb((int)(96 + 56 * blur01), 36, 12, 40)
-                                : (s.Theme == SurfaceTheme.Acrylic
-                                    ? Color.FromArgb((int)(122 + 64 * blur01), 11, 14, 21)
-                                    : (isSoftTint
-                                        ? Color.FromArgb((int)(64 + 62 * blur01), tf.R, tf.G, tf.B)
-                                        : Color.FromArgb((int)(78 + 70 * blur01), 8, 10, 15)));
-                            drewSettingsBlur = _renderer.RenderBlurBackdrop(
-                                Bounds, 0, 0, LW, LH,
-                                effectiveBlur, blurTint);
-                            _renderer.G.Restore(blurClipState);
-                        }
-                        if (!drewSettingsBlur)
-                        {
-                            _renderer.FillRoundedRect(frame, 12, winFill);
-                            if (s.Theme == SurfaceTheme.CandyGlass)
-                            {
-                                using var candyGlow = new LinearGradientBrush(frame,
-                                    Color.FromArgb(46, 225, 85, 165), Color.FromArgb(16, 120, 45, 155), LinearGradientMode.ForwardDiagonal);
-                                using var gp = CreateRoundedPath(frame, 12);
-                                _renderer.G.FillPath(candyGlow, gp);
-                            }
-                        }
-                        if (drewSettingsBlur)
-                        {
-                            _renderer.DrawRoundedRect(
-                                new RectangleF(frame.X + 1, frame.Y + 1, frame.Width - 2, frame.Height - 2), 11,
-                                Color.FromArgb(24, 255, 255, 255), 1.0f);
-                        }
-                        _renderer.DrawRoundedRect(frame, 12, outerEdge, 1.0f);
-
-                        if (!_swallowing && Width > 4 && Height > 4)
-                        {
-                            if (_bgCacheBitmap == null || _bgCacheBitmap.Width != Width || _bgCacheBitmap.Height != Height)
-                            {
-                                _bgCacheBitmap?.Dispose();
-                                _bgCacheBitmap = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-                            }
-                            if (_renderer.CopySurfaceTo(_bgCacheBitmap))
-                            {
-                                _bgCacheBounds = Bounds;
-                                _bgCacheTheme = s.Theme;
-                                _bgCacheBlur = effectiveBlur;
-                                _bgCacheScale = _uiScale;
-                                _bgCacheMs = bgNow;
-                                _bgCacheSceneEpoch = curSceneEpoch;
-                                _bgCacheWallpaperGen = curWpGen;
-                            }
+                            _renderer.G.FillPath(candyGlow, gp);
                         }
                     }
+                    if (drewSettingsBlur)
+                    {
+                        _renderer.DrawRoundedRect(
+                            new RectangleF(frame.X + 1, frame.Y + 1, frame.Width - 2, frame.Height - 2), 11,
+                            Color.FromArgb(24, 255, 255, 255), 1.0f);
+                    }
+                    _renderer.DrawRoundedRect(frame, 12, outerEdge, 1.0f);
                 }
 
                 // Top chrome bar: brand mark badge + bold meniq + mono version + close X
@@ -1624,6 +1605,18 @@ namespace OpenPixel.UI
                         ToggleCard("Sync UI colors to playing audio", "Tints buttons, accents, and sub-colors to match your current song", paneX, ref py, paneW,
                             s.SyncThemeToAudioColor, "syncaudiocol", cardBg, hairline, contentTheme,
                             () => { s.SyncThemeToAudioColor = !s.SyncThemeToAudioColor; NotifyChanged(); });
+
+                        ToggleCard("Live Behind-Window Blur (Higher RAM/CPU)", "Captures open desktop windows behind glass (off uses zero-capture translucent wallpaper glass)", paneX, ref py, paneW,
+                            s.LiveBehindWindowBlur, "livebehindblur", cardBg, hairline, contentTheme,
+                            () =>
+                            {
+                                s.LiveBehindWindowBlur = !s.LiveBehindWindowBlur;
+                                SkiaLiquidGlass.NotifySceneChanged();
+                                AuxiliaryWindows.UpdateBottomTaskbar(_state);
+                                AuxiliaryWindows.RequestTaskbarGlassWake();
+                                IslandMainForm.ActiveInstance?.RequestGlassRefresh();
+                                NotifyChanged();
+                            });
 
                         Section("MUSIC VISUALS", paneX, ref py, contentTheme);
                         float visualsH = CardHeight(SegH, SegH);
@@ -2565,6 +2558,25 @@ namespace OpenPixel.UI
                     case SettingsCategory.Calls:
                     {
                         Section("MICROPHONE", paneX, ref py, contentTheme);
+                        ToggleCard("Show active call indicator", "Shows live call timer and mic waveform in the resting top notch", paneX, ref py, paneW,
+                            s.ShowActiveCallIndicator, "showactivecall", cardBg, hairline, contentTheme,
+                            () =>
+                            {
+                                s.ShowActiveCallIndicator = !s.ShowActiveCallIndicator;
+                                if (!s.ShowActiveCallIndicator)
+                                {
+                                    lock (_state.SyncRoot)
+                                    {
+                                        _state.Sensors.MicActive = false;
+                                        _state.Sensors.MicAppName = "";
+                                        _state.Sensors.MicExe = "";
+                                        _state.Sensors.MicPid = 0;
+                                        _state.Sensors.MicCallStartMs = 0;
+                                    }
+                                }
+                                IslandMainForm.ActiveInstance?.RequestGlassRefresh();
+                                NotifyChanged();
+                            });
                         ToggleCard("Global Ctrl+Alt+M mute notice", "Red microphone banner in the top notch", paneX, ref py, paneW,
                             s.ShowGlobalMuteNotice, "micnotice", cardBg, hairline, contentTheme,
                             () => { s.ShowGlobalMuteNotice = !s.ShowGlobalMuteNotice; NotifyChanged(); });

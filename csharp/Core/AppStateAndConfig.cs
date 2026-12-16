@@ -128,6 +128,7 @@ namespace OpenPixel.Core
         public bool DemoMusicMockup { get; set; } = false;
         public SurfaceTheme Theme { get; set; } = SurfaceTheme.LiquidGlass; // Default out of the box!
         public float GlassBlurRadius { get; set; } = 20.0f; // Clamped [0..40]
+        public bool LiveBehindWindowBlur { get; set; } = false; // Opt-in expensive capture mode (OFF by default)
         public ProgressBarStyle ProgressBar { get; set; } = ProgressBarStyle.Wave;
         public VisualizerStyle Visualizer { get; set; } = VisualizerStyle.Pixels;
         public CardBackgroundMode CardBackground { get; set; } = CardBackgroundMode.AlbumColours;
@@ -197,6 +198,7 @@ namespace OpenPixel.Core
         public int DayClockLetterSpacing { get; set; } = 16;
 
         // 6. Calls & Voice
+        public bool ShowActiveCallIndicator { get; set; } = true;
         public bool ShowGlobalMuteNotice { get; set; } = true;
         public bool ShowVoiceWaveBar { get; set; } = true;
         public string UpcomingMeetingTitle { get; set; } = "No upcoming events";
@@ -572,6 +574,26 @@ namespace OpenPixel.Core
         public RectangleF HoveredHitRect = RectangleF.Empty;
         public string LastPressedHitId = "";
         public long LastPressedAtMs = 0;
+        public readonly HashSet<int> DismissedCallPids = new();
+        public readonly HashSet<string> DismissedCallApps = new(StringComparer.OrdinalIgnoreCase);
+
+        public void SnoozeActiveCall()
+        {
+            lock (SyncRoot)
+            {
+                if (Sensors.MicPid > 0) DismissedCallPids.Add(Sensors.MicPid);
+                if (!string.IsNullOrWhiteSpace(Sensors.MicExe)) DismissedCallApps.Add(Sensors.MicExe);
+                if (!string.IsNullOrWhiteSpace(Sensors.MicAppName)) DismissedCallApps.Add(Sensors.MicAppName);
+                Sensors.MicActive = false;
+                Sensors.MicAppName = "";
+                Sensors.MicExe = "";
+                Sensors.MicPid = 0;
+                Sensors.MicCallStartMs = 0;
+                ToastActive = false;
+                if (ToastPopupType == TopPopupType.MicMute) ToastPopupType = TopPopupType.None;
+            }
+        }
+
         public readonly Spring HoverBloomSpring = new(0.0f);
         public int TabSwitchDir = 1;
 

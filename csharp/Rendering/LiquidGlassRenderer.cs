@@ -1859,39 +1859,64 @@ namespace OpenPixel.Rendering
             }
         }
 
+        private Bitmap _cachedQrBitmap;
+        private string _cachedQrBmpPayload;
+        private int _cachedQrBmpPx;
+        private int _cachedQrFgArgb;
+        private int _cachedQrBgArgb;
+
         public void DrawQrCode(string payload, float left, float top, float sizeDip, Color fgColor, Color bgColor)
         {
             if (_g == null || sizeDip <= 16.0f) return;
             FillRoundedRect(new RectangleF(left, top, sizeDip, sizeDip), 8.0f, bgColor);
 
             string effectivePayload = string.IsNullOrEmpty(payload) ? "openpixel-deck://pair" : payload;
-            QrMatrix qr;
-            try
+            int sizePx = Math.Clamp((int)MathF.Ceiling(sizeDip * _dpiScale), 32, 640);
+            int fgArgb = fgColor.ToArgb();
+            int bgArgb = bgColor.ToArgb();
+
+            if (_cachedQrBitmap == null ||
+                _cachedQrBmpPayload != effectivePayload ||
+                _cachedQrBmpPx != sizePx ||
+                _cachedQrFgArgb != fgArgb ||
+                _cachedQrBgArgb != bgArgb)
             {
-                qr = GetCachedQrMatrix(effectivePayload);
-            }
-            catch
-            {
-                return;
+                QrMatrix qr;
+                try { qr = GetCachedQrMatrix(effectivePayload); }
+                catch { return; }
+
+                int n = qr.Size;
+                int totalMods = n + 8;
+                int modPx = Math.Max(1, sizePx / totalMods);
+                int bmpSz = totalMods * modPx;
+                var bmp = new Bitmap(bmpSz, bmpSz, PixelFormat.Format32bppPArgb);
+                using (var bg = Graphics.FromImage(bmp))
+                {
+                    bg.Clear(bgColor);
+                    using var brush = new SolidBrush(fgColor);
+                    for (int y = 0; y < n; ++y)
+                    {
+                        for (int x = 0; x < n; ++x)
+                        {
+                            if (!qr.Modules[y, x]) continue;
+                            bg.FillRectangle(brush, (x + 4) * modPx, (y + 4) * modPx, modPx, modPx);
+                        }
+                    }
+                }
+                _cachedQrBitmap?.Dispose();
+                _cachedQrBitmap = bmp;
+                _cachedQrBmpPayload = effectivePayload;
+                _cachedQrBmpPx = sizePx;
+                _cachedQrFgArgb = fgArgb;
+                _cachedQrBgArgb = bgArgb;
             }
 
-            // 4-module quiet zone is required for reliable camera scanning.
-            int n = qr.Size;
-            float cell = sizeDip / (n + 8.0f);
-            using var brush = new SolidBrush(fgColor);
-            for (int y = 0; y < n; ++y)
+            if (_cachedQrBitmap != null)
             {
-                for (int x = 0; x < n; ++x)
-                {
-                    if (!qr.Modules[y, x]) continue;
-                    float x0 = left + (x + 4) * cell;
-                    float y0 = top + (y + 4) * cell;
-                    float x1 = left + (x + 5) * cell;
-                    float y1 = top + (y + 5) * cell;
-                    float rx0 = MathF.Floor(x0), ry0 = MathF.Floor(y0);
-                    float rx1 = MathF.Ceiling(x1), ry1 = MathF.Ceiling(y1);
-                    _g.FillRectangle(brush, rx0, ry0, Math.Max(1.0f, rx1 - rx0), Math.Max(1.0f, ry1 - ry0));
-                }
+                var prevInterp = _g.InterpolationMode;
+                _g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                _g.DrawImage(_cachedQrBitmap, new RectangleF(left, top, sizeDip, sizeDip));
+                _g.InterpolationMode = prevInterp;
             }
         }
 
@@ -2027,12 +2052,23 @@ namespace OpenPixel.Rendering
         public void TrimIdleMemory()
         {
             _skiaGlass.TrimIdleMemory();
+            _cachedQrBitmap?.Dispose();
+            _cachedQrBitmap = null;
+            _cachedQrBmpPayload = null;
+            _albumBlurBitmap?.Dispose();
+            _albumBlurBitmap = null;
+            _albumBlurSource = null;
             ReleaseSurface();
         }
 
         public void Dispose()
         {
             _skiaGlass.Dispose();
+            _cachedQrBitmap?.Dispose();
+            _cachedQrBitmap = null;
+            _albumBlurBitmap?.Dispose();
+            _albumBlurBitmap = null;
+            _albumBlurSource = null;
             _shapePath.Dispose();
             _paintBrush.Dispose();
             _paintPen.Dispose();

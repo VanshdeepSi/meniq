@@ -553,10 +553,18 @@ namespace OpenPixel.UI
                     {
                         float tabDir = (state.ActivePanel != state.ShownPanel ? -1.0f : 1.0f) * state.TabSwitchDir;
                         float tabSlideX = s.ReduceMotion ? 0.0f : tabDir * 14.0f * (1.0f - panelAlpha);
-                        if (MathF.Abs(tabSlideX) > 0.05f) r.G.TranslateTransform(tabSlideX, 0.0f);
-                        r.Opacity = bodyAlpha;
-                        RenderActiveTabBody(r, state, left, top, width, height, theme, timeSec, onToggleDesktopWidget);
-                        if (MathF.Abs(tabSlideX) > 0.05f) r.G.TranslateTransform(-tabSlideX, 0.0f);
+                        var bodyClipState = r.G.Save();
+                        r.G.SetClip(new RectangleF(left + 2.0f, top + 40.0f, Math.Max(10.0f, width - 4.0f), Math.Max(10.0f, height - 42.0f)));
+                        try
+                        {
+                            if (MathF.Abs(tabSlideX) > 0.05f) r.G.TranslateTransform(tabSlideX, 0.0f);
+                            r.Opacity = bodyAlpha;
+                            RenderActiveTabBody(r, state, left, top, width, height, theme, timeSec, onToggleDesktopWidget);
+                        }
+                        finally
+                        {
+                            r.G.Restore(bodyClipState);
+                        }
                     }
                     r.Opacity = 1.0f;
                     r.G.Transform = prevMatrix;
@@ -1405,9 +1413,10 @@ namespace OpenPixel.UI
                 return;
             }
 
-            // 4. Live Volume-Reactive Mic Pill (Discord is bypassed at the closed notch)
-            bool showMicPill = (state.Sensors.MicActive && !WindowsSystemHooks.IsDiscordMicApp(state.Sensors.MicAppName)) ||
-                               (!state.GlobalMicMuted && !state.Discord.InVoice && state.MicPeakSmoothed > 0.025f);
+            // 4. Live Volume-Reactive Mic Pill (verified call only; Discord bypassed at closed notch)
+            bool showMicPill = s.ShowActiveCallIndicator &&
+                               state.Sensors.MicActive &&
+                               !WindowsSystemHooks.IsDiscordMicApp(state.Sensors.MicAppName);
             if (showMicPill)
             {
                 if (state.Sensors.MicCallStartMs <= 0) state.Sensors.MicCallStartMs = ConfigManager.GetTickMs();
@@ -1427,19 +1436,19 @@ namespace OpenPixel.UI
 
                 // Stacked elapsed timer + active app/purpose underneath
                 string elapsed = FormatTimeSec(Math.Max(0.0, (ConfigManager.GetTickMs() - state.Sensors.MicCallStartMs) / 1000.0));
-                string micApp = string.IsNullOrWhiteSpace(state.Sensors.MicAppName) ? "Voice call" : state.Sensors.MicAppName;
-                r.DrawTextStr(elapsed, new RectangleF(left + 40.0f, top + 3.0f, width - 118.0f, 19.0f), 12.6f, true, theme.TextPrimary, mono: true);
-                r.DrawTextStr(micApp, new RectangleF(left + 40.0f, top + 21.0f, width - 118.0f, 17.0f), 10.4f, false, theme.TextMuted);
+                string micApp = string.IsNullOrWhiteSpace(state.Sensors.MicAppName) ? "Active Call" : state.Sensors.MicAppName;
+                r.DrawTextStr(elapsed, new RectangleF(left + 40.0f, top + 3.0f, Math.Max(40.0f, width - 134.0f), 19.0f), 12.6f, true, theme.TextPrimary, mono: true);
+                r.DrawTextStr(micApp, new RectangleF(left + 40.0f, top + 21.0f, Math.Max(40.0f, width - 134.0f), 17.0f), 10.4f, false, theme.TextMuted);
 
                 // Right live voice-level pill / status
                 if (state.GlobalMicMuted)
                 {
-                    r.DrawTextStr("Muted", new RectangleF(left + width - 70.0f, top, 56.0f, height), 11.4f, true, micCol, hAlign: StringAlignment.Far);
+                    r.DrawTextStr("Muted", new RectangleF(left + width - 92.0f, top, 56.0f, height), 11.4f, true, micCol, hAlign: StringAlignment.Far);
                 }
                 else
                 {
                     // 4 mini audio-reactive level bars
-                    float bx = left + width - 38.0f;
+                    float bx = left + width - 64.0f;
                     float[] weights = { 0.55f, 1.0f, 0.80f, 0.45f };
                     for (int b = 0; b < 4; ++b)
                     {
@@ -1447,14 +1456,20 @@ namespace OpenPixel.UI
                         r.FillRoundedRect(new RectangleF(bx + b * 6.0f, cy - bh * 0.5f, 3.5f, bh), 1.8f, micCol);
                     }
                 }
-                r.AddHitRegion("pill-mic-mute", new RectangleF(left, top, width, height), () => WindowsSystemHooks.ToggleGlobalMicMute(state));
+                var dismissRect = new RectangleF(left + width - 30.0f, cy - 11.0f, 22.0f, 22.0f);
+                float dimHov = EaseHover(state, "pill-mic-dismiss", r.IsHovered(dismissRect, state.PointerDipX, state.PointerDipY));
+                r.FillCircle(dismissRect.X + 11.0f, dismissRect.Y + 11.0f, 9.0f, Color.FromArgb((int)(20 + 44 * dimHov), 255, 255, 255));
+                r.DrawLucideIcon("x", dismissRect.X + 11.0f, dismissRect.Y + 11.0f, 10.0f, Color.FromArgb((int)(160 + 80 * dimHov), 240, 240, 245), 1.8f);
+                r.AddHitRegion("pill-mic-mute", new RectangleF(left, top, Math.Max(10.0f, width - 34.0f), height), () => WindowsSystemHooks.ToggleGlobalMicMute(state));
+                r.AddHitRegion("pill-mic-dismiss", dismissRect, () => state.SnoozeActiveCall());
                 return;
             }
 
             // 4a. Active Mic / Call Pill (Discord bypassed, first 30s) or Active Focus Timer Pill
             // Rendered BEFORE the resting clock/media face so they never overlap each other!
             long micNowMs = ConfigManager.GetTickMs();
-            bool showActiveMicPill = state.Sensors.MicActive &&
+            bool showActiveMicPill = s.ShowActiveCallIndicator &&
+                                     state.Sensors.MicActive &&
                                      !WindowsSystemHooks.IsDiscordMicApp(state.Sensors.MicAppName) &&
                                      (state.Sensors.MicCallStartMs <= 0 || (micNowMs - state.Sensors.MicCallStartMs) < 30_000L);
             if (showActiveMicPill)
@@ -1733,7 +1748,7 @@ namespace OpenPixel.UI
 
             // Left optional live mic dot cleanly clear of the pill nav track
             float leftEdge = cardLeft + 12.0f;
-            bool showMicDot = state.Sensors.MicActive && (rightCursor - leftEdge) > 160.0f;
+            bool showMicDot = state.Settings.ShowActiveCallIndicator && state.Sensors.MicActive && (rightCursor - leftEdge) > 160.0f;
             if (showMicDot)
             {
                 Color micDotCol = state.GlobalMicMuted ? Color.FromArgb(255, 255, 69, 58) : Color.FromArgb(255, 255, 159, 10);
@@ -4289,17 +4304,18 @@ namespace OpenPixel.UI
                     float stripY = row2Y + 80.0f;
                     if (captures.Count > 0)
                     {
-                        r.DrawTextStr("Recent captures", new RectangleF(bodyLeft, stripY, 120.0f, 18.0f), 10.8f, true, theme.TextMuted);
+                        r.DrawTextStr("Recent captures", new RectangleF(bodyLeft, stripY, 108.0f, 20.0f), 10.4f, true, theme.TextMuted);
                         int maxCaps = Math.Min(3, captures.Count);
-                        float capTileW = (bodyW - 120.0f - (maxCaps - 1) * 6.0f) / maxCaps;
+                        float tilesX = bodyLeft + 112.0f;
+                        float capTileW = Math.Max(64.0f, (bodyLeft + bodyW - tilesX - (maxCaps - 1) * 6.0f) / maxCaps);
                         for (int ci = 0; ci < maxCaps; ++ci)
                         {
                             string path = captures[ci];
-                            var cRect = new RectangleF(bodyLeft + 116.0f + ci * (capTileW + 6.0f), stripY - 2.0f, capTileW, 24.0f);
+                            var cRect = new RectangleF(tilesX + ci * (capTileW + 6.0f), stripY - 2.0f, capTileW, 24.0f);
                             float cHov = EaseHover(state, $"l-shot-{ci}", r.IsHovered(cRect, state.PointerDipX, state.PointerDipY));
                             r.FillRoundedRect(cRect, 8.0f, Color.FromArgb((int)(22 + 20 * cHov), 255, 255, 255));
                             r.DrawLucideIcon("image", cRect.X + 12.0f, cRect.Y + 12.0f, 11.5f, theme.Accent);
-                            r.DrawTextStr(EndEllipsis(Path.GetFileName(path), 12), new RectangleF(cRect.X + 22.0f, cRect.Y, cRect.Width - 26.0f, 24.0f), 10.4f, false, theme.TextPrimary);
+                            r.DrawTextStr(Path.GetFileName(path), new RectangleF(cRect.X + 22.0f, cRect.Y, Math.Max(18.0f, cRect.Width - 28.0f), 24.0f), 10.0f, false, theme.TextPrimary);
                             string capPath = path;
                             r.AddHitRegion($"l-shot-{ci}", cRect, () =>
                             {

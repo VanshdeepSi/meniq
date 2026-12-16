@@ -109,6 +109,7 @@ namespace OpenPixel
         public static double AgentsMs;
         public static double WidgetsMs;
         private int _oneHzTickCounter;
+        private int _lastHeavyClockMin = -1;
         public static double RenderMs;
         public static int TelemetryTicks;
         public static int RenderCount;
@@ -343,13 +344,17 @@ namespace OpenPixel
                     if (!hiddenForFs) StartAnimTimer();
                     RenderIslandNow();
                 }
-                else if (runHeavy && !hiddenForFs &&
-                    ((_state.IsFullscreenGameActive && _state.Settings.GameOverlayMasterEnabled) ||
-                     _state.ToastActive || _state.IsRecordingScreen ||
-                     _state.ObsRecordingActive || (_state.Media.HasSession && _state.Media.IsPlaying) ||
-                     _state.Sensors.MicActive))
+                else if (runHeavy && !hiddenForFs)
                 {
-                    RenderIslandNow();
+                    int curMin = DateTime.Now.Minute;
+                    bool minuteChanged = curMin != _lastHeavyClockMin;
+                    if (minuteChanged) _lastHeavyClockMin = curMin;
+                    bool shouldRedrawFromTelemetry = !_animTimer.Enabled &&
+                        (minuteChanged ||
+                         (_state.IsFullscreenGameActive && _state.Settings.GameOverlayMasterEnabled) ||
+                         _state.ToastActive || _state.IsRecordingScreen ||
+                         _state.ObsRecordingActive || _state.Sensors.MicActive);
+                    if (shouldRedrawFromTelemetry) RenderIslandNow();
                 }
 
                 // Bulletproof top-edge hover wake: even if a browser/OS chrome momentarily ate
@@ -894,11 +899,15 @@ namespace OpenPixel
             _lastAnimTimestamp = nowTs;
             float nowSec = (float)Stopwatch.GetElapsedTime(AnimClockStart, nowTs).TotalSeconds;
 
-            float liveAudioPeak = (_state.Media.HasSession && _state.Media.IsPlaying)
+            float liveAudioPeak = (_state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted)
                 ? CoreAudioInterop.TryGetRenderPeakLevel()
                 : 0.0f;
-            float liveMicPeak = (_state.Settings.ShowVoiceWaveBar && !_state.GlobalMicMuted &&
-                                 !_state.Discord.InVoice && !WindowsSystemHooks.IsDiscordMicApp(_state.Sensors.MicAppName))
+            float liveMicPeak = (_state.Settings.ShowActiveCallIndicator &&
+                                 _state.Settings.ShowVoiceWaveBar &&
+                                 _state.Sensors.MicActive &&
+                                 !_state.GlobalMicMuted &&
+                                 !_state.Discord.InVoice &&
+                                 !WindowsSystemHooks.IsDiscordMicApp(_state.Sensors.MicAppName))
                 ? CoreAudioInterop.TryGetCapturePeakLevel()
                 : 0.0f;
 
@@ -935,10 +944,11 @@ namespace OpenPixel
                 _state.HoverBloomSpring.SetTarget(wantHoverBloom ? 100.0f : 0.0f, red);
                 moving |= _state.HoverBloomSpring.Step(dt, in SpringPresets.Bloom, speed, red);
 
-                // Fade outgoing tab cleanly, swap ShownPanel, and spring width/height in lockstep.
-                if (_state.ActivePanel != _state.ShownPanel && _state.PanelSpring.Value <= 24.0f)
+                // Fade outgoing tab cleanly to zero before swapping ShownPanel so previous content never flashes behind the next tab.
+                if (_state.ActivePanel != _state.ShownPanel && _state.PanelSpring.Value <= 6.0f)
                 {
                     _state.ShownPanel = _state.ActivePanel;
+                    _state.PanelSpring.Snap(0.0f);
                     IslandTabsRenderer.GetTargetCardSize(_state, _state.ShownPanel, out float targetW, out float targetH);
                     _state.CardWidthSpring.SetTarget(targetW, red);
                     _state.CardHeightSpring.SetTarget(targetH, red);
@@ -1090,40 +1100,58 @@ namespace OpenPixel
                     DiagLogger.OnNotchOpenSettled(_state);
             }
 
-            // Keep the loop alive while a timed toast is active (even under ReduceMotion / battery saver),
-            // while a theme cross-fades, an ambience is on screen, or the resting island is breathing.
+            // Two-tier pacing:
+            // Tier 1: Locked native monitor refresh rate (60-360Hz via DwmFlush) ONLY while interactive springs/blends move.
+            // Tier 2: Passive ambient cadence capped at ~28 FPS (36ms) for active unmuted media/mic/ambience,
+            //         1 FPS (1000ms) for passive clock/timer countdowns, and 0 FPS (stopped) when paused/muted/idle/hidden.
             bool waitingForToastExpiry = _state.ToastActive && !_state.ToastIsReminder;
+            bool playingUnmuted = _state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted;
+            bool liveCallWave = _state.Settings.ShowActiveCallIndicator && _state.Sensors.MicActive && !_state.GlobalMicMuted;
+            bool hasSecondsTicker = _state.IsRecordingScreen || _state.ObsRecordingActive ||
+                                    _state.FocusTimerRunning || _state.PowerTimerRemainingSec > 0 ||
+                                    (_state.IslandOpen && _state.ShownPanel == PanelId.Memory);
+            bool needsPassiveAmbient = !_state.IsFullscreenGameActive &&
+                                       !_state.IslandHidden && Visible &&
+                                       !_state.Settings.ReduceMotion &&
+                                       !PowerAndDisplayProfile.IsBatterySaverActiveForEffects(_state) &&
+                                       (playingUnmuted || liveCallWave || AmbienceShouldAnimate());
+            bool keepClockAlive = _state.IslandOpen || waitingForToastExpiry || hasSecondsTicker ||
+                                  (_state.Settings.ShowIdleClock && !_state.IslandHidden && Visible && !_state.IsFullscreenGameActive);
+
             if (!moving && !_state.IslandOpen && !_state.IsThemeBlending && !waitingForToastExpiry &&
-                !AmbienceShouldAnimate() && !IdleFramesShouldRun())
+                !needsPassiveAmbient && !hasSecondsTicker)
+            {
+                StopAnimTimer();
+            }
+            else if (!moving && !_state.IsThemeBlending && !needsPassiveAmbient && !keepClockAlive)
             {
                 StopAnimTimer();
             }
             else
             {
                 if (!_animTimer.Enabled) StartAnimTimer();
-                // Adaptive frame pacing for maximum snappiness with low CPU/GPU usage:
-                // - 120fps (8ms) while springs/hovers/themes are actively moving
-                // - ~45fps (22ms) while open with live visualizers/media/toast/terminal
-                // - 15fps (66ms) when open & completely settled (cuts idle open CPU by ~75%)
-                // - 20fps (50ms) for resting idle breathing, 12fps (80ms) for reduced-motion toast expiry
-                bool needsLiveMotion = _state.Media.IsPlaying
-                                    || _state.Sensors.MicActive
-                                    || _state.ToastActive
-                                    || _state.ActivePanel == PanelId.Terminal
-                                    || AmbienceShouldAnimate();
                 bool needsHighHz = (moving || _state.IsThemeBlending) && !_state.IsFullscreenGameActive && !_state.Settings.ReduceMotion;
                 if (needsHighHz) EnsureVsyncPacer().Wake(_islandHwnd);
                 else _notchPacer?.Sleep();
 
-                // When VSync DwmFlush() pacer is active, let PostMessage(WM_APP_TICK_ANIM) drive frames exclusively;
-                // keep _animTimer as a lightweight 45ms safety watchdog during VSync bursts.
-                int wantedInterval = needsHighHz
-                    ? 45
-                    : (_state.IslandOpen
-                        ? (needsLiveMotion ? 22 : 66)
-                        : ((_state.ToastActive || _state.IsFullscreenGameActive) ? 22 : 50));
-                if (waitingForToastExpiry && !moving && (_state.Settings.ReduceMotion || _state.Settings.PauseEffectsOnBattery))
-                    wantedInterval = 80;
+                int wantedInterval;
+                if (needsHighHz)
+                {
+                    wantedInterval = 45;
+                }
+                else if (needsPassiveAmbient)
+                {
+                    wantedInterval = 36; // ~27.8 FPS passive ambient cadence (zero DwmFlush / timeBeginPeriod)
+                }
+                else if (waitingForToastExpiry)
+                {
+                    long remMs = Math.Max(40L, _state.ToastExpireMs - ConfigManager.GetTickMs() + 20L);
+                    wantedInterval = (int)Math.Clamp(remMs, 40L, 1000L);
+                }
+                else
+                {
+                    wantedInterval = 1000; // 1 FPS clock/timer cadence (< 0.05% CPU)
+                }
                 if (_animTimer.Interval != wantedInterval) _animTimer.Interval = wantedInterval;
             }
         }
@@ -1177,33 +1205,29 @@ namespace OpenPixel
             if (s.ReduceMotion || _state.IslandHidden || !Visible) return false;
             if (PowerAndDisplayProfile.IsBatterySaverActiveForEffects(_state)) return false;
             if (_state.IslandOpen || _state.PointerInsideIsland || _state.ToastActive) return true;
-            // Never run the 120Hz frame loop during fullscreen games (prevents DWM stutter & FPS drops).
             if (_state.IsFullscreenGameActive) return false;
-            if (_state.Sensors.MicActive) return true;
+            if (s.ShowActiveCallIndicator && _state.Sensors.MicActive && !_state.GlobalMicMuted) return true;
             if (_state.IsRecordingScreen || _state.ObsRecordingActive) return true;
-            if (_state.Media.HasSession && _state.Media.IsPlaying) return true;
+            if (_state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted) return true;
             if (_state.Media.LyricsFetching || _state.WebDrawerVisible) return true;
             return _state.IsThemeBlending;
         }
 
-        // Soft themes (Rosé, Lavender, Peach, Sakura) animate particles even when
-        // the island is resting, so they need continuous frames to look smooth.
+        // Soft themes (Rosé, Lavender, Peach, Sakura) animate particles only when opened/hovered.
         private bool AmbienceShouldAnimate()
         {
             var s = _state.Settings;
             if (s.ReduceMotion || _state.IslandHidden || !Visible) return false;
             if (_state.IsFullscreenGameActive && !_state.IslandOpen) return false;
             if (PowerAndDisplayProfile.IsBatterySaverActiveForEffects(_state)) return false;
-            // Theme particle ambience only runs while the island is actually being
-            // looked at. Keeping it alive behind a static desktop was the reason a
-            // settled island still burned a full core's worth of frames.
             bool ambience = ThemeSpec.HasAmbience(s.Theme) ||
                             (_state.IsThemeBlending &&
                              (ThemeSpec.HasAmbience(_state.ThemeBlendFrom) || ThemeSpec.HasAmbience(_state.ThemeBlendTo)));
-            if (ambience) return _state.IslandOpen || _state.PointerInsideIsland;
+            if (ambience && (_state.IslandOpen || _state.PointerInsideIsland)) return true;
 
-            if (_state.Media.HasSession && _state.Media.IsPlaying) return true;
-            if (_state.IsRecordingScreen || _state.ObsRecordingActive || _state.Sensors.MicActive) return true;
+            if (_state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted) return true;
+            if (_state.IsRecordingScreen || _state.ObsRecordingActive) return true;
+            if (s.ShowActiveCallIndicator && _state.Sensors.MicActive && !_state.GlobalMicMuted) return true;
             if (_state.Media.LyricsFetching || _state.WebDrawerVisible) return true;
             return false;
         }
@@ -1944,11 +1968,27 @@ namespace OpenPixel
                         }
                     }
                 }
+                // Right-click on active closed call pill snoozes the indicator immediately
+                if (!_state.IslandOpen && _state.Sensors.MicActive &&
+                    !WindowsSystemHooks.IsDiscordMicApp(_state.Sensors.MicAppName))
+                {
+                    _state.SnoozeActiveCall();
+                    StartAnimTimer();
+                    RenderIslandNow();
+                    return;
+                }
                 // Right-click inside the notch does not open Settings
                 return;
             }
             if (!_state.IslandOpen && !_state.ToastIsReminder)
             {
+                if (string.Equals(_renderer.HoverId(e.X, e.Y), "pill-mic-dismiss", StringComparison.Ordinal))
+                {
+                    _renderer.DispatchClick(e.X, e.Y);
+                    StartAnimTimer();
+                    RenderIslandNow();
+                    return;
+                }
                 OpenIslandNow();
             }
             else

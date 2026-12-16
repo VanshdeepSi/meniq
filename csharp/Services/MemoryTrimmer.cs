@@ -48,5 +48,19 @@ namespace OpenPixel.Services
                 }
             });
         }
+
+        public static void RequestDelayedOptimizedTrim(int delayMs = 500)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(Math.Clamp(delayMs, 100, 5000)).ConfigureAwait(false);
+                    GC.Collect(2, GCCollectionMode.Optimized, false);
+                    SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+                }
+                catch { }
+            });
+        }
     }
 }

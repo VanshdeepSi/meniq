@@ -3885,38 +3885,50 @@ namespace OpenPixel.Services
                 // Real battery status (GetSystemPowerStatus + CallNtPowerInformation)
                 RefreshBatteryStateLocked(state, nowMs, allowToast: true);
 
-                // Live mic detection: trust real CoreAudio active capture sessions (WASAPI AudioSessionStateActive).
-                // Electron/Chromium apps (e.g. Antigravity voice-to-text) often leave CapabilityAccessManager's
-                // LastUsedTimeStop == 0 in the registry after dictation ends; only use the registry fallback
-                // when live capture audio (micPeak) is actually present so the timer clears promptly once done!
-                string coreCaptureApp = CoreAudioInterop.TryGetActiveCaptureAppName(state);
-                string regMicApp = FormatFriendlyAppName(micApp);
-                string resolvedMicApp = !string.IsNullOrEmpty(coreCaptureApp) ? coreCaptureApp : regMicApp;
-                bool discordBypassed = IsDiscordMicApp(coreCaptureApp) || IsDiscordMicApp(micApp) || IsDiscordMicApp(resolvedMicApp);
-                bool hasLiveAudio = !state.GlobalMicMuted && !state.Discord.InVoice && micPeak > 0.022f;
-                bool liveMicNow = !discordBypassed &&
-                                  (!string.IsNullOrEmpty(coreCaptureApp) || hasLiveAudio);
-                if (liveMicNow)
+                // Active Call Detection: STRICT multi-signal verification (zero false positives).
+                // Requires ShowActiveCallIndicator == true AND an active CoreAudio capture session
+                // belonging to a recognized communication app (or a browser with an active capture session
+                // AND an active call platform title). Screen recorders (NVIDIA/OBS/ShareX/GameBar/Audacity),
+                // idle tabs, and ambient room mic peaks never trigger a call indicator.
+                if (state.Settings.ShowActiveCallIndicator &&
+                    CoreAudioInterop.TryGetActiveCallSession(state, out int callPid, out string callExe, out string callFriendly))
                 {
-                    _lastMicActiveMs = nowMs;
-                    if (!string.IsNullOrEmpty(resolvedMicApp)) _lastMicAppName = resolvedMicApp;
-
-                    if (state.Sensors.MicCallStartMs <= 0) state.Sensors.MicCallStartMs = nowMs;
-                    state.Sensors.MicActive = true;
-                    state.Sensors.MicAppName = !string.IsNullOrEmpty(_lastMicAppName) ? _lastMicAppName : "Microphone";
-                }
-                else if (!discordBypassed && _lastMicActiveMs > 0 && (nowMs - _lastMicActiveMs) < 1800 && !IsDiscordMicApp(_lastMicAppName))
-                {
-                    // Short 1.8s grace hold after talking/recording stops, then clear cleanly
-                    state.Sensors.MicActive = true;
-                    if (state.Sensors.MicCallStartMs <= 0) state.Sensors.MicCallStartMs = _lastMicActiveMs;
-                    if (!string.IsNullOrEmpty(_lastMicAppName)) state.Sensors.MicAppName = _lastMicAppName;
+                    bool snoozed;
+                    lock (state.SyncRoot)
+                    {
+                        snoozed = (callPid > 0 && state.DismissedCallPids.Contains(callPid)) ||
+                                  (!string.IsNullOrEmpty(callExe) && state.DismissedCallApps.Contains(callExe)) ||
+                                  (!string.IsNullOrEmpty(callFriendly) && state.DismissedCallApps.Contains(callFriendly));
+                    }
+                    bool discordBypassed = IsDiscordMicApp(callExe) || IsDiscordMicApp(callFriendly);
+                    if (!snoozed && !discordBypassed)
+                    {
+                        _lastMicActiveMs = nowMs;
+                        _lastMicAppName = !string.IsNullOrEmpty(callFriendly) ? callFriendly : "Active Call";
+                        if (state.Sensors.MicCallStartMs <= 0) state.Sensors.MicCallStartMs = nowMs;
+                        state.Sensors.MicActive = true;
+                        state.Sensors.MicAppName = _lastMicAppName;
+                        state.Sensors.MicExe = callExe ?? "";
+                        state.Sensors.MicPid = callPid;
+                    }
+                    else
+                    {
+                        state.Sensors.MicActive = false;
+                        state.Sensors.MicCallStartMs = 0;
+                        state.Sensors.MicAppName = "";
+                        state.Sensors.MicExe = "";
+                        state.Sensors.MicPid = 0;
+                        _lastMicAppName = "";
+                        _lastMicActiveMs = 0;
+                    }
                 }
                 else
                 {
                     state.Sensors.MicActive = false;
                     state.Sensors.MicCallStartMs = 0;
                     state.Sensors.MicAppName = "";
+                    state.Sensors.MicExe = "";
+                    state.Sensors.MicPid = 0;
                     _lastMicAppName = "";
                     _lastMicActiveMs = 0;
                 }
@@ -3927,17 +3939,16 @@ namespace OpenPixel.Services
                 state.Sensors.ScreenActive = !string.IsNullOrEmpty(scrApp);
                 state.Sensors.ScreenAppName = scrApp;
 
-                // Muted-mic speaking alert (never triggered by svchost/system services)
+                // Muted-mic speaking alert (only when a verified call is active)
                 bool micJustStarted = state.Sensors.MicActive && !_wasMicActiveLastTick;
                 _wasMicActiveLastTick = state.Sensors.MicActive;
                 if (state.GlobalMicMuted && state.Sensors.MicActive && state.Settings.ShowGlobalMuteNotice &&
-                    !IsSystemServiceApp(micApp) &&
                     (micJustStarted || (micPeak > 0.04f && (nowMs - _lastMutedMicNoticeMs) > 12000)))
                 {
                     _lastMutedMicNoticeMs = nowMs;
                     state.ToastPopupType = TopPopupType.MicMute;
                     state.ToastTitle = "mic muted";
-                    state.ToastSubtitle = $"{micApp} · Ctrl+Alt+M";
+                    state.ToastSubtitle = $"{(string.IsNullOrWhiteSpace(state.Sensors.MicAppName) ? "Call" : state.Sensors.MicAppName)} · Ctrl+Alt+M";
                     state.ToastAccent = Color.FromArgb(255, 255, 69, 58);
                     state.ToastIsReminder = false;
                     state.ToastActive = true;
@@ -3973,20 +3984,22 @@ namespace OpenPixel.Services
             }
         }
 
-        private static bool IsSystemServiceApp(string appOrPath)
+        internal static bool IsNonCallRecorderOrSystemApp(string appOrPath)
         {
             if (string.IsNullOrWhiteSpace(appOrPath)) return true;
             string name = Path.GetFileName(appOrPath);
-            if (name.Equals("meniq.exe", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("AuraDesk.exe", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("OpenPixel.exe", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("OpenPixelUltimate.exe", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("audiodg.exe", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("System", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("SearchHost.exe", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("RuntimeBroker.exe", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("backgroundTaskHost.exe", StringComparison.OrdinalIgnoreCase))
+            string stem = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                ? name.Substring(0, name.Length - 4)
+                : name;
+            string low = stem.ToLowerInvariant();
+            if (low == "meniq" || low == "auradesk" || low == "openpixel" || low == "openpixelultimate" ||
+                low == "svchost" || low == "audiodg" || low == "system" || low == "searchhost" ||
+                low == "runtimebroker" || low == "backgroundtaskhost" || low == "voiceaccess" ||
+                low == "nvcontainer" || low == "nvidia share" || low == "nvidia overlay" ||
+                low == "nvidiasession" || low.Contains("nvidia") ||
+                low == "obs64" || low == "obs32" || low == "sharex" ||
+                low == "xboxgamebar" || low == "gamebar" || low == "audacity" ||
+                low == "voicerecorder" || low == "soundrecorder")
             {
                 return true;
             }
@@ -3995,6 +4008,82 @@ namespace OpenPixel.Services
             {
                 return true;
             }
+            return false;
+        }
+
+        private static bool IsSystemServiceApp(string appOrPath) => IsNonCallRecorderOrSystemApp(appOrPath);
+
+        internal static bool IsBrowserProcessName(string procStem)
+        {
+            if (string.IsNullOrWhiteSpace(procStem)) return false;
+            string low = procStem.Trim().ToLowerInvariant();
+            if (low.EndsWith(".exe", StringComparison.Ordinal)) low = low.Substring(0, low.Length - 4);
+            return low == "chrome" || low == "msedge" || low == "firefox" || low == "brave" || low == "opera" || low == "vivaldi" || low == "arc";
+        }
+
+        internal static bool IsRecognizedNativeCallApp(string procStem)
+        {
+            if (string.IsNullOrWhiteSpace(procStem)) return false;
+            string low = procStem.Trim().ToLowerInvariant();
+            if (low.EndsWith(".exe", StringComparison.Ordinal)) low = low.Substring(0, low.Length - 4);
+            return low == "discord" || low == "discordptb" || low == "discordcanary" ||
+                   low == "ms-teams" || low == "teams" ||
+                   low == "zoom" || low == "whatsapp" || low == "whatsapp.root" ||
+                   low == "telegram" || low == "slack" || low == "skype" ||
+                   low == "webex" || low == "ciscocollabhost" || low == "signal";
+        }
+
+        internal static bool TryDetectVerifiedBrowserCall(string procName, int pid, out string friendlyCallApp)
+        {
+            friendlyCallApp = "";
+            try
+            {
+                string title = "";
+                if (pid > 0)
+                {
+                    try
+                    {
+                        using var p = Process.GetProcessById(pid);
+                        if (!string.IsNullOrWhiteSpace(p.MainWindowTitle)) title = p.MainWindowTitle;
+                    }
+                    catch { }
+                }
+                if (string.IsNullOrWhiteSpace(title))
+                {
+                    var procs = Process.GetProcessesByName(procName);
+                    foreach (var p in procs)
+                    {
+                        try
+                        {
+                            if (string.IsNullOrWhiteSpace(title) && !string.IsNullOrWhiteSpace(p.MainWindowTitle))
+                                title = p.MainWindowTitle;
+                        }
+                        catch { }
+                        finally { p.Dispose(); }
+                    }
+                }
+                if (string.IsNullOrWhiteSpace(title)) return false;
+                string tl = title.ToLowerInvariant();
+                // Require an actual call platform window/tab title — NEVER match bare "video call" or "call"
+                // substrings which cause false positives on idle tabs, docs, or YouTube videos.
+                if (tl.Contains("meet.google.com") || tl.Contains("google meet") || tl.StartsWith("meet -", StringComparison.Ordinal))
+                { friendlyCallApp = "Google Meet"; return true; }
+                if (tl.Contains("zoom meeting") || tl.Contains("zoom workplace"))
+                { friendlyCallApp = "Zoom"; return true; }
+                if (tl.Contains("microsoft teams"))
+                { friendlyCallApp = "Teams"; return true; }
+                if (tl.Contains("discord |"))
+                { friendlyCallApp = "Discord"; return true; }
+                if (tl.Contains("whatsapp"))
+                { friendlyCallApp = "WhatsApp"; return true; }
+                if (tl.Contains("slack |"))
+                { friendlyCallApp = "Slack"; return true; }
+                if (tl.Contains("messenger") && tl.Contains("call"))
+                { friendlyCallApp = "Messenger"; return true; }
+                if (tl.Contains("facetime"))
+                { friendlyCallApp = "FaceTime"; return true; }
+            }
+            catch { }
             return false;
         }
 
@@ -7352,12 +7441,15 @@ namespace OpenPixel.Services
             catch { return false; }
         }
 
-        public static string TryGetActiveCaptureAppName(GlobalAppState state)
+        public static bool TryGetActiveCallSession(GlobalAppState state, out int callPid, out string callExe, out string friendlyName)
         {
+            callPid = 0;
+            callExe = "";
+            friendlyName = "";
             try
             {
                 var enumerator = GetOrCreateEnumerator();
-                if (enumerator == null) return "";
+                if (enumerator == null) return false;
                 int[] roles = { 2, 1, 0 }; // eCommunications, eMultimedia, eConsole
                 foreach (int role in roles)
                 {
@@ -7380,7 +7472,7 @@ namespace OpenPixel.Services
                                     if (sEnum.GetSession(i, out IAudioSessionControl2 ctrl) != 0 || ctrl == null) continue;
                                     try
                                     {
-                                        if (ctrl.GetState(out int st) != 0 || st != 1 /* Active */) continue;
+                                        if (ctrl.GetState(out int st) != 0 || st != 1 /* AudioSessionStateActive */) continue;
                                         if (ctrl.GetProcessId(out uint pid) != 0 || pid == 0) continue;
                                         if (pid == (uint)Environment.ProcessId) continue;
                                         try
@@ -7390,7 +7482,22 @@ namespace OpenPixel.Services
                                             if (string.IsNullOrWhiteSpace(pName)) continue;
                                             string exe = pName + ".exe";
                                             if (WindowsSystemHooks.IsSensorAppIgnored(state, exe)) continue;
-                                            return WindowsSystemHooks.FormatFriendlyAppName(pName, (int)pid);
+
+                                            if (WindowsSystemHooks.IsRecognizedNativeCallApp(pName))
+                                            {
+                                                callPid = (int)pid;
+                                                callExe = exe;
+                                                friendlyName = WindowsSystemHooks.FormatFriendlyAppName(pName, (int)pid);
+                                                return true;
+                                            }
+                                            if (WindowsSystemHooks.IsBrowserProcessName(pName) &&
+                                                WindowsSystemHooks.TryDetectVerifiedBrowserCall(pName, (int)pid, out string browserCall))
+                                            {
+                                                callPid = (int)pid;
+                                                callExe = exe;
+                                                friendlyName = browserCall;
+                                                return true;
+                                            }
                                         }
                                         catch { }
                                     }
@@ -7405,8 +7512,11 @@ namespace OpenPixel.Services
                 }
             }
             catch { }
-            return "";
+            return false;
         }
+
+        public static string TryGetActiveCaptureAppName(GlobalAppState state)
+            => TryGetActiveCallSession(state, out _, out _, out string friendly) ? friendly : "";
 
         public static List<AppAudioSession> GetRenderAppAudioSessions()
         {
