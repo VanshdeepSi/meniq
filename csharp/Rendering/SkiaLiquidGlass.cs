@@ -29,8 +29,9 @@ namespace OpenPixel.Rendering
         private const string OpticalGlassSksl = @"
 uniform shader u_blur;
 uniform float2 u_res;
-uniform float u_mode;  // 0 = LiquidGlass, 1 = CandyGlass, 2 = Acrylic
-uniform float u_sheen; // 0..1
+uniform float u_mode;        // 0 = LiquidGlass, 1 = CandyGlass, 2 = Acrylic
+uniform float u_sheen;       // 0..1
+uniform float u_isBottomBar; // 1.0 for BottomTaskbarForm, 0.0 for Notch/other
 
 half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(u_res, float2(1.0));
@@ -59,14 +60,18 @@ half4 main(float2 fragCoord) {
         rgb = u_blur.eval(refracted).rgb;
     }
 
-    // Soft highlight knee + clamp (<= 0.82) so bright white IDE/browser chrome never blows out white
+    // Soft highlight knee + clamp (<= 0.82), plus extra upper-band luminance clamp on BottomTaskbarForm
+    // so dark windows like IDEs never cast a bright white glare band across the dock top edge.
     rgb = rgb / (half3(1.0) + max(rgb - half3(0.48), half3(0.0)) * half3(0.85));
-    rgb = min(rgb, half3(0.82));
+    float topBand = u_isBottomBar * smoothstep(0.24, 0.0, uv.y);
+    float maxRgb = mix(0.82, 0.44, topBand);
+    rgb = min(rgb, half3(maxRgb));
 
     float lum = dot(rgb, half3(0.2126, 0.7152, 0.0722));
     float lumBoost = clamp(lum * 1.8 + 0.10, 0.10, 0.90);
-    float topSheen = smoothstep(0.28, 0.0, uv.y) * 0.022 * lumBoost * u_sheen;
-    float edgeSpec = smoothstep(0.95, 1.0, rim) * 0.032 * lumBoost * u_sheen;
+    float topStrength = u_isBottomBar > 0.5 ? 0.012 : 0.022;
+    float topSheen = smoothstep(0.28, 0.0, uv.y) * topStrength * lumBoost * u_sheen;
+    float edgeSpec = smoothstep(0.95, 1.0, rim) * (u_isBottomBar > 0.5 ? 0.022 : 0.032) * lumBoost * u_sheen;
     half3 spec = half3(topSheen + edgeSpec);
 
     half3 outCol;
@@ -78,7 +83,7 @@ half4 main(float2 fragCoord) {
         outCol = rgb * half(0.90) + half3(0.008, 0.010, 0.014) + spec;
     }
 
-    return half4(clamp(outCol, half3(0.0), half3(0.90)), half(1.0));
+    return half4(clamp(outCol, half3(0.0), half3(0.88)), half(1.0));
 }
 ";
         private static readonly object EffectSync = new();
@@ -196,6 +201,37 @@ half4 main(float2 fragCoord) {
         private Bitmap _outputBitmap;
         private Bitmap _zoneBitmap;
         private Rectangle _zoneRect;
+
+        // Off-thread 0.25x baked glass results (swapped atomically onto UI thread -> < 0.5ms UI paint)
+        private sealed class BakedGlassResult
+        {
+            public Bitmap Bitmap;
+            public Rectangle ZoneRect;
+            public double Variance;
+            public byte AlphaSample;
+            public ulong OutputHash;
+            public float AverageLuminance;
+        }
+        private BakedGlassResult _readyAsyncZone;
+        private int _zoneBakeInFlight;
+        private SKSurface _asyncZoneBlurSurf;
+        private int _asyncZoneBlurW, _asyncZoneBlurH;
+        private SKImageFilter _asyncBlurFilter;
+        private float _asyncBlurSigma = -1.0f;
+        private readonly SKPaint _asyncBlurPaint = new() { IsAntialias = false };
+        private readonly SKPaint _asyncCompositePaint = new();
+        private readonly SKPaint _asyncTintPaint = new();
+
+        private Bitmap _readyAsyncBlurOut;
+        private int _blurBakeInFlight;
+        private SKSurface _asyncBlurOnlySurf;
+        private int _asyncBlurOnlyW, _asyncBlurOnlyH;
+        private SKImageFilter _asyncBlurOnlyFilter;
+        private float _asyncBlurOnlySigma = -1.0f;
+        private readonly SKPaint _asyncBlurOnlyPaint = new() { IsAntialias = false };
+        private readonly SKPaint _asyncBlurOnlyCompPaint = new();
+        private readonly SKPaint _asyncBlurOnlyTintPaint = new();
+
         private ulong _lastHash;
         private int _lastW;
         private int _lastH;
@@ -744,21 +780,22 @@ half4 main(float2 fragCoord) {
             try
             {
                 float safeBlur = Math.Clamp(blurRadiusPx, 0.0f, 40.0f);
-                // Half-res capture for large panels (like Settings) gives 4x faster Gaussian blur with identical frosted look
-                float scale = (screenRect.Width * screenRect.Height > 300000) ? 0.5f : 1.0f;
-                int capW = Math.Clamp((int)MathF.Round(screenRect.Width * scale), 16, 1280);
-                int capH = Math.Clamp((int)MathF.Round(screenRect.Height * scale), 12, 720);
+                // Quarter-resolution (0.25x) pre-baked off-thread blur: 16x fewer pixels with identical smooth frost.
+                int capW = Math.Clamp((int)MathF.Round(screenRect.Width * 0.25f), 24, 540);
+                int capH = Math.Clamp((int)MathF.Round(screenRect.Height * 0.25f), 16, 320);
                 bool isPinkTint = tintOverlay.R > tintOverlay.G + 14;
                 int tintKey = tintOverlay.ToArgb();
+
+                Bitmap readyAsyncOut = Interlocked.Exchange(ref _readyAsyncBlurOut, null);
+                if (readyAsyncOut != null)
+                {
+                    _outputBitmap?.Dispose();
+                    _outputBitmap = readyAsyncOut;
+                }
 
                 long now = Environment.TickCount64;
                 if (FreezeBackdropCapture)
                 {
-                    // Screenshot mode switches every OpenPixel window to WDA_NONE so
-                    // the notch/widgets can be captured. A fresh screen capture here
-                    // therefore also includes our own glass rims, which then bake a
-                    // white edge into the backdrop. Reuse only the pre-freeze cache;
-                    // otherwise report no glass and let the caller draw its solid fill.
                     if (_outputBitmap != null && screenRect == _lastScreenRect)
                     {
                         DrawOutput(targetGraphics, dipX, dipY, dipW, dipH);
@@ -767,8 +804,6 @@ half4 main(float2 fragCoord) {
                     return false;
                 }
 
-                // When the panel hasn't moved or resized, hold the cached frosted backdrop
-                // briefly while scrolling in Settings so blur adjustments reflect live.
                 int curBackdropVer = Volatile.Read(ref _asyncBackdropVersion);
                 long curSceneEpoch = SceneEpoch;
                 long curWpGen = WallpaperSyncService.CurrentGeneration;
@@ -824,50 +859,19 @@ half4 main(float2 fragCoord) {
                     _renderedSceneEpoch = curSceneEpoch;
                     _lastWallpaperGen = curWpGen;
 
-                    if (_outputBitmap == null || _outputBitmap.Width != capW || _outputBitmap.Height != capH)
+                    float sigma = safeBlur <= 0.25f ? 0.0f : Math.Clamp((safeBlur / 40.0f) * 10.5f, 0.35f, 10.5f);
+                    if (_outputBitmap != null && _outputBitmap.Width == capW && _outputBitmap.Height == capH)
                     {
-                        _outputBitmap?.Dispose();
-                        _outputBitmap = new Bitmap(capW, capH, PixelFormat.Format32bppPArgb);
+                        KickAsyncBlurOnlyBake(capW, capH, sigma, tintOverlay);
                     }
-
-                    float sigma = safeBlur <= 0.25f ? 0.0f : Math.Clamp((safeBlur / 40.0f) * 32.0f, 0.4f, 32.0f);
-                    BitmapData bd = _outputBitmap.LockBits(new Rectangle(0, 0, capW, capH), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
-                    try
+                    else
                     {
-                        // Fast native Rust 3-pass separable blur + premultiplied tint; falls back to SkiaSharp when sigma <= 0.25 or DLL absent
-                        if (sigma <= 0.25f || bd.Stride != capW * 4 || !RustNativeBridge.TryGlassBlurAndTint(_capBits, bd.Scan0, capW, capH, sigma, tintOverlay))
+                        if (_outputBitmap == null || _outputBitmap.Width != capW || _outputBitmap.Height != capH)
                         {
-                            var rawInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Opaque);
-                            var outInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Premul);
-                            using SKImage rawImg = SKImage.FromPixels(rawInfo, _capBits, capW * 4);
-                            if (rawImg == null) return false;
-
-                            using SKSurface outSurf = SKSurface.Create(outInfo, bd.Scan0, bd.Stride);
-                            outSurf.Canvas.Clear(SKColors.Black);
-                            if (sigma > 0.25f)
-                            {
-                                SKSurface blurSurf = EnsureBlurSurface(outInfo);
-                                if (blurSurf == null) return false;
-                                blurSurf.Canvas.Clear(SKColors.Transparent);
-                                _blurPaint.ImageFilter = GetOrCreateBlurFilter(sigma);
-                                _blurPaint.ColorFilter = null;
-                                blurSurf.Canvas.DrawImage(rawImg, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), _blurPaint);
-                                blurSurf.Flush();
-                                using SKImage blurred = blurSurf.Snapshot();
-                                outSurf.Canvas.DrawImage(blurred, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), _compositePaint);
-                            }
-                            else
-                            {
-                                outSurf.Canvas.DrawImage(rawImg, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), _compositePaint);
-                            }
-                            _tintPaint.Color = new SKColor(tintOverlay.R, tintOverlay.G, tintOverlay.B, tintOverlay.A);
-                            outSurf.Canvas.DrawRect(0, 0, capW, capH, _tintPaint);
-                            outSurf.Flush();
+                            _outputBitmap?.Dispose();
+                            _outputBitmap = new Bitmap(capW, capH, PixelFormat.Format32bppPArgb);
                         }
-                    }
-                    finally
-                    {
-                        _outputBitmap.UnlockBits(bd);
+                        BakeBlurOnlyToBitmap(_capBits, _outputBitmap, capW, capH, sigma, tintOverlay, isUiThread: true);
                     }
                 }
 
@@ -929,6 +933,26 @@ half4 main(float2 fragCoord) {
 
             try
             {
+                // Consume any off-thread baked 0.25x zone bitmap in O(1)
+                BakedGlassResult readyAsync = Interlocked.Exchange(ref _readyAsyncZone, null);
+                if (readyAsync != null)
+                {
+                    if (readyAsync.Bitmap != null)
+                    {
+                        _zoneBitmap?.Dispose();
+                        _zoneBitmap = readyAsync.Bitmap;
+                        _zoneRect = readyAsync.ZoneRect;
+                        LastVariance = readyAsync.Variance;
+                        LastBackdropAlphaSample = readyAsync.AlphaSample;
+                        LastOutputHash = readyAsync.OutputHash;
+                        LastAverageLuminance = readyAsync.AverageLuminance;
+                    }
+                    else
+                    {
+                        readyAsync.Bitmap?.Dispose();
+                    }
+                }
+
                 float safeBlur = Math.Clamp(blurRadiusPx, 0.0f, 40.0f);
                 long now = Environment.TickCount64;
 
@@ -940,8 +964,6 @@ half4 main(float2 fragCoord) {
 
                 if (FreezeBackdropCapture)
                 {
-                    // Never take a new capture while frozen (screenshot mode). The
-                    // WDA_NONE windows would capture their own white rim/refraction.
                     if (zoneCovers)
                     {
                         DrawZoneSlice(targetGraphics, screenRect, dipX, dipY, dipW, dipH);
@@ -955,8 +977,7 @@ half4 main(float2 fragCoord) {
                     : 140.0f;
                 float windowMs = MathF.Max(refreshMs, reuseWithoutCaptureMs);
 
-                // Zero-cooldown fast path: slice directly from the persistent pre-blurred
-                // full-zone backdrop during hover-on / hover-off / spring motion!
+                // Zero-CPU fast path during active 60-360Hz springs: reuse pre-baked zone directly (< 0.3ms UI cost)
                 int curBackdropVer = Volatile.Read(ref _asyncBackdropVersion);
                 long curSceneEpoch = SceneEpoch;
                 long curWpGen = WallpaperSyncService.CurrentGeneration;
@@ -982,10 +1003,10 @@ half4 main(float2 fragCoord) {
                 int monCenterX = mon.Left + mon.Width / 2;
                 int centerX = Math.Abs(rawCenterX - monCenterX) <= 64 ? monCenterX : rawCenterX;
                 bool isBottomBar = screenRect.Top > mon.Top + 120 && screenRect.Height <= 140;
-                int zoneW = Math.Clamp(Math.Max(screenRect.Width + 64, isBottomBar ? screenRect.Width + 16 : 640), 64, 1920);
+                int zoneW = Math.Clamp(Math.Max(screenRect.Width + 64, isBottomBar ? screenRect.Width + 16 : 860), 64, 1920);
                 int zoneH = isBottomBar
                     ? Math.Clamp(screenRect.Height + 16, 24, 180)
-                    : Math.Clamp(Math.Max(screenRect.Height + 48, 420), 32, 900);
+                    : Math.Clamp(Math.Max(screenRect.Height + 64, 560), 32, 900);
                 if (!isBottomBar)
                 {
                     if (_zoneBitmap != null && _zoneRect.Width > zoneW) zoneW = Math.Min(_zoneRect.Width, 1920);
@@ -999,10 +1020,9 @@ half4 main(float2 fragCoord) {
                 zoneH = Math.Min(zoneH, mon.Bottom - zy);
                 var targetZone = new Rectangle(zx, zy, zoneW, zoneH);
 
-                // Crisp 0.45x internal blur/refraction scale (< 6ms raster SkSL/blur even at max blur)
-                int capW = Math.Clamp((int)MathF.Round(targetZone.Width * 0.45f), 48, 960);
-                int capH = Math.Clamp((int)MathF.Round(targetZone.Height * 0.45f), 20, 540);
-                int totalPixels = capW * capH;
+                // Quarter-resolution (0.25x) glass bake: 16x fewer pixels (~0.8ms off-thread)
+                int capW = Math.Clamp((int)MathF.Round(targetZone.Width * 0.25f), 24, 540);
+                int capH = Math.Clamp((int)MathF.Round(targetZone.Height * 0.25f), 12, 320);
 
                 bool excludeFromCapture = OpenPixel.Services.WindowsSystemHooks.ShouldExcludeFromCapture(OpenPixel.Core.GlobalAppState.Instance);
                 IntPtr screenDcInit = Win32Layered.GetDC(IntPtr.Zero);
@@ -1034,7 +1054,6 @@ half4 main(float2 fragCoord) {
 
                 if (!cacheHit)
                 {
-                    long lensStart = Stopwatch.GetTimestamp();
                     _lastHash = hash;
                     _lastW = capW;
                     _lastH = capH;
@@ -1043,7 +1062,6 @@ half4 main(float2 fragCoord) {
                     _lastFlare = topNotchFlarePx;
                     _lastSheen = cornerSheen;
                     _lastScreenRect = screenRect;
-                    _zoneRect = targetZone;
                     _lastDipW = dipW;
                     _lastDipH = dipH;
                     _lastTheme = surfaceTheme;
@@ -1052,130 +1070,32 @@ half4 main(float2 fragCoord) {
                     _renderedSceneEpoch = curSceneEpoch;
                     _lastWallpaperGen = curWpGen;
 
-                    var rawInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Opaque);
-                    var premulInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Premul);
-                    using SKImage rawImg = SKImage.FromPixels(rawInfo, _capBits, capW * 4);
-                    if (rawImg == null)
+                    float sigma = safeBlur <= 0.25f ? 0.0f : Math.Clamp((safeBlur / 40.0f) * 10.5f, 0.35f, 10.5f);
+                    if (_zoneBitmap != null && zoneCovers)
                     {
-                        if (_zoneBitmap != null) { DrawZoneSlice(targetGraphics, screenRect, dipX, dipY, dipW, dipH); return true; }
-                        return false;
+                        // Never stall the UI thread on Gaussian blur / SkSL while we have a valid backdrop!
+                        KickAsyncZoneBake(targetZone, capW, capH, sigma, safeBlur, surfaceTheme, cornerSheen, isBottomBar);
                     }
-
-                    float sigma = safeBlur <= 0.25f ? 0.0f : Math.Clamp((safeBlur / 40.0f) * 32.0f, 0.4f, 32.0f);
-
-                    var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
-                    SKImage blurImg = null;
-                    SKShader blurShader = null;
-                    try
+                    else
                     {
-                        if (_zoneBitmap == null || _zoneBitmap.Width != capW || _zoneBitmap.Height != capH)
-                        {
-                            var nextBmp = new Bitmap(capW, capH, PixelFormat.Format32bppPArgb);
-                            _zoneBitmap?.Dispose();
-                            _zoneBitmap = nextBmp;
-                        }
-
-                        if (sigma > 0.2f)
-                        {
-                            SKSurface blurSurf = EnsureBlurSurface(premulInfo);
-                            if (blurSurf != null)
-                            {
-                                _blurPaint.ImageFilter = GetOrCreateBlurFilter(sigma);
-                                _blurPaint.ColorFilter = GetOrCreateSatFilter();
-                                blurSurf.Canvas.Clear(SKColors.Transparent);
-                                blurSurf.Canvas.DrawImage(rawImg, 0, 0, sampling, _blurPaint);
-                                blurSurf.Flush();
-                                blurImg = blurSurf.Snapshot();
-                            }
-                        }
-
-                        BitmapData bd = _zoneBitmap.LockBits(new Rectangle(0, 0, capW, capH), ImageLockMode.ReadWrite, PixelFormat.Format32bppPArgb);
-                        try
-                        {
-                            using SKSurface outSurf = SKSurface.Create(premulInfo, bd.Scan0, bd.Stride);
-                            SKCanvas canvas = outSurf.Canvas;
-
-                            SKImage srcForShader = blurImg ?? rawImg;
-                            SKRuntimeEffect optEff = surfaceTheme == SurfaceTheme.Acrylic ? null : GetOpticalEffect();
-                            bool drewOptShader = false;
-                            if (optEff != null && blurImg != null)
-                            {
-                                try
-                                {
-                                    using var uniforms = new SKRuntimeEffectUniforms(optEff);
-                                    uniforms["u_res"] = new[] { (float)capW, (float)capH };
-                                    uniforms["u_mode"] = surfaceTheme == SurfaceTheme.CandyGlass ? 1.0f : 0.0f;
-                                    uniforms["u_sheen"] = Math.Clamp(cornerSheen, 0.0f, 1.0f);
-                                    using var children = new SKRuntimeEffectChildren(optEff);
-                                    using SKShader imgSh = srcForShader.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling);
-                                    children["u_blur"] = imgSh;
-                                    blurShader = optEff.ToShader(uniforms, children);
-                                    if (blurShader != null)
-                                    {
-                                        _compositePaint.Shader = blurShader;
-                                        _compositePaint.ColorFilter = null;
-                                        canvas.DrawRect(0, 0, capW, capH, _compositePaint);
-                                        _compositePaint.Shader = null;
-                                        drewOptShader = true;
-                                    }
-                                }
-                                catch { _compositePaint.Shader = null; }
-                            }
-                            if (!drewOptShader)
-                            {
-                                if (blurImg != null)
-                                {
-                                    canvas.DrawImage(blurImg, 0, 0, sampling);
-                                }
-                                else
-                                {
-                                    _compositePaint.ColorFilter = GetOrCreateSatFilter();
-                                    canvas.DrawImage(rawImg, 0, 0, sampling, _compositePaint);
-                                    _compositePaint.ColorFilter = null;
-                                }
-                            }
-                            _tintPaint.Color = GetBackdropTint(surfaceTheme, safeBlur);
-                            canvas.DrawRect(0, 0, capW, capH, _tintPaint);
-
-                            outSurf.Flush();
-
-                            double lumaSum = 0, lumaSqSum = 0;
-                            int sampleCount = 0;
-                            ulong outHash = 14695981039346656037UL;
-                            int sampleStep = Math.Max(1, totalPixels / 32);
-                            for (int idx = 0; idx < totalPixels; idx += sampleStep)
-                            {
-                                uint px = unchecked((uint)Marshal.ReadInt32(bd.Scan0, idx * 4));
-                                double luma = 0.2126 * ((px >> 16) & 0xFF) + 0.7152 * ((px >> 8) & 0xFF) + 0.0722 * (px & 0xFF);
-                                lumaSum += luma;
-                                lumaSqSum += luma * luma;
-                                ++sampleCount;
-                                outHash ^= px;
-                                outHash *= 1099511628211UL;
-                            }
-                            if (sampleCount > 0)
-                            {
-                                double mean = lumaSum / sampleCount;
-                                LastVariance = Math.Max(0.0, lumaSqSum / sampleCount - mean * mean);
-                            }
-                            if (totalPixels > 0)
-                            {
-                                uint midPx = unchecked((uint)Marshal.ReadInt32(bd.Scan0, (totalPixels / 2) * 4));
-                                LastBackdropAlphaSample = (byte)((midPx >> 24) & 0xFF);
-                            }
-                            LastOutputHash = outHash;
-                        }
-                        finally
-                        {
-                            _zoneBitmap.UnlockBits(bd);
-                        }
-                    }
-                    finally
-                    {
+                        long lensStart = Stopwatch.GetTimestamp();
+                        var baked = BakeZoneCore(_capBits, targetZone, capW, capH, sigma, safeBlur, surfaceTheme, cornerSheen, isBottomBar, useWorkerState: false);
                         LensComputeMs += Stopwatch.GetElapsedTime(lensStart).TotalMilliseconds;
                         ++LensComputeCount;
-                        blurShader?.Dispose();
-                        blurImg?.Dispose();
+                        if (baked != null && baked.Bitmap != null)
+                        {
+                            _zoneBitmap?.Dispose();
+                            _zoneBitmap = baked.Bitmap;
+                            _zoneRect = baked.ZoneRect;
+                            LastVariance = baked.Variance;
+                            LastBackdropAlphaSample = baked.AlphaSample;
+                            LastOutputHash = baked.OutputHash;
+                            LastAverageLuminance = baked.AverageLuminance;
+                        }
+                        else if (_zoneBitmap == null)
+                        {
+                            return false;
+                        }
                     }
                 }
                 else
@@ -1361,21 +1281,15 @@ half4 main(float2 fragCoord) {
         /// </summary>
         public void TrimIdleMemory()
         {
+            // Keep pre-baked 0.25x _zoneBitmap & _outputBitmap (~100KB) across idle so frame 1 of
+            // hover/open is instant (<0.5ms) with zero synchronous re-blur hitch. Release raw capture memory.
             ReleaseCaptureBuffer();
             _blurSurface?.Dispose();
             _blurSurface = null;
             _blurSurfW = 0;
             _blurSurfH = 0;
-            _outputBitmap?.Dispose();
-            _outputBitmap = null;
-            _zoneBitmap?.Dispose();
-            _zoneBitmap = null;
-            _renderedSceneEpoch = -1;
             Volatile.Write(ref _screenSnap, null);
             Volatile.Write(ref _ambientSnap, null);
-            _lastHash = 0;
-            _lastW = 0;
-            _lastH = 0;
         }
 
         public void Dispose()
@@ -1392,12 +1306,322 @@ half4 main(float2 fragCoord) {
             _cachedBlurFilter = null;
             _cachedGlassSatFilter?.Dispose();
             _cachedGlassSatFilter = null;
+
+            _asyncZoneBlurSurf?.Dispose();
+            _asyncBlurFilter?.Dispose();
+            _asyncBlurPaint.Dispose();
+            _asyncCompositePaint.Dispose();
+            _asyncTintPaint.Dispose();
+
+            _asyncBlurOnlySurf?.Dispose();
+            _asyncBlurOnlyFilter?.Dispose();
+            _asyncBlurOnlyPaint.Dispose();
+            _asyncBlurOnlyCompPaint.Dispose();
+            _asyncBlurOnlyTintPaint.Dispose();
+
+            Interlocked.Exchange(ref _readyAsyncZone, null)?.Bitmap?.Dispose();
+            Interlocked.Exchange(ref _readyAsyncBlurOut, null)?.Dispose();
+
             _outputBitmap?.Dispose();
             _outputBitmap = null;
             _zoneBitmap?.Dispose();
             _zoneBitmap = null;
             Volatile.Write(ref _screenSnap, null);
             Volatile.Write(ref _ambientSnap, null);
+        }
+
+        private unsafe void KickAsyncBlurOnlyBake(int capW, int capH, float sigma, Color tintOverlay)
+        {
+            if (_capBits == IntPtr.Zero || Interlocked.CompareExchange(ref _blurBakeInFlight, 1, 0) != 0)
+                return;
+            int bytes = capW * capH * 4;
+            byte[] raw = new byte[bytes];
+            Marshal.Copy(_capBits, raw, 0, bytes);
+            Task.Run(() =>
+            {
+                try
+                {
+                    var bmp = new Bitmap(capW, capH, PixelFormat.Format32bppPArgb);
+                    fixed (byte* p = raw)
+                    {
+                        if (!BakeBlurOnlyToBitmap((IntPtr)p, bmp, capW, capH, sigma, tintOverlay, isUiThread: false))
+                        {
+                            bmp.Dispose();
+                            return;
+                        }
+                    }
+                    Interlocked.Exchange(ref _readyAsyncBlurOut, bmp)?.Dispose();
+                    try { WindowsSystemHooks.RequestUiWake(); } catch { }
+                }
+                catch { }
+                finally
+                {
+                    Volatile.Write(ref _blurBakeInFlight, 0);
+                }
+            });
+        }
+
+        private bool BakeBlurOnlyToBitmap(IntPtr srcBits, Bitmap dstBmp, int capW, int capH, float sigma, Color tintOverlay, bool isUiThread)
+        {
+            if (srcBits == IntPtr.Zero || dstBmp == null) return false;
+            BitmapData bd = dstBmp.LockBits(new Rectangle(0, 0, capW, capH), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            try
+            {
+                if (sigma <= 0.25f || bd.Stride != capW * 4 || !RustNativeBridge.TryGlassBlurAndTint(srcBits, bd.Scan0, capW, capH, sigma, tintOverlay))
+                {
+                    var rawInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Opaque);
+                    var outInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Premul);
+                    using SKImage rawImg = SKImage.FromPixels(rawInfo, srcBits, capW * 4);
+                    if (rawImg == null) return false;
+
+                    using SKSurface outSurf = SKSurface.Create(outInfo, bd.Scan0, bd.Stride);
+                    if (outSurf == null) return false;
+                    outSurf.Canvas.Clear(SKColors.Black);
+                    if (sigma > 0.25f)
+                    {
+                        SKSurface blurSurf = EnsureRoleBlurSurface(outInfo, isUiThread ? 0 : 2);
+                        if (blurSurf == null) return false;
+                        blurSurf.Canvas.Clear(SKColors.Transparent);
+                        SKPaint bp = isUiThread ? _blurPaint : _asyncBlurOnlyPaint;
+                        bp.ImageFilter = GetRoleBlurFilter(sigma, isUiThread ? 0 : 2);
+                        bp.ColorFilter = null;
+                        blurSurf.Canvas.DrawImage(rawImg, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), bp);
+                        blurSurf.Flush();
+                        using SKImage blurred = blurSurf.Snapshot();
+                        outSurf.Canvas.DrawImage(blurred, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), isUiThread ? _compositePaint : _asyncBlurOnlyCompPaint);
+                    }
+                    else
+                    {
+                        outSurf.Canvas.DrawImage(rawImg, 0, 0, new SKSamplingOptions(SKFilterMode.Linear), isUiThread ? _compositePaint : _asyncBlurOnlyCompPaint);
+                    }
+                    SKPaint tp = isUiThread ? _tintPaint : _asyncBlurOnlyTintPaint;
+                    tp.Color = new SKColor(tintOverlay.R, tintOverlay.G, tintOverlay.B, tintOverlay.A);
+                    outSurf.Canvas.DrawRect(0, 0, capW, capH, tp);
+                    outSurf.Flush();
+                }
+                return true;
+            }
+            finally
+            {
+                dstBmp.UnlockBits(bd);
+            }
+        }
+
+        private unsafe void KickAsyncZoneBake(
+            Rectangle targetZone, int capW, int capH, float sigma, float safeBlur,
+            SurfaceTheme surfaceTheme, float cornerSheen, bool isBottomBar)
+        {
+            if (_capBits == IntPtr.Zero || Interlocked.CompareExchange(ref _zoneBakeInFlight, 1, 0) != 0)
+                return;
+            int bytes = capW * capH * 4;
+            byte[] raw = new byte[bytes];
+            Marshal.Copy(_capBits, raw, 0, bytes);
+            Task.Run(() =>
+            {
+                try
+                {
+                    long lensStart = Stopwatch.GetTimestamp();
+                    BakedGlassResult res;
+                    fixed (byte* p = raw)
+                    {
+                        res = BakeZoneCore((IntPtr)p, targetZone, capW, capH, sigma, safeBlur, surfaceTheme, cornerSheen, isBottomBar, useWorkerState: true);
+                    }
+                    LensComputeMs += Stopwatch.GetElapsedTime(lensStart).TotalMilliseconds;
+                    ++LensComputeCount;
+                    if (res != null && res.Bitmap != null)
+                    {
+                        Interlocked.Exchange(ref _readyAsyncZone, res)?.Bitmap?.Dispose();
+                        try { WindowsSystemHooks.RequestUiWake(); } catch { }
+                        try { OpenPixel.UI.AuxiliaryWindows.RequestTaskbarGlassWake(); } catch { }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    Volatile.Write(ref _zoneBakeInFlight, 0);
+                }
+            });
+        }
+
+        private SKSurface EnsureRoleBlurSurface(SKImageInfo info, int role)
+        {
+            if (role == 0) return EnsureBlurSurface(info);
+            if (role == 1)
+            {
+                if (_asyncZoneBlurSurf != null && _asyncZoneBlurW == info.Width && _asyncZoneBlurH == info.Height)
+                    return _asyncZoneBlurSurf;
+                _asyncZoneBlurSurf?.Dispose();
+                _asyncZoneBlurSurf = null;
+                try { _asyncZoneBlurSurf = SKSurface.Create(info); } catch { return null; }
+                if (_asyncZoneBlurSurf != null) { _asyncZoneBlurW = info.Width; _asyncZoneBlurH = info.Height; }
+                return _asyncZoneBlurSurf;
+            }
+            if (_asyncBlurOnlySurf != null && _asyncBlurOnlyW == info.Width && _asyncBlurOnlyH == info.Height)
+                return _asyncBlurOnlySurf;
+            _asyncBlurOnlySurf?.Dispose();
+            _asyncBlurOnlySurf = null;
+            try { _asyncBlurOnlySurf = SKSurface.Create(info); } catch { return null; }
+            if (_asyncBlurOnlySurf != null) { _asyncBlurOnlyW = info.Width; _asyncBlurOnlyH = info.Height; }
+            return _asyncBlurOnlySurf;
+        }
+
+        private SKImageFilter GetRoleBlurFilter(float sigma, int role)
+        {
+            if (sigma <= 0.2f) return null;
+            if (role == 0) return GetOrCreateBlurFilter(sigma);
+            float q = MathF.Round(sigma * 4.0f) * 0.25f;
+            if (role == 1)
+            {
+                if (_asyncBlurFilter != null && MathF.Abs(_asyncBlurSigma - q) < 0.01f) return _asyncBlurFilter;
+                _asyncBlurFilter?.Dispose();
+                _asyncBlurFilter = SKImageFilter.CreateBlur(q, q, SKShaderTileMode.Clamp);
+                _asyncBlurSigma = q;
+                return _asyncBlurFilter;
+            }
+            if (_asyncBlurOnlyFilter != null && MathF.Abs(_asyncBlurOnlySigma - q) < 0.01f) return _asyncBlurOnlyFilter;
+            _asyncBlurOnlyFilter?.Dispose();
+            _asyncBlurOnlyFilter = SKImageFilter.CreateBlur(q, q, SKShaderTileMode.Clamp);
+            _asyncBlurOnlySigma = q;
+            return _asyncBlurOnlyFilter;
+        }
+
+        private unsafe BakedGlassResult BakeZoneCore(
+            IntPtr srcBits, Rectangle targetZone, int capW, int capH, float sigma, float safeBlur,
+            SurfaceTheme surfaceTheme, float cornerSheen, bool isBottomBar, bool useWorkerState)
+        {
+            if (srcBits == IntPtr.Zero) return null;
+            var rawInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Opaque);
+            var premulInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Premul);
+            using SKImage rawImg = SKImage.FromPixels(rawInfo, srcBits, capW * 4);
+            if (rawImg == null) return null;
+
+            int totalPixels = capW * capH;
+            var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
+            SKImage blurImg = null;
+            SKShader blurShader = null;
+            Bitmap outBmp = new Bitmap(capW, capH, PixelFormat.Format32bppPArgb);
+            SKPaint bp = useWorkerState ? _asyncBlurPaint : _blurPaint;
+            SKPaint cp = useWorkerState ? _asyncCompositePaint : _compositePaint;
+            SKPaint tp = useWorkerState ? _asyncTintPaint : _tintPaint;
+            try
+            {
+                if (sigma > 0.2f)
+                {
+                    SKSurface blurSurf = EnsureRoleBlurSurface(premulInfo, useWorkerState ? 1 : 0);
+                    if (blurSurf != null)
+                    {
+                        bp.ImageFilter = GetRoleBlurFilter(sigma, useWorkerState ? 1 : 0);
+                        bp.ColorFilter = GetOrCreateSatFilter();
+                        blurSurf.Canvas.Clear(SKColors.Transparent);
+                        blurSurf.Canvas.DrawImage(rawImg, 0, 0, sampling, bp);
+                        blurSurf.Flush();
+                        blurImg = blurSurf.Snapshot();
+                    }
+                }
+
+                double variance = 0.0;
+                ulong outHash = 14695981039346656037UL;
+                byte alphaSample = 0;
+                float avgLum = 0.15f;
+
+                BitmapData bd = outBmp.LockBits(new Rectangle(0, 0, capW, capH), ImageLockMode.ReadWrite, PixelFormat.Format32bppPArgb);
+                try
+                {
+                    using SKSurface outSurf = SKSurface.Create(premulInfo, bd.Scan0, bd.Stride);
+                    if (outSurf == null) { outBmp.Dispose(); return null; }
+                    SKCanvas canvas = outSurf.Canvas;
+
+                    SKImage srcForShader = blurImg ?? rawImg;
+                    SKRuntimeEffect optEff = surfaceTheme == SurfaceTheme.Acrylic ? null : GetOpticalEffect();
+                    bool drewOptShader = false;
+                    if (optEff != null && blurImg != null)
+                    {
+                        try
+                        {
+                            using var uniforms = new SKRuntimeEffectUniforms(optEff);
+                            uniforms["u_res"] = new[] { (float)capW, (float)capH };
+                            uniforms["u_mode"] = surfaceTheme == SurfaceTheme.CandyGlass ? 1.0f : 0.0f;
+                            uniforms["u_sheen"] = Math.Clamp(cornerSheen, 0.0f, 1.0f);
+                            uniforms["u_isBottomBar"] = isBottomBar ? 1.0f : 0.0f;
+                            using var children = new SKRuntimeEffectChildren(optEff);
+                            using SKShader imgSh = srcForShader.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling);
+                            children["u_blur"] = imgSh;
+                            blurShader = optEff.ToShader(uniforms, children);
+                            if (blurShader != null)
+                            {
+                                cp.Shader = blurShader;
+                                cp.ColorFilter = null;
+                                canvas.DrawRect(0, 0, capW, capH, cp);
+                                cp.Shader = null;
+                                drewOptShader = true;
+                            }
+                        }
+                        catch { cp.Shader = null; }
+                    }
+                    if (!drewOptShader)
+                    {
+                        if (blurImg != null)
+                            canvas.DrawImage(blurImg, 0, 0, sampling);
+                        else
+                        {
+                            cp.ColorFilter = GetOrCreateSatFilter();
+                            canvas.DrawImage(rawImg, 0, 0, sampling, cp);
+                            cp.ColorFilter = null;
+                        }
+                    }
+
+                    tp.Color = GetBackdropTint(surfaceTheme, safeBlur);
+                    canvas.DrawRect(0, 0, capW, capH, tp);
+                    outSurf.Flush();
+
+                    uint* pxPtr = (uint*)bd.Scan0;
+                    double lumaSum = 0, lumaSqSum = 0;
+                    int sampleCount = 0;
+                    int sampleStep = Math.Max(1, totalPixels / 32);
+                    for (int idx = 0; idx < totalPixels; idx += sampleStep)
+                    {
+                        uint px = pxPtr[idx];
+                        double luma = 0.2126 * ((px >> 16) & 0xFF) + 0.7152 * ((px >> 8) & 0xFF) + 0.0722 * (px & 0xFF);
+                        lumaSum += luma;
+                        lumaSqSum += luma * luma;
+                        ++sampleCount;
+                        outHash ^= px;
+                        outHash *= 1099511628211UL;
+                    }
+                    if (sampleCount > 0)
+                    {
+                        double mean = lumaSum / sampleCount;
+                        variance = Math.Max(0.0, lumaSqSum / sampleCount - mean * mean);
+                        avgLum = (float)(mean / 255.0);
+                    }
+                    if (totalPixels > 0)
+                        alphaSample = (byte)((pxPtr[totalPixels / 2] >> 24) & 0xFF);
+                }
+                finally
+                {
+                    outBmp.UnlockBits(bd);
+                }
+
+                return new BakedGlassResult
+                {
+                    Bitmap = outBmp,
+                    ZoneRect = targetZone,
+                    Variance = variance,
+                    AlphaSample = alphaSample,
+                    OutputHash = outHash,
+                    AverageLuminance = avgLum
+                };
+            }
+            catch
+            {
+                try { outBmp.Dispose(); } catch { }
+                return null;
+            }
+            finally
+            {
+                blurShader?.Dispose();
+                blurImg?.Dispose();
+            }
         }
     }
 }

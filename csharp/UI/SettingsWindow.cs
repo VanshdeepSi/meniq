@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -86,7 +87,14 @@ namespace OpenPixel.UI
         private string _iosGallerySize = "medium";
 
         private readonly System.Windows.Forms.Timer _saveTimer = new() { Interval = 350 };
-        private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 10 };
+        private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 45 };
+        private DwmVSyncPacer _settingsPacer;
+        private float _settingsMonitorHz = 60.0f;
+        private IntPtr _settingsHwnd;
+        private const int WM_APP_SETTINGS_TICK = 0x8000 + 21;
+        private readonly Spring _scrollSpring = new(0.0f);
+        private readonly Spring _navSpring = new(0.0f);
+        private long _lastAnimTicks;
         private readonly System.Windows.Forms.Timer _studioSyncTimer = new() { Interval = 24 };
         private bool _studioSyncPending = false;
         private long _lastAnimMs;
@@ -400,6 +408,65 @@ namespace OpenPixel.UI
             if (!_animTimer.Enabled) _animTimer.Start();
         }
 
+        private DwmVSyncPacer EnsureSettingsPacer()
+        {
+            if (_settingsHwnd == IntPtr.Zero && IsHandleCreated)
+                _settingsHwnd = Handle;
+            return _settingsPacer ??= new DwmVSyncPacer(
+                "MeniqSettingsVsyncPump",
+                WM_APP_SETTINGS_TICK,
+                () => PowerAndDisplayProfile.IsBatteryLowPowerActive(_state)
+                    ? Math.Min(_settingsMonitorHz, 60.0f)
+                    : _settingsMonitorHz);
+        }
+
+        private void WakeSettingsAnimation()
+        {
+            if (IsDisposed || !Visible) return;
+            if (_settingsHwnd == IntPtr.Zero && IsHandleCreated)
+                _settingsHwnd = Handle;
+            if (_settingsMonitorHz <= 0.0f || MathF.Abs(_settingsMonitorHz - 60.0f) < 0.1f)
+                _settingsMonitorHz = DisplayRefreshProfile.GetMonitorHz(_settingsHwnd);
+            DwmVSyncPacer pacer = EnsureSettingsPacer();
+            if (!_state.Settings.ReduceMotion)
+                pacer.Wake(_settingsHwnd);
+            if (!_animTimer.Enabled)
+            {
+                _lastAnimTicks = Stopwatch.GetTimestamp();
+                _animTimer.Interval = pacer.IsAwake ? 45 : PowerAndDisplayProfile.GetAdaptiveTimerIntervalMs(_state);
+                _animTimer.Start();
+            }
+        }
+
+        private void StopSettingsAnimation()
+        {
+            _settingsPacer?.Sleep();
+            if (_animTimer.Enabled) _animTimer.Stop();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_APP_SETTINGS_TICK)
+            {
+                _settingsPacer?.AckTick();
+                if (!IsDisposed && Visible && _settingsPacer?.IsAwake == true)
+                    StepAnimations();
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            const int WM_DISPLAYCHANGE = 0x007E;
+            const int WM_DPICHANGED = 0x02E0;
+            const int WM_POWERBROADCAST = 0x0218;
+            const int PBT_APMPOWERSTATUSCHANGE = 0x000A;
+            if (m.Msg == WM_DISPLAYCHANGE || m.Msg == WM_DPICHANGED ||
+                (m.Msg == WM_POWERBROADCAST && m.WParam.ToInt32() == PBT_APMPOWERSTATUSCHANGE))
+            {
+                if (IsHandleCreated)
+                    _settingsMonitorHz = DisplayRefreshProfile.GetMonitorHz(Handle);
+            }
+            base.WndProc(ref m);
+        }
+
         public void ToggleVisibility()
         {
             if (Visible && !_swallowing) DismissWithSwallow();
@@ -494,13 +561,14 @@ namespace OpenPixel.UI
                 _bgCacheSceneEpoch = -1;
                 _bgCacheWallpaperGen = -1;
                 _lastAnimMs = 0;
-                _animTimer.Start();
+                _lastAnimTicks = 0;
+                WakeSettingsAnimation();
                 RenderNow();
             }
             else
             {
                 _dwmBacking.HideBacking();
-                _animTimer.Stop();
+                StopSettingsAnimation();
                 FlushPendingSave();
                 _bgCacheBitmap?.Dispose();
                 _bgCacheBitmap = null;
@@ -668,14 +736,11 @@ namespace OpenPixel.UI
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            float delta = -(e.Delta / 120.0f) * 72.0f;
+            float delta = -(e.Delta / 120.0f) * 86.0f;
             if (_state.Settings.ReverseScrolling) delta = -delta;
             _scrollTarget = Math.Clamp(_scrollTarget + delta, 0.0f, Math.Max(0.0f, _maxScroll));
-            if (!_animTimer.Enabled)
-            {
-                _lastAnimMs = Environment.TickCount64;
-                _animTimer.Start();
-            }
+            _scrollSpring.SetTarget(_scrollTarget, _state.Settings.ReduceMotion);
+            WakeSettingsAnimation();
         }
 
         private void NotifyChanged()
@@ -779,19 +844,23 @@ namespace OpenPixel.UI
         {
             if (!Visible)
             {
-                _animTimer.Stop();
+                StopSettingsAnimation();
                 return;
             }
 
+            long nowTicks = Stopwatch.GetTimestamp();
+            float dt = _lastAnimTicks > 0
+                ? Math.Clamp((float)Stopwatch.GetElapsedTime(_lastAnimTicks, nowTicks).TotalSeconds, 0.001f, 0.025f)
+                : 0.016f;
+            _lastAnimTicks = nowTicks;
             long now = Environment.TickCount64;
-            float dt = _lastAnimMs > 0 ? Math.Clamp((now - _lastAnimMs) / 1000.0f, 0.001f, 0.08f) : 0.016f;
-            _lastAnimMs = now;
 
             bool moved = false;
+            bool red = _state.Settings.ReduceMotion;
 
-            float nav = Approach(_navY, _navTargetY, dt, 11.5f);
-            if (MathF.Abs(nav - _navTargetY) > 0.15f) moved = true; else nav = _navTargetY;
-            _navY = nav;
+            _navSpring.SetTarget(_navTargetY, red);
+            if (_navSpring.Step(dt, in SpringPresets.Panel, 1.0f, red)) moved = true;
+            _navY = _navSpring.Value;
 
             float revealTarget = _swallowing ? 0.0f : 1.0f;
             float revealRate = _swallowing ? 14.5f : 9.5f;
@@ -829,9 +898,9 @@ namespace OpenPixel.UI
                 _dragModuleCurY = nextDragY;
             }
 
-            float scroll = Approach(_scrollShown, _scrollTarget, dt, 13.0f);
-            if (MathF.Abs(scroll - _scrollTarget) > 0.15f) moved = true; else scroll = _scrollTarget;
-            _scrollShown = scroll;
+            _scrollSpring.SetTarget(_scrollTarget, red);
+            if (_scrollSpring.Step(dt, in SpringPresets.Scroll, 1.0f, red)) moved = true;
+            _scrollShown = _scrollSpring.Value;
 
             float barFadeTarget = _maxScroll > 1.0f && _scrollShown > 0.5f ? 1.0f : 0.35f;
             _scrollBarFade = Approach(_scrollBarFade, barFadeTarget, dt, 9.0f);
@@ -870,9 +939,13 @@ namespace OpenPixel.UI
                 }
             }
 
-            if (moved) RenderNow();
+            if (moved)
+            {
+                WakeSettingsAnimation();
+                RenderNow();
+            }
             else if (!(_state.ActiveSettingsCat == SettingsCategory.Appearance && !_state.Settings.ReduceMotion && (_previewPlaying || _state.Media.IsPlaying) && !_previewResting) && !_searchFocused)
-                _animTimer.Stop();
+                StopSettingsAnimation();
         }
 
         private float GetToggle(string key, bool value)
@@ -962,7 +1035,12 @@ namespace OpenPixel.UI
                 Color cardBg2 = theme.IsLight ? Color.FromArgb(9, 12, 12, 14) : Color.FromArgb(10, 255, 255, 255);
                 Color hairline = theme.IsLight ? Color.FromArgb(26, 12, 12, 14) : Color.FromArgb(24, 255, 255, 255);
 
-                _scrollShown = Math.Clamp(_scrollShown, 0.0f, Math.Max(0.0f, _maxScroll));
+                float clampedScroll = Math.Clamp(_scrollShown, 0.0f, Math.Max(0.0f, _maxScroll));
+                if (MathF.Abs(clampedScroll - _scrollShown) > 0.01f)
+                {
+                    _scrollShown = clampedScroll;
+                    _scrollSpring.Snap(clampedScroll);
+                }
 
                 // Window frame adopting the active global theme (Pure black, Pure white, Candy glass tint, Rosé/Lavender/Peach/Sakura, etc.)
                 var frame = new RectangleF(0.5f, 0.5f, LW - 1.0f, LH - 1.0f);
@@ -1177,6 +1255,7 @@ namespace OpenPixel.UI
                         _searchFocused = false;
                         _scrollTarget = 0.0f;
                         _scrollShown = 0.0f;
+                        _scrollSpring.Snap(0.0f);
                         RequestRender();
                     });
                 }
@@ -1201,7 +1280,7 @@ namespace OpenPixel.UI
                 // Slide the highlight pill to the active row
                 int activeIndex = _visibleCats.FindIndex(c => c.Cat == _state.ActiveSettingsCat);
                 if (activeIndex >= 0) _navTargetY = navTop + activeIndex * navStep;
-                if (_navY <= 0.0f && activeIndex >= 0) _navY = _navTargetY;
+                if (_navY <= 0.0f && activeIndex >= 0) { _navY = _navTargetY; _navSpring.Snap(_navTargetY); }
 
                 if (activeIndex >= 0)
                 {
@@ -1240,9 +1319,10 @@ namespace OpenPixel.UI
                         _state.ActiveSettingsCat = capCat;
                         _scrollTarget = 0.0f;
                         _scrollShown = 0.0f;
+                        _scrollSpring.Snap(0.0f);
                         _contentFade = _state.Settings.ReduceMotion ? 1.0f : 0.0f;
                         _lastAnimMs = Environment.TickCount64;
-                        _animTimer.Start();
+                        WakeSettingsAnimation();
                         RenderNow();
                     });
                 }
@@ -2957,7 +3037,7 @@ namespace OpenPixel.UI
 
                 float totalContentBottom = py + _scrollShown - fadeOffset;
                 _maxScroll = Math.Max(0.0f, totalContentBottom - (viewBottom - 28.0f));
-                if (_scrollTarget > _maxScroll) _scrollTarget = _maxScroll;
+                if (_scrollTarget > _maxScroll) { _scrollTarget = _maxScroll; _scrollSpring.SetTarget(_maxScroll, _state.Settings.ReduceMotion); }
                 _renderer.G.Restore(clipState);
 
                 // Slim scroll indicator
@@ -4566,6 +4646,8 @@ namespace OpenPixel.UI
                 }
                 FlushPendingSave();
                 _saveTimer.Dispose();
+                _settingsPacer?.Dispose();
+                _settingsPacer = null;
                 _animTimer.Dispose();
                 _studioSyncTimer.Dispose();
                 _dwmBacking.Dispose();

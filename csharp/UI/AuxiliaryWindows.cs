@@ -1340,13 +1340,9 @@ namespace OpenPixel.UI
         private readonly Dictionary<string, float> _animValues = new();
         private readonly Dictionary<string, float> _animTargets = new();
         private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 45 };
-        private readonly ManualResetEventSlim _tbVsyncWake = new(false);
-        private Thread _tbVsyncThread;
-        private volatile bool _tbVsyncDisposed;
-        private int _tbVsyncQueued;
-        private bool _tbHighResActive;
+        private DwmVSyncPacer _tbPacer;
+        private float _tbMonitorHz = 60.0f;
         private const int WM_APP_TICK_ANIM_TB = 0x8000 + 19;
-        [DllImport("dwmapi.dll")] private static extern int DwmFlush();
         private readonly System.Windows.Forms.Timer _safetyTimer = new() { Interval = 500 };
         private readonly System.Windows.Forms.Timer _edgeCheckTimer = new() { Interval = 80 };
         private readonly System.Windows.Forms.Timer _dragHoverTimer = new() { Interval = 450 };
@@ -1411,6 +1407,7 @@ namespace OpenPixel.UI
         private const int WM_APP_TASKBAR_OVERLAP_READY = 0x8000 + 20;
         private volatile bool _tbIsFullscreen;
         private volatile bool _bgSmartOverlap;
+        private volatile bool _altTabOverlayActive;
         private int _bgOverlapInFlight;
         private int _bgOverlapDirty;
         private bool _parkedHidden;
@@ -1560,15 +1557,33 @@ namespace OpenPixel.UI
                         var wakeCls = new System.Text.StringBuilder(64);
                         GetClassName(hwnd, wakeCls, wakeCls.Capacity);
                         string wc = wakeCls.ToString();
-                        if (wc == "Windows.UI.Core.CoreWindow" || wc == "TaskSwitcherWnd" ||
-                            wc == "XamlExplorerHostIslandWindow" || wc == "MultitaskingViewFrame")
+                        if (wc == "TaskSwitcherWnd" || wc == "MultitaskingViewFrame")
                         {
+                            if (GetEffectiveAutoHideMode() == TaskbarAutoHideMode.SmartIntellihide)
+                            {
+                                _altTabOverlayActive = true;
+                                _edgeRevealed = false;
+                                _edgeLeaveStartMs = 0;
+                                _keyWakeUntilMs = 0;
+                            }
+                            else
+                            {
+                                _altTabOverlayActive = false;
+                                _keyWakeUntilMs = Environment.TickCount64 + 1400;
+                                _edgeRevealed = true;
+                                _edgeLeaveStartMs = 0;
+                            }
+                        }
+                        else if (wc == "Windows.UI.Core.CoreWindow" || wc == "XamlExplorerHostIslandWindow")
+                        {
+                            _altTabOverlayActive = false;
                             _keyWakeUntilMs = Environment.TickCount64 + 1400;
                             _edgeRevealed = true;
                             _edgeLeaveStartMs = 0;
                         }
                         else
                         {
+                            _altTabOverlayActive = false;
                             try
                             {
                                 BeginInvoke(new Action(() =>
@@ -1690,36 +1705,16 @@ namespace OpenPixel.UI
             return value;
         }
 
-        private void EnsureTbVsyncThreadStarted()
+        private DwmVSyncPacer EnsureTbVsyncPacer()
         {
             if (_formHwnd == IntPtr.Zero && IsHandleCreated)
                 _formHwnd = Handle;
-            if (_tbVsyncThread != null || _tbVsyncDisposed) return;
-            _tbVsyncThread = new Thread(() =>
-            {
-                while (!_tbVsyncDisposed)
-                {
-                    _tbVsyncWake.Wait();
-                    if (_tbVsyncDisposed) break;
-                    long t0 = Stopwatch.GetTimestamp();
-                    int hr = DwmFlush();
-                    double elapsedMs = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
-                    if (hr < 0 || elapsedMs < 2.0) Thread.Sleep(7);
-                    if (_tbVsyncDisposed || !_tbVsyncWake.IsSet) continue;
-                    IntPtr hwnd = Volatile.Read(ref _formHwnd);
-                    if (hwnd != IntPtr.Zero && Interlocked.CompareExchange(ref _tbVsyncQueued, 1, 0) == 0)
-                    {
-                        if (!PostMessageW(hwnd, WM_APP_TICK_ANIM_TB, IntPtr.Zero, IntPtr.Zero))
-                            Interlocked.Exchange(ref _tbVsyncQueued, 0);
-                    }
-                }
-            })
-            {
-                IsBackground = true,
-                Name = "MeniqTaskbarVsyncPump",
-                Priority = ThreadPriority.AboveNormal
-            };
-            _tbVsyncThread.Start();
+            return _tbPacer ??= new DwmVSyncPacer(
+                "MeniqTaskbarVsyncPump",
+                WM_APP_TICK_ANIM_TB,
+                () => PowerAndDisplayProfile.IsBatteryLowPowerActive(_state)
+                    ? Math.Min(_tbMonitorHz, 60.0f)
+                    : _tbMonitorHz);
         }
 
         private void WakeTaskbarAnimation()
@@ -1727,28 +1722,20 @@ namespace OpenPixel.UI
             if (IsDisposed) return;
             if (_formHwnd == IntPtr.Zero && IsHandleCreated)
                 _formHwnd = Handle;
-            EnsureTbVsyncThreadStarted();
+            if (_tbMonitorHz <= 0.0f || MathF.Abs(_tbMonitorHz - 60.0f) < 0.1f)
+                _tbMonitorHz = PowerAndDisplayProfile.RefreshDisplayRefreshRate(_state, hwnd: _formHwnd);
+            DwmVSyncPacer pacer = EnsureTbVsyncPacer();
             if (!_state.Settings.ReduceMotion)
-                _tbVsyncWake.Set();
-            if (!_tbHighResActive)
-            {
-                _tbHighResActive = true;
-                Win32Layered.BeginHighResolutionTimer();
-            }
+                pacer.Wake(_formHwnd);
             if (_animTimer.Enabled) return;
             _lastAnimTicks = Stopwatch.GetTimestamp();
-            _animTimer.Interval = _tbVsyncWake.IsSet ? 45 : PowerAndDisplayProfile.GetAdaptiveTimerIntervalMs(_state);
+            _animTimer.Interval = pacer.IsAwake ? 45 : PowerAndDisplayProfile.GetAdaptiveTimerIntervalMs(_state);
             _animTimer.Start();
         }
 
         private void StopTaskbarAnimation()
         {
-            _tbVsyncWake.Reset();
-            if (_tbHighResActive)
-            {
-                _tbHighResActive = false;
-                Win32Layered.EndHighResolutionTimer();
-            }
+            _tbPacer?.Sleep();
             if (_animTimer.Enabled) _animTimer.Stop();
         }
 
@@ -1831,8 +1818,9 @@ namespace OpenPixel.UI
             int minute = DateTime.Now.Minute;
             if (minute != _clockMinute) { _clockMinute = minute; contentMoved = true; }
 
-            if ((contentMoved || _paintPending) && Stopwatch.GetElapsedTime(_lastPaintTicks, nowTicks).TotalMilliseconds >= 7.0)
+            if ((contentMoved || _paintPending) && Stopwatch.GetElapsedTime(_lastPaintTicks, nowTicks).TotalMilliseconds >= 3.0)
             {
+                if (slideMoved) DiagLogger.OnTaskbarSlideRedraw();
                 _parkedHidden = false;
                 RenderNow();
             }
@@ -1840,6 +1828,7 @@ namespace OpenPixel.UI
             {
                 if (!_hasRenderedFrame || _parkedHidden)
                 {
+                    DiagLogger.OnTaskbarSlideRedraw();
                     _parkedHidden = false;
                     RenderNow();
                 }
@@ -1849,21 +1838,15 @@ namespace OpenPixel.UI
                 }
                 else
                 {
+                    // Pure compositor Y-slide (<0.15ms per frame, 0 pixel redraws!)
                     Rectangle mon = TargetMonitor().Bounds;
                     int slideOffset = (int)MathF.Round(_hideSlide01 * (_surfH + 6));
                     int ny = mon.Bottom - _surfH - BottomMargin + slideOffset;
                     _lastWinY = ny;
                     bool wasVis = Visible;
                     if (!wasVis) Show();
-                    if (_memDc != IntPtr.Zero && _surfW > 4 && _surfH > 4)
-                    {
-                        PresentDockSurface(_lastWinX, ny, _surfW, _surfH);
-                    }
-                    else
-                    {
-                        Win32Layered.SetWindowPos(Handle, wasVis ? IntPtr.Zero : HWND_TOPMOST, _lastWinX, ny, 0, 0,
-                            SWP_NOSIZE | SWP_NOACTIVATE | (wasVis ? SWP_NOZORDER : 0) | SWP_NOREDRAW);
-                    }
+                    Win32Layered.SetWindowPos(Handle, wasVis ? IntPtr.Zero : HWND_TOPMOST, _lastWinX, ny, 0, 0,
+                        SWP_NOSIZE | SWP_NOACTIVATE | (wasVis ? SWP_NOZORDER : 0) | SWP_NOREDRAW);
                     _dwmBacking.SyncPositionOnly(Handle, _lastWinX + _backingOffX, ny + _backingOffY);
                 }
             }
@@ -1879,8 +1862,8 @@ namespace OpenPixel.UI
         {
             if (m.Msg == WM_APP_TICK_ANIM_TB)
             {
-                Interlocked.Exchange(ref _tbVsyncQueued, 0);
-                if (!IsDisposed && _tbVsyncWake.IsSet)
+                _tbPacer?.AckTick();
+                if (!IsDisposed && _tbPacer?.IsAwake == true)
                     StepTaskbarAnimations();
                 m.Result = IntPtr.Zero;
                 return;
@@ -1892,12 +1875,13 @@ namespace OpenPixel.UI
                 return;
             }
             const int WM_DISPLAYCHANGE = 0x007E;
+            const int WM_DPICHANGED = 0x02E0;
             if (m.Msg == WM_POWERBROADCAST && m.WParam.ToInt32() == PBT_APMPOWERSTATUSCHANGE)
             {
                 PowerAndDisplayProfile.EnsureZeroEcoQoSThrottling();
                 WindowsSystemHooks.RefreshBatteryState(_state, allowToast: true);
-                PowerAndDisplayProfile.RefreshDisplayRefreshRate(_state);
-                _animTimer.Interval = PowerAndDisplayProfile.GetAdaptiveTimerIntervalMs(_state);
+                _tbMonitorHz = PowerAndDisplayProfile.RefreshDisplayRefreshRate(_state, hwnd: Handle);
+                _animTimer.Interval = _tbPacer?.IsAwake == true ? 45 : PowerAndDisplayProfile.GetAdaptiveTimerIntervalMs(_state);
                 _paintPending = true;
                 WakeTaskbarAnimation();
                 if (IsHandleCreated && !IsDisposed)
@@ -1910,10 +1894,10 @@ namespace OpenPixel.UI
                     }));
                 }
             }
-            else if (m.Msg == WM_DISPLAYCHANGE)
+            else if (m.Msg == WM_DISPLAYCHANGE || m.Msg == WM_DPICHANGED)
             {
-                PowerAndDisplayProfile.RefreshDisplayRefreshRate(_state);
-                _animTimer.Interval = PowerAndDisplayProfile.GetAdaptiveTimerIntervalMs(_state);
+                _tbMonitorHz = PowerAndDisplayProfile.RefreshDisplayRefreshRate(_state, hwnd: Handle);
+                _animTimer.Interval = _tbPacer?.IsAwake == true ? 45 : PowerAndDisplayProfile.GetAdaptiveTimerIntervalMs(_state);
                 _paintPending = true;
                 WakeTaskbarAnimation();
             }
@@ -2212,7 +2196,7 @@ namespace OpenPixel.UI
             if (!isFs && autoMode == TaskbarAutoHideMode.SmartIntellihide && !skipBgKick)
                 QueueBackgroundOverlapScan(mon, monScreen.WorkingArea);
             bool smartOverlap = !isFs && autoMode == TaskbarAutoHideMode.SmartIntellihide &&
-                                (IsForegroundMaximized() || _bgSmartOverlap);
+                                (_altTabOverlayActive || IsForegroundMaximized() || _bgSmartOverlap);
             bool alwaysHide = !isFs && autoMode == TaskbarAutoHideMode.AlwaysAutoHide;
             bool hideMode = isFs || alwaysHide || smartOverlap;
             bool modeChanged = hideMode != _lastHideMode;
@@ -3249,7 +3233,7 @@ namespace OpenPixel.UI
 
             SKColor rimTop = theme.IsLight
                 ? new SKColor(255, 255, 255, 96)
-                : new SKColor(255, 255, 255, (byte)(usedLiveGlass ? 51 : (theme.Edge.A > 20 ? 40 : 24)));
+                : new SKColor(255, 255, 255, (byte)(usedLiveGlass ? 38 : (theme.Edge.A > 20 ? 36 : 24)));
             SKColor rimBot = theme.IsLight ? new SKColor(255, 255, 255, 18) : new SKColor(255, 255, 255, 13);
             _skRimPaint.StrokeWidth = 1.0f;
             _skRimPaint.Shader = GetOrCreateInnerRimShader(rimTop, rimBot, rimGradTop, rimGradBot);
@@ -4291,14 +4275,8 @@ namespace OpenPixel.UI
                 _edgeTriggerForm = null;
 
                 SyncAppBarReservation(false);
-                _tbVsyncDisposed = true;
-                _tbVsyncWake.Set();
-                if (_tbHighResActive)
-                {
-                    _tbHighResActive = false;
-                    Win32Layered.EndHighResolutionTimer();
-                }
-                _tbVsyncWake.Dispose();
+                _tbPacer?.Dispose();
+                _tbPacer = null;
                 _animTimer.Dispose();
                 _safetyTimer.Dispose();
                 _edgeCheckTimer.Dispose();

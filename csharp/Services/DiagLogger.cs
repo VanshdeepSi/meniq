@@ -29,6 +29,13 @@ namespace OpenPixel.Services
         private static bool _tbTrackingSlide;
 
         private static double _maxUiTickMs;
+        private static double _sumUiTickMs;
+        private static int _uiTickCount;
+        private static readonly double[] _uiTickRing = new double[128];
+        private static int _uiTickRingPos;
+        private static int _uiTickRingCount;
+        private static readonly object TickSync = new();
+        private static int _tbSlideRedrawCount;
         private static bool _notchBackdropNonNull;
         private static byte _notchBackdropAlpha;
         private static bool _taskbarBackdropNonNull;
@@ -50,11 +57,38 @@ namespace OpenPixel.Services
 
         public static void RecordUiTickMs(double ms)
         {
-            if (ms > _maxUiTickMs) _maxUiTickMs = ms;
+            lock (TickSync)
+            {
+                if (ms > _maxUiTickMs) _maxUiTickMs = ms;
+                _sumUiTickMs += ms;
+                ++_uiTickCount;
+                _uiTickRing[_uiTickRingPos] = ms;
+                _uiTickRingPos = (_uiTickRingPos + 1) % _uiTickRing.Length;
+                if (_uiTickRingCount < _uiTickRing.Length) ++_uiTickRingCount;
+            }
             if (ms > 50.0 && Interlocked.Increment(ref _slowTickWarnings) <= 8)
             {
                 string line = $"[{DateTime.Now:HH:mm:ss.fff}] [SlowUiTick] UiTickMs={ms:F2}\r\n";
                 AppendAsync(line, resetFile: false);
+            }
+        }
+
+        private static void ComputeTickStats(out double avgMs, out double p95Ms, out double maxMs)
+        {
+            lock (TickSync)
+            {
+                maxMs = _maxUiTickMs;
+                avgMs = _uiTickCount > 0 ? (_sumUiTickMs / _uiTickCount) : 0.0;
+                if (_uiTickRingCount == 0)
+                {
+                    p95Ms = 0.0;
+                    return;
+                }
+                double[] copy = new double[_uiTickRingCount];
+                Array.Copy(_uiTickRing, copy, _uiTickRingCount);
+                Array.Sort(copy);
+                int idx = Math.Clamp((int)Math.Ceiling(copy.Length * 0.95) - 1, 0, copy.Length - 1);
+                p95Ms = copy[idx];
             }
         }
 
@@ -88,11 +122,17 @@ namespace OpenPixel.Services
             _tbTrackingSlide = true;
             _tbSlideStartTs = Stopwatch.GetTimestamp();
             _tbSlideFrames = 0;
+            Volatile.Write(ref _tbSlideRedrawCount, 0);
         }
 
         public static void OnTaskbarSlideFrame()
         {
             if (_tbTrackingSlide) Interlocked.Increment(ref _tbSlideFrames);
+        }
+
+        public static void OnTaskbarSlideRedraw()
+        {
+            if (_tbTrackingSlide) Interlocked.Increment(ref _tbSlideRedrawCount);
         }
 
         public static void OnTaskbarSlideSettled(GlobalAppState state)
@@ -127,14 +167,30 @@ namespace OpenPixel.Services
             }
             catch { }
 
+            float monHz = state != null && state.CurrentRefreshHz >= 24.0f
+                ? state.CurrentRefreshHz
+                : DisplayRefreshProfile.GetMonitorHz(IntPtr.Zero);
+            ComputeTickStats(out double avgMs, out double p95Ms, out double maxMs);
+            double achievedFps = 0.0;
+            if (notchFrames > 0 && notchDurMs > 1.0)
+                achievedFps = notchFrames / (notchDurMs / 1000.0);
+            else if (tbFrames > 0 && tbDurMs > 1.0)
+                achievedFps = tbFrames / (tbDurMs / 1000.0);
+            int slideRedraws = Volatile.Read(ref _tbSlideRedrawCount);
+
             var sb = new StringBuilder();
             sb.AppendLine($"=== [{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {stage} ===");
             sb.AppendLine($"RunningExePath: {Environment.ProcessPath ?? ""}");
             sb.AppendLine($"Version: {AppVersion.Value} · #{AppVersion.GitHash}");
+            sb.AppendLine($"DetectedMonitorHz: {monHz:F2}");
             sb.AppendLine($"ResolvedWallpaperPath: {wpPath}");
             sb.AppendLine($"WallpaperLastWriteUtc: {(wpMtime == DateTime.MinValue ? "unknown" : wpMtime.ToString("O"))}");
             sb.AppendLine("PrintWindowCallsCount: 0");
-            sb.AppendLine($"MaxUiTickMs: {_maxUiTickMs:F2}");
+            sb.AppendLine($"AvgUiTickMs: {avgMs:F2}");
+            sb.AppendLine($"P95UiTickMs: {p95Ms:F2}");
+            sb.AppendLine($"MaxUiTickMs: {maxMs:F2}");
+            sb.AppendLine($"AchievedAnimFps: {achievedFps:F1}");
+            sb.AppendLine($"TaskbarSlideRedrawCount: {slideRedraws}");
             sb.AppendLine($"ReduceMotion: {s?.ReduceMotion ?? false}");
             sb.AppendLine($"Surface: {s?.Theme.ToString() ?? "Unknown"}");
             sb.AppendLine($"GlassBlur: {s?.GlassBlurRadius ?? 0.0f:F1}");

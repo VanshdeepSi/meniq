@@ -14,18 +14,30 @@ namespace OpenPixel.Core
             Damping = damping;
             Mass = mass;
         }
+
+        public static SpringSpec FromResponse(float responseSec, float dampingRatio, float mass = 1.0f)
+        {
+            float r = Math.Clamp(responseSec, 0.04f, 2.0f);
+            float m = Math.Max(0.05f, mass);
+            float omega = (2.0f * MathF.PI) / r;
+            float k = omega * omega * m;
+            float c = 2.0f * dampingRatio * omega * m;
+            return new SpringSpec(k, c, m);
+        }
     }
 
     public static class SpringPresets
     {
-        // Silky, critically-damped Dynamic Island spring curves (zero harsh snap or wobble)
-        public static readonly SpringSpec Open      = new(195.0f, 27.9f, 1.0f);
-        public static readonly SpringSpec Close     = new(175.0f, 26.5f, 1.0f);
-        public static readonly SpringSpec Fade      = new(320.0f, 35.8f, 1.0f);
-        public static readonly SpringSpec Panel     = new(420.0f, 41.0f, 1.0f);
-        public static readonly SpringSpec TabResize = new(245.0f, 31.3f, 1.0f);
-        public static readonly SpringSpec Bloom     = new(280.0f, 33.5f, 1.0f);
-        public static readonly SpringSpec DockSlide = new(290.0f, 34.0f, 1.0f);
+        // ProMotion-calibrated analytical spring curves (identical trajectories across 60Hz-360Hz)
+        public static readonly SpringSpec Open      = SpringSpec.FromResponse(0.28f, 0.86f);
+        public static readonly SpringSpec Close     = SpringSpec.FromResponse(0.22f, 0.94f);
+        public static readonly SpringSpec Fade      = SpringSpec.FromResponse(0.20f, 0.95f);
+        public static readonly SpringSpec Panel     = SpringSpec.FromResponse(0.22f, 0.88f);
+        public static readonly SpringSpec TabResize = SpringSpec.FromResponse(0.24f, 0.88f);
+        public static readonly SpringSpec Bloom     = SpringSpec.FromResponse(0.16f, 0.88f);
+        public static readonly SpringSpec DockSlide = SpringSpec.FromResponse(0.20f, 0.92f);
+        public static readonly SpringSpec DockWave  = SpringSpec.FromResponse(0.14f, 0.90f);
+        public static readonly SpringSpec Scroll    = SpringSpec.FromResponse(0.18f, 0.95f);
 
         public static float CubicEaseOut(float t)
         {
@@ -117,18 +129,54 @@ namespace OpenPixel.Core
                 return false;
             }
 
-            float dtTotal = Math.Clamp(elapsedSec * speedMultiplier, 0.001f, 0.064f);
-            const float h = 1.0f / 240.0f;
-            int steps = Math.Max(1, (int)MathF.Ceiling(dtTotal / h));
-            float dt = dtTotal / steps;
+            // Closed-form analytical damped harmonic oscillator (underdamped, critically damped, overdamped).
+            // Eliminates variable-dt Euler integration error so motion is identical from 60Hz to 360Hz.
+            double dt = Math.Clamp(elapsedSec * speedMultiplier, 0.001, 0.025);
+            double mass = Math.Max(0.01, spec.Mass);
+            double stiffness = Math.Max(0.01, spec.Stiffness);
+            double damping = Math.Max(0.0, spec.Damping);
 
-            for (int i = 0; i < steps; ++i)
+            double omega0 = Math.Sqrt(stiffness / mass);
+            double zeta = damping / (2.0 * Math.Sqrt(stiffness * mass));
+            double x0 = Value - Target;
+            double v0 = Velocity;
+            double x, v;
+
+            if (Math.Abs(zeta - 1.0) <= 1e-4)
             {
-                float displacement = Value - Target;
-                float accel = (-spec.Stiffness * displacement - spec.Damping * Velocity) / spec.Mass;
-                Velocity += accel * dt;
-                Value += Velocity * dt;
+                double exp = Math.Exp(-omega0 * dt);
+                double a = x0;
+                double b = v0 + omega0 * x0;
+                double poly = a + b * dt;
+                x = exp * poly;
+                v = exp * (b - omega0 * poly);
             }
+            else if (zeta < 1.0)
+            {
+                double wd = omega0 * Math.Sqrt(1.0 - zeta * zeta);
+                double decay = Math.Exp(-zeta * omega0 * dt);
+                double a = x0;
+                double b = (v0 + zeta * omega0 * x0) / wd;
+                double cos = Math.Cos(wd * dt);
+                double sin = Math.Sin(wd * dt);
+                x = decay * (a * cos + b * sin);
+                v = decay * ((b * wd - zeta * omega0 * a) * cos - (a * wd + zeta * omega0 * b) * sin);
+            }
+            else
+            {
+                double sq = Math.Sqrt(zeta * zeta - 1.0);
+                double r1 = -omega0 * (zeta - sq);
+                double r2 = -omega0 * (zeta + sq);
+                double c2 = (v0 - r1 * x0) / (r2 - r1);
+                double c1 = x0 - c2;
+                double e1 = Math.Exp(r1 * dt);
+                double e2 = Math.Exp(r2 * dt);
+                x = c1 * e1 + c2 * e2;
+                v = c1 * r1 * e1 + c2 * r2 * e2;
+            }
+
+            Value = Target + (float)x;
+            Velocity = (float)v;
 
             if (IsSettled())
             {

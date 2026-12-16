@@ -1,9 +1,12 @@
 using System;
 using System.Diagnostics;
+using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using OpenPixel.Core;
+using OpenPixel.Rendering;
 
 namespace OpenPixel.Services
 {
@@ -100,6 +103,26 @@ namespace OpenPixel.Services
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern bool EnumDisplaySettingsW(string lpszDeviceName, int iModeNum, ref DEVMODEW lpDevMode);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool EnumDisplaySettingsExW(string lpszDeviceName, int iModeNum, ref DEVMODEW lpDevMode, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFOEXW lpmi);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct MONITORINFOEXW
+        {
+            public uint cbSize;
+            public int rcLeft, rcTop, rcRight, rcBottom;
+            public int rcWorkLeft, rcWorkTop, rcWorkRight, rcWorkBottom;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string szDevice;
+        }
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmGetCompositionTimingInfo(IntPtr hwnd, ref byte pTimingInfo);
@@ -206,39 +229,74 @@ namespace OpenPixel.Services
             return state?.Settings?.PauseEffectsOnBattery == true && IsWindowsBatterySaverActive();
         }
 
-        public static float RefreshDisplayRefreshRate(GlobalAppState state, Screen targetScreen = null)
+        public static float QueryMonitorRefreshHz(IntPtr hwnd, Screen fallbackScreen = null)
         {
-            float hz = 60.0f;
+            float hz = 0.0f;
             try
             {
-                Screen scr = targetScreen ?? Screen.PrimaryScreen;
-                var dm = new DEVMODEW { dmSize = (ushort)Marshal.SizeOf<DEVMODEW>() };
-                if (scr != null && EnumDisplaySettingsW(scr.DeviceName, ENUM_CURRENT_SETTINGS, ref dm) && dm.dmDisplayFrequency >= 24)
+                string devName = null;
+                if (hwnd != IntPtr.Zero)
                 {
-                    hz = dm.dmDisplayFrequency;
-                }
-                else
-                {
-                    byte[] raw = new byte[292];
-                    BitConverter.TryWriteBytes(raw, 292);
-                    if (DwmGetCompositionTimingInfo(IntPtr.Zero, ref raw[0]) == 0)
+                    IntPtr hMon = MonitorFromWindow(hwnd, 2 /* MONITOR_DEFAULTTONEAREST */);
+                    if (hMon != IntPtr.Zero)
                     {
-                        uint num = BitConverter.ToUInt32(raw, 4);
-                        uint den = BitConverter.ToUInt32(raw, 8);
-                        if (den > 0 && num > 0)
-                            hz = (float)num / den;
+                        var mi = new MONITORINFOEXW { cbSize = (uint)Marshal.SizeOf<MONITORINFOEXW>() };
+                        if (GetMonitorInfoW(hMon, ref mi) && !string.IsNullOrWhiteSpace(mi.szDevice))
+                            devName = mi.szDevice;
+                    }
+                }
+                if (string.IsNullOrWhiteSpace(devName))
+                    devName = (fallbackScreen ?? Screen.PrimaryScreen)?.DeviceName;
+
+                if (!string.IsNullOrWhiteSpace(devName))
+                {
+                    var dm = new DEVMODEW { dmSize = (ushort)Marshal.SizeOf<DEVMODEW>() };
+                    if ((EnumDisplaySettingsExW(devName, ENUM_CURRENT_SETTINGS, ref dm, 0) ||
+                         EnumDisplaySettingsW(devName, ENUM_CURRENT_SETTINGS, ref dm)) &&
+                        dm.dmDisplayFrequency >= 24)
+                    {
+                        hz = dm.dmDisplayFrequency;
+                    }
+                }
+
+                // Prefer DWM exact fractional rate (e.g. 143.998Hz / 239.96Hz) when matching integer display frequency.
+                byte[] raw = new byte[292];
+                BitConverter.TryWriteBytes(raw, 292);
+                if (DwmGetCompositionTimingInfo(IntPtr.Zero, ref raw[0]) == 0)
+                {
+                    uint num = BitConverter.ToUInt32(raw, 4);
+                    uint den = BitConverter.ToUInt32(raw, 8);
+                    if (den > 0 && num > 0)
+                    {
+                        float dwmHz = (float)num / den;
+                        if (hz <= 0.0f || MathF.Abs(dwmHz - hz) <= 3.0f)
+                            hz = dwmHz;
                     }
                 }
             }
             catch { }
 
-            hz = Math.Clamp(hz, 30.0f, 240.0f);
+            return Math.Clamp(hz > 24.0f ? hz : 60.0f, 30.0f, 360.0f);
+        }
+
+        public static float RefreshDisplayRefreshRate(GlobalAppState state, Screen targetScreen = null, IntPtr hwnd = default)
+        {
+            float hz = QueryMonitorRefreshHz(hwnd, targetScreen);
             if (state != null)
             {
                 state.CurrentRefreshHz = hz;
                 state.IsOnBattery = IsBatteryLowPowerActive(state);
             }
             return hz;
+        }
+
+        public static int GetAdaptiveTimerIntervalMs(GlobalAppState state)
+        {
+            float hz = state != null && state.CurrentRefreshHz >= 30.0f ? state.CurrentRefreshHz : 60.0f;
+            bool onBattery = IsBatteryLowPowerActive(state);
+            if (onBattery)
+                hz = Math.Min(hz, 60.0f);
+            return Math.Clamp((int)MathF.Floor(1000.0f / hz) - 1, 2, 16);
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -263,14 +321,143 @@ namespace OpenPixel.Services
             }
             catch { return false; }
         }
+    }
 
-        public static int GetAdaptiveTimerIntervalMs(GlobalAppState state)
+    public static class DisplayRefreshProfile
+    {
+        public static float GetMonitorHz(IntPtr hwnd, Screen fallbackScreen = null)
+            => PowerAndDisplayProfile.QueryMonitorRefreshHz(hwnd, fallbackScreen);
+
+        public static double GetTargetFrameMs(float hz)
+            => 1000.0 / Math.Clamp(hz, 30.0f, 360.0f);
+    }
+
+    /// <summary>
+    /// Precision DwmFlush() VBlank pacer with VRR / early-return Stopwatch guard.
+    /// Sleeps at 0% CPU when idle; locks cleanly from 60Hz through 360Hz while waking.
+    /// </summary>
+    public sealed class DwmVSyncPacer : IDisposable
+    {
+        [DllImport("dwmapi.dll")] private static extern int DwmFlush();
+        [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        private readonly string _threadName;
+        private readonly uint _messageId;
+        private readonly Func<float> _getRefreshHz;
+        private readonly ManualResetEventSlim _wake = new(false);
+        private Thread _thread;
+        private IntPtr _hwnd;
+        private int _queued;
+        private bool _highResHeld;
+        private volatile bool _disposed;
+
+        public DwmVSyncPacer(string threadName, uint messageId, Func<float> getRefreshHz)
         {
-            float hz = state != null && state.CurrentRefreshHz >= 30.0f ? state.CurrentRefreshHz : 60.0f;
-            bool onBattery = IsBatteryLowPowerActive(state);
-            if (onBattery)
-                hz = Math.Min(hz, 60.0f);
-            return Math.Clamp((int)MathF.Floor(1000.0f / hz) - 1, 5, 16);
+            _threadName = threadName;
+            _messageId = messageId;
+            _getRefreshHz = getRefreshHz ?? (() => 60.0f);
+        }
+
+        public bool IsAwake => _wake.IsSet && !_disposed;
+
+        public void SetHwnd(IntPtr hwnd) => Volatile.Write(ref _hwnd, hwnd);
+
+        public void Wake(IntPtr hwnd)
+        {
+            if (_disposed) return;
+            if (hwnd != IntPtr.Zero) Volatile.Write(ref _hwnd, hwnd);
+            EnsureThreadStarted();
+            if (!_highResHeld)
+            {
+                _highResHeld = true;
+                Win32Layered.BeginHighResolutionTimer();
+            }
+            _wake.Set();
+        }
+
+        public void Sleep()
+        {
+            _wake.Reset();
+            if (_highResHeld)
+            {
+                _highResHeld = false;
+                Win32Layered.EndHighResolutionTimer();
+            }
+        }
+
+        public void AckTick() => Interlocked.Exchange(ref _queued, 0);
+
+        private void EnsureThreadStarted()
+        {
+            if (_thread != null || _disposed) return;
+            _thread = new Thread(PumpLoop)
+            {
+                IsBackground = true,
+                Name = _threadName,
+                Priority = ThreadPriority.AboveNormal
+            };
+            _thread.Start();
+        }
+
+        private void PumpLoop()
+        {
+            long nextTargetTs = 0;
+            while (!_disposed)
+            {
+                try { _wake.Wait(); }
+                catch { break; }
+                if (_disposed) break;
+
+                float hz = Math.Clamp(_getRefreshHz(), 30.0f, 360.0f);
+                double targetMs = 1000.0 / hz;
+                long targetTicks = Math.Max(1L, (long)Math.Round(Stopwatch.Frequency / (double)hz));
+
+                long t0 = Stopwatch.GetTimestamp();
+                int hr = DwmFlush();
+                long t1 = Stopwatch.GetTimestamp();
+                double elapsedMs = (t1 - t0) * 1000.0 / Stopwatch.Frequency;
+
+                if (hr < 0 || elapsedMs < targetMs * 0.60)
+                {
+                    if (nextTargetTs == 0 || (t1 - nextTargetTs) > targetTicks * 2)
+                        nextTargetTs = t0 + targetTicks;
+                    else
+                        nextTargetTs += targetTicks;
+
+                    while (!_disposed && _wake.IsSet)
+                    {
+                        long nowTs = Stopwatch.GetTimestamp();
+                        if (nowTs >= nextTargetTs) break;
+                        double remMs = (nextTargetTs - nowTs) * 1000.0 / Stopwatch.Frequency;
+                        if (remMs > 2.2) Thread.Sleep((int)(remMs - 1.2));
+                        else Thread.SpinWait(24);
+                    }
+                }
+                else
+                {
+                    nextTargetTs = t1;
+                }
+
+                if (_disposed || !_wake.IsSet)
+                {
+                    nextTargetTs = 0;
+                    continue;
+                }
+
+                IntPtr hwnd = Volatile.Read(ref _hwnd);
+                if (hwnd != IntPtr.Zero && Interlocked.CompareExchange(ref _queued, 1, 0) == 0)
+                {
+                    if (!PostMessageW(hwnd, _messageId, IntPtr.Zero, IntPtr.Zero))
+                        Interlocked.Exchange(ref _queued, 0);
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            _disposed = true;
+            Sleep();
+            try { _wake.Set(); } catch { }
         }
     }
 }

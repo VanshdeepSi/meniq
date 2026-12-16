@@ -43,6 +43,7 @@ namespace OpenPixel.Rendering
         private int _surfaceW = 0;
         private int _surfaceH = 0;
         private float _dpiScale = 1.0f;
+        private Rectangle _prevDirtyPx = Rectangle.Empty;
 
         // Full-resolution SkiaSharp (SKRuntimeEffect SkSL + SKImageFilter.CreateBlur) Liquid Glass
         private readonly SkiaLiquidGlass _skiaGlass = new();
@@ -137,16 +138,32 @@ namespace OpenPixel.Rendering
             return opacity >= 0.999f ? color : Color.FromArgb((int)MathF.Round(color.A * opacity), color.R, color.G, color.B);
         }
 
-        public bool BeginLayeredFrame(int widthPx, int heightPx, float dpiScale)
+        private unsafe void ClearDibRect(Rectangle rect)
+        {
+            if (_dibBits == IntPtr.Zero || _surfaceW <= 0 || _surfaceH <= 0) return;
+            Rectangle clamped = Rectangle.Intersect(rect, new Rectangle(0, 0, _surfaceW, _surfaceH));
+            if (clamped.Width <= 0 || clamped.Height <= 0) return;
+            int stride = _surfaceW * 4;
+            int rowBytes = clamped.Width * 4;
+            byte* basePtr = (byte*)_dibBits + clamped.Top * stride + clamped.Left * 4;
+            for (int y = 0; y < clamped.Height; ++y)
+            {
+                new Span<byte>(basePtr + y * stride, rowBytes).Clear();
+            }
+        }
+
+        public bool BeginLayeredFrame(int widthPx, int heightPx, float dpiScale, RectangleF? dirtyDipBounds = null)
         {
             if (widthPx <= 4 || heightPx <= 4 || widthPx > 4096 || heightPx > 4096) return false;
             _dpiScale = Math.Clamp(dpiScale, 0.5f, 4.0f);
 
             try
             {
+                bool freshlyAllocated = false;
                 if (_memDc == IntPtr.Zero || widthPx != _surfaceW || heightPx != _surfaceH || _dibBits == IntPtr.Zero)
                 {
                     ReleaseSurface();
+                    _prevDirtyPx = Rectangle.Empty;
 
                     IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
                     if (screenDc == IntPtr.Zero) return false;
@@ -174,11 +191,35 @@ namespace OpenPixel.Rendering
                     _g = Graphics.FromImage(_managedSurface);
                     _surfaceW = widthPx;
                     _surfaceH = heightPx;
+                    freshlyAllocated = true;
                 }
 
                 _g.ResetTransform();
                 _g.ResetClip();
-                _g.Clear(Color.Transparent);
+                if (dirtyDipBounds.HasValue)
+                {
+                    RectangleF db = dirtyDipBounds.Value;
+                    int pxL = Math.Clamp((int)MathF.Floor(db.Left * _dpiScale), 0, _surfaceW);
+                    int pxT = Math.Clamp((int)MathF.Floor(db.Top * _dpiScale), 0, _surfaceH);
+                    int pxR = Math.Clamp((int)MathF.Ceiling(db.Right * _dpiScale), 0, _surfaceW);
+                    int pxB = Math.Clamp((int)MathF.Ceiling(db.Bottom * _dpiScale), 0, _surfaceH);
+                    var currDirty = Rectangle.FromLTRB(pxL, pxT, Math.Max(pxL, pxR), Math.Max(pxT, pxB));
+
+                    if (!freshlyAllocated && !_prevDirtyPx.IsEmpty)
+                    {
+                        ClearDibRect(Rectangle.Union(_prevDirtyPx, currDirty));
+                    }
+                    else if (!freshlyAllocated)
+                    {
+                        ClearDibRect(new Rectangle(0, 0, _surfaceW, _surfaceH));
+                    }
+                    _prevDirtyPx = currDirty;
+                }
+                else
+                {
+                    if (!freshlyAllocated) ClearDibRect(new Rectangle(0, 0, _surfaceW, _surfaceH));
+                    _prevDirtyPx = Rectangle.Empty;
+                }
                 _g.ScaleTransform(_dpiScale, _dpiScale);
                 _g.SmoothingMode = SmoothingMode.AntiAlias;
                 _g.PixelOffsetMode = PixelOffsetMode.HighQuality;
