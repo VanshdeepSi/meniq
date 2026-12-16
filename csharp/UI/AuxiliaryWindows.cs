@@ -884,6 +884,18 @@ namespace OpenPixel.UI
             }
         }
 
+        internal static readonly UIntPtr MeniqExtraInfo = new(0x4D454E51);
+        private static long _lastSearchHotkeyMs;
+
+        internal static void MarkSearchHotkeyTriggered()
+            => System.Threading.Interlocked.Exchange(ref _lastSearchHotkeyMs, Environment.TickCount64);
+
+        internal static bool WasSearchHotkeyRecent(long withinMs)
+        {
+            long prev = System.Threading.Interlocked.Read(ref _lastSearchHotkeyMs);
+            return prev != 0 && (Environment.TickCount64 - prev) <= withinMs;
+        }
+
         public static void ToggleTaskbarSearch(GlobalAppState state)
         {
             BottomTaskbarForm tb = _taskbarForm;
@@ -1788,9 +1800,7 @@ namespace OpenPixel.UI
                         else if (wc == "Windows.UI.Core.CoreWindow" || wc == "XamlExplorerHostIslandWindow")
                         {
                             bool interceptedSearchHost = false;
-                            if (wc == "Windows.UI.Core.CoreWindow" &&
-                                _state?.Settings?.BottomTaskbarEnabled == true &&
-                                _state.Settings.UseMeniqStartMenu)
+                            if (_state?.Settings?.BottomTaskbarEnabled == true && _state.Settings.UseMeniqStartMenu)
                             {
                                 string exeName = TryGetHwndProcessExeNameNoExt(hwnd);
                                 if (exeName.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) ||
@@ -1798,23 +1808,67 @@ namespace OpenPixel.UI
                                 {
                                     interceptedSearchHost = true;
                                     long nowSc = Environment.TickCount64;
-                                    if (nowSc - _lastSearchInterceptMs >= 450)
+                                    if (nowSc - _lastSearchInterceptMs >= 400)
                                     {
                                         _lastSearchInterceptMs = nowSc;
                                         try
                                         {
+                                            // Send hardware ESC to dismiss SearchHost across UIPI/AppContainer boundaries
+                                            Win32Layered.keybd_event(0x1B, 0, 0, AuxiliaryWindows.MeniqExtraInfo);
+                                            Win32Layered.keybd_event(0x1B, 0, 2, AuxiliaryWindows.MeniqExtraInfo);
                                             PostMessageW(hwnd, 0x0006 /* WM_ACTIVATE */, IntPtr.Zero, IntPtr.Zero);
-                                            Win32Layered.ShowWindow(hwnd, 0);
                                         }
                                         catch { }
-                                        try
+
+                                        _ = System.Threading.Tasks.Task.Run(async () =>
                                         {
-                                            BeginInvoke(new Action(() =>
+                                            try { await System.Threading.Tasks.Task.Delay(50).ConfigureAwait(false); } catch { }
+                                            if (IsDisposed || !IsHandleCreated) return;
+                                            try
                                             {
-                                                if (!IsDisposed) ToggleSearchFromHotkey();
-                                            }));
-                                        }
-                                        catch { }
+                                                BeginInvoke(new Action(() =>
+                                                {
+                                                    if (IsDisposed) return;
+                                                    if (AuxiliaryWindows.WasSearchHotkeyRecent(600))
+                                                    {
+                                                        _startMenuForm?.ForceFocusIfVisible();
+                                                        return;
+                                                    }
+                                                    long nowUi = Environment.TickCount64;
+                                                    bool justHidden = _startMenuForm != null && !_startMenuForm.IsDisposed &&
+                                                                      (nowUi - _startMenuForm.LastHiddenMs) < 350;
+                                                    if (_startMenuForm != null && !_startMenuForm.IsDisposed && _startMenuForm.Visible && _startMenuForm.IsSearchMode)
+                                                    {
+                                                        _startMenuForm.HideMenu();
+                                                        RenderNow();
+                                                        return;
+                                                    }
+                                                    if (!justHidden)
+                                                        OpenSearchWindow();
+                                                }));
+                                            }
+                                            catch { }
+
+                                            // 160ms safety guard if SearchHost re-grabbed focus
+                                            try { await System.Threading.Tasks.Task.Delay(110).ConfigureAwait(false); } catch { }
+                                            if (IsDisposed || !IsHandleCreated) return;
+                                            try
+                                            {
+                                                IntPtr fgNow = Win32Layered.GetForegroundWindow();
+                                                string fgExe = TryGetHwndProcessExeNameNoExt(fgNow);
+                                                if (fgExe.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) ||
+                                                    fgExe.Equals("SearchApp", StringComparison.OrdinalIgnoreCase))
+                                                {
+                                                    Win32Layered.keybd_event(0x1B, 0, 0, AuxiliaryWindows.MeniqExtraInfo);
+                                                    Win32Layered.keybd_event(0x1B, 0, 2, AuxiliaryWindows.MeniqExtraInfo);
+                                                    BeginInvoke(new Action(() =>
+                                                    {
+                                                        if (!IsDisposed) _startMenuForm?.ForceFocusIfVisible();
+                                                    }));
+                                                }
+                                            }
+                                            catch { }
+                                        });
                                     }
                                 }
                             }
@@ -5842,6 +5896,11 @@ namespace OpenPixel.UI
                     HideMenu();
                 }
             };
+        }
+
+        public void ForceFocusIfVisible()
+        {
+            if (!IsDisposed && Visible) ForceForegroundFocus();
         }
 
         private void ForceForegroundFocus()

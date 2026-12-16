@@ -475,6 +475,7 @@ namespace OpenPixel.UI
         private uint _winKeyDownVk;
         private bool _winComboUsed;
         private long _winDownTickMs;
+        private uint _swallowedSearchVk;
 
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
@@ -598,6 +599,11 @@ namespace OpenPixel.UI
                                 }
                             }
                         }
+                        else if (isUp && _swallowedSearchVk != 0 && kb.vkCode == _swallowedSearchVk)
+                        {
+                            _swallowedSearchVk = 0;
+                            return (IntPtr)1;
+                        }
                         else if (isDown && (kb.vkCode == (uint)Keys.S || kb.vkCode == (uint)Keys.Q))
                         {
                             bool winDown = _winKeyDownVk != 0
@@ -609,6 +615,8 @@ namespace OpenPixel.UI
                             if (winDown && !modOther)
                             {
                                 _winComboUsed = true;
+                                _swallowedSearchVk = kb.vkCode;
+                                AuxiliaryWindows.MarkSearchHotkeyTriggered();
                                 keybd_event(0xFF, 0, 0, MeniqExtraInfo);
                                 keybd_event(0xFF, 0, KEYEVENTF_KEYUP, MeniqExtraInfo);
                                 MarshalToUi(() => AuxiliaryWindows.ToggleTaskbarSearch(_state));
