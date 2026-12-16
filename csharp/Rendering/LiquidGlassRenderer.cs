@@ -742,6 +742,8 @@ namespace OpenPixel.Rendering
 
         private Bitmap _albumBlurBitmap;
         private Image _albumBlurSource;
+        private ImageAttributes _cachedAlbumImgAttrs;
+        private int _cachedAlbumAlphaKey = -1;
 
         private Bitmap GetOrBuildBlurredAlbumArt(Image src)
         {
@@ -836,12 +838,18 @@ namespace OpenPixel.Rendering
                 float drawW = width + 56.0f;
                 float drawH = height + 40.0f;
 
-                using var ia = new ImageAttributes();
-                ia.SetColorMatrix(new ColorMatrix { Matrix33 = 0.72f * a });
-                ia.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
+                int alphaKey = Math.Clamp((int)MathF.Round(0.72f * a * 200.0f), 0, 200);
+                if (_cachedAlbumImgAttrs == null || _cachedAlbumAlphaKey != alphaKey)
+                {
+                    _cachedAlbumImgAttrs?.Dispose();
+                    _cachedAlbumImgAttrs = new ImageAttributes();
+                    _cachedAlbumImgAttrs.SetColorMatrix(new ColorMatrix { Matrix33 = alphaKey / 200.0f });
+                    _cachedAlbumImgAttrs.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
+                    _cachedAlbumAlphaKey = alphaKey;
+                }
                 _g.DrawImage(blurArt,
                     new Rectangle((int)drawLeft, (int)drawTop, (int)drawW, (int)drawH),
-                    0, 0, blurArt.Width, blurArt.Height, GraphicsUnit.Pixel, ia);
+                    0, 0, blurArt.Width, blurArt.Height, GraphicsUnit.Pixel, _cachedAlbumImgAttrs);
 
                 // Multi-stop smooth radial + diagonal ambient color wash blended cleanly to deep obsidian
                 Color dom = BoostMusicTint(_albumDomColor);
@@ -881,11 +889,18 @@ namespace OpenPixel.Rendering
                 float drawTop = top - 8.0f;
                 float drawW = width + 32.0f;
                 float drawH = height + 16.0f;
-                using var ia = new ImageAttributes();
-                ia.SetColorMatrix(new ColorMatrix { Matrix33 = 0.88f * a });
+                int alphaKey = Math.Clamp((int)MathF.Round(0.88f * a * 200.0f), 0, 200);
+                if (_cachedAlbumImgAttrs == null || _cachedAlbumAlphaKey != alphaKey)
+                {
+                    _cachedAlbumImgAttrs?.Dispose();
+                    _cachedAlbumImgAttrs = new ImageAttributes();
+                    _cachedAlbumImgAttrs.SetColorMatrix(new ColorMatrix { Matrix33 = alphaKey / 200.0f });
+                    _cachedAlbumImgAttrs.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
+                    _cachedAlbumAlphaKey = alphaKey;
+                }
                 _g.DrawImage(blurArt,
                     new Rectangle((int)drawLeft, (int)drawTop, (int)drawW, (int)drawH),
-                    0, 0, blurArt.Width, blurArt.Height, GraphicsUnit.Pixel, ia);
+                    0, 0, blurArt.Width, blurArt.Height, GraphicsUnit.Pixel, _cachedAlbumImgAttrs);
             }
             else
             {
@@ -2083,6 +2098,9 @@ namespace OpenPixel.Rendering
             _albumBlurFilter = null;
             _albumSatFilter?.Dispose();
             _albumSatFilter = null;
+            _cachedAlbumImgAttrs?.Dispose();
+            _cachedAlbumImgAttrs = null;
+            _cachedAlbumAlphaKey = -1;
             foreach (Font font in _fontCache.Values) font.Dispose();
             _fontCache.Clear();
             foreach (Font font in _customFontCache.Values) font.Dispose();
@@ -2157,6 +2175,7 @@ namespace OpenPixel.Rendering
         [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
         [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc, uint crKey, ref BLENDFUNCTION pblend, uint dwFlags);
+        [DllImport("user32.dll")] public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, IntPtr pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc, uint crKey, ref BLENDFUNCTION pblend, uint dwFlags);
         [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
         [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CURSORINFO pci);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();

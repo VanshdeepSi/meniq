@@ -759,6 +759,9 @@ namespace OpenPixel.UI
             catch { }
         }
 
+        public static bool IsTrayOverflowOpen =>
+            _taskbarForm != null && !_taskbarForm.IsDisposed && _taskbarForm.IsTrayOverflowVisible;
+
         public static void RequestTaskbarGlassWake()
         {
             BottomTaskbarForm tb = _taskbarForm;
@@ -1365,7 +1368,21 @@ namespace OpenPixel.UI
         private readonly System.Windows.Forms.Timer _safetyTimer = new() { Interval = 500 };
         private readonly System.Windows.Forms.Timer _edgeCheckTimer = new() { Interval = 80 };
         private readonly System.Windows.Forms.Timer _dragHoverTimer = new() { Interval = 450 };
-        private readonly System.Windows.Forms.Timer _reconcileDebounceTimer = new() { Interval = 45 };
+        private readonly System.Windows.Forms.Timer _reconcileDebounceTimer = new() { Interval = 25 };
+        private int _lastMovePxX = int.MinValue;
+        private int _lastMovePxY = int.MinValue;
+
+        internal bool IsTrayOverflowVisible =>
+            _trayExpanded || (_trayOverflowPopup != null && !_trayOverflowPopup.IsDisposed && _trayOverflowPopup.Visible);
+
+        private (int ShownY, int HiddenY, int CurrentY) ComputeDockY(Rectangle monitor, int physH, float slide01)
+        {
+            int shownY = monitor.Bottom - physH - BottomMargin;
+            int hiddenY = monitor.Bottom + 48;
+            float reveal01 = 1.0f - Math.Clamp(slide01, 0.0f, 1.0f);
+            int currentY = (int)MathF.Round(hiddenY + (shownY - hiddenY) * reveal01);
+            return (shownY, hiddenY, currentY);
+        }
 
         private List<TaskbarApp> _cachedDockApps = new();
         private IReadOnlyList<TrayEntry> _cachedTray = Array.Empty<TrayEntry>();
@@ -1778,7 +1795,7 @@ namespace OpenPixel.UI
         private bool AreTaskbarAnimationsSettled()
         {
             if (_paintPending) return false;
-            if (MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f || !_hideSlideSpring.IsSettled()) return false;
+            if (MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.001f || !_hideSlideSpring.IsSettled()) return false;
             if (MathF.Abs(_waveAmp - _waveTargetAmp) >= 0.02f) return false;
             if (_mouseX > 0.0f && MathF.Abs(_mouseX - _waveX) > 0.25f) return false;
             foreach (KeyValuePair<string, float> pair in _animTargets)
@@ -1816,13 +1833,26 @@ namespace OpenPixel.UI
             }
 
             bool slideMoved = false;
+            bool justSettledRevealed = false;
             _hideSlideSpring.SetTarget(_hideSlideTarget * 100.0f, _state.Settings.ReduceMotion);
             bool slideStepMoved = _hideSlideSpring.Step(dt, in SpringPresets.DockSlide, 1.0f, _state.Settings.ReduceMotion);
             float slideNext = Math.Clamp(_hideSlideSpring.Value / 100.0f, 0.0f, 1.0f);
-            if (_hideSlideTarget >= 0.99f && slideNext >= 0.985f)
+            if (_hideSlideTarget >= 0.99f && (slideNext >= 0.999f || _hideSlideSpring.IsSettled()))
             {
+                if (_hideSlide01 < 0.999f) slideMoved = true;
                 slideNext = 1.0f;
                 _hideSlideSpring.Snap(100.0f);
+                slideStepMoved = false;
+            }
+            else if (_hideSlideTarget <= 0.01f && (slideNext <= 0.001f || _hideSlideSpring.IsSettled()))
+            {
+                if (_hideSlide01 > 0.001f)
+                {
+                    slideMoved = true;
+                    justSettledRevealed = true;
+                }
+                slideNext = 0.0f;
+                _hideSlideSpring.Snap(0.0f);
                 slideStepMoved = false;
             }
             if (slideStepMoved || MathF.Abs(slideNext - _hideSlide01) > 0.0005f)
@@ -1860,9 +1890,15 @@ namespace OpenPixel.UI
             int minute = DateTime.Now.Minute;
             if (minute != _clockMinute) { _clockMinute = minute; contentMoved = true; }
 
-            bool activelySliding = MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f || !_hideSlideSpring.IsSettled();
+            bool activelySliding = MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.001f || !_hideSlideSpring.IsSettled();
             bool hoverMagnifying = _waveTargetAmp > 0.1f || MathF.Abs(_waveAmp - _waveTargetAmp) > 0.05f;
-            if ((!activelySliding || hoverMagnifying || !_hasRenderedFrame || _parkedHidden) &&
+            if (justSettledRevealed)
+            {
+                _parkedHidden = false;
+                _paintPending = true;
+                RenderNow();
+            }
+            else if ((!activelySliding || hoverMagnifying || !_hasRenderedFrame || _parkedHidden) &&
                 (contentMoved || _paintPending) &&
                 Stopwatch.GetElapsedTime(_lastPaintTicks, nowTicks).TotalMilliseconds >= 3.0)
             {
@@ -1878,7 +1914,7 @@ namespace OpenPixel.UI
                     _parkedHidden = false;
                     RenderNow();
                 }
-                else if (_hideSlide01 >= 0.985f && _hideSlideTarget >= 0.985f)
+                else if (_hideSlide01 >= 0.999f && _hideSlideTarget >= 0.99f)
                 {
                     ParkTaskbarOffscreenZero(TargetMonitor().Bounds);
                 }
@@ -1886,13 +1922,14 @@ namespace OpenPixel.UI
                 {
                     // Pure compositor Y-slide (<0.15ms per frame, 0 pixel redraws!)
                     Rectangle mon = TargetMonitor().Bounds;
-                    int slideOffset = (int)MathF.Round(_hideSlide01 * (_surfH + 6));
-                    int ny = mon.Bottom - _surfH - BottomMargin + slideOffset;
+                    int hRef = _surfH > 8 ? _surfH : Height;
+                    var (_, _, ny) = ComputeDockY(mon, hRef, _hideSlide01);
                     _lastWinY = ny;
                     bool wasVis = Visible;
                     if (!wasVis) Show();
                     Win32Layered.SetWindowPos(Handle, wasVis ? IntPtr.Zero : HWND_TOPMOST, _lastWinX, ny, 0, 0,
                         SWP_NOSIZE | SWP_NOACTIVATE | (wasVis ? SWP_NOZORDER : 0) | SWP_NOREDRAW);
+                    PresentDockSurfaceAlphaOnly();
                     _dwmBacking.SyncPositionOnly(Handle, _lastWinX + _backingOffX, ny + _backingOffY);
                 }
             }
@@ -1975,17 +2012,14 @@ namespace OpenPixel.UI
             {
                 TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: false);
             }
-            ReconcileVisibilityState(fromEvent: false);
+            bool skipBgScan = (_safetyTickCounter % 3) != 0 || AnyTaskbarPopupOpen() || _edgeRevealed;
+            ReconcileVisibilityState(fromEvent: false, skipBgKick: skipBgScan);
         }
 
         private void OnEdgeCheckTick()
         {
             if (IsDisposed) { _edgeCheckTimer.Stop(); return; }
-            if ((_safetyTickCounter % 6) == 0 && !AnyTaskbarPopupOpen())
-            {
-                TaskbarApps.RequestRefreshAsync(NotifyAppsUpdated, force: false);
-            }
-            ReconcileVisibilityState(fromEvent: false);
+            ReconcileVisibilityState(fromEvent: false, skipBgKick: true);
         }
 
         private bool IsOwnTaskbarWindow(IntPtr fg)
@@ -2002,7 +2036,8 @@ namespace OpenPixel.UI
         {
             return (_glassContextMenu != null && !_glassContextMenu.IsDisposed && _glassContextMenu.Visible) ||
                    (_hoverPopup != null && !_hoverPopup.IsDisposed && _hoverPopup.Visible) ||
-                   (_trayOverflowPopup != null && !_trayOverflowPopup.IsDisposed && _trayOverflowPopup.Visible);
+                   (_trayOverflowPopup != null && !_trayOverflowPopup.IsDisposed && _trayOverflowPopup.Visible) ||
+                   _trayExpanded;
         }
 
         private static bool DoesWindowCoverMonitor(IntPtr hwnd, Rectangle mon)
@@ -2267,7 +2302,7 @@ namespace OpenPixel.UI
                     if (!_hasRenderedFrame) RenderNow();
                     else Show();
                 }
-                if (wasFs || modeChanged || MathF.Abs(_hideSlide01) > 0.004f)
+                if (wasFs || modeChanged || MathF.Abs(_hideSlide01) > 0.001f)
                 {
                     Win32Layered.SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     WakeTaskbarAnimation();
@@ -2287,7 +2322,15 @@ namespace OpenPixel.UI
             bool onTriggerEdge = pt.Y >= mon.Bottom - 2 && pt.X >= mon.Left && pt.X <= mon.Right;
             bool popupBlockingHide = AnyTaskbarPopupOpen() || _draggingPinActive;
 
-            if (_postClickHideLatch)
+            if (popupBlockingHide)
+            {
+                // Keep-open priority: hover preview, ^ tray overflow, context menu, or reorder drag MUST lock dock open at 1.0
+                _postClickHideLatch = false;
+                _edgeRevealed = true;
+                _edgeDwellStartMs = 0;
+                _edgeLeaveStartMs = 0;
+            }
+            else if (_postClickHideLatch)
             {
                 bool cursorClear = pt.Y < mon.Bottom - (BarHeight + BottomMargin + 28);
                 bool elapsedAndPushed = (nowMs - _postClickLatchTimeMs) >= 600 && onTriggerEdge;
@@ -2303,30 +2346,41 @@ namespace OpenPixel.UI
                 }
             }
 
+            bool cursorInsideDockZone = !_postClickHideLatch &&
+                                        ((Visible && Bounds.Contains(pt)) ||
+                                         (_edgeRevealed && pt.Y >= mon.Bottom - (BarHeight + TopWavePad + 24) &&
+                                          pt.X >= Left - 16 && pt.X <= Right + 16));
+
+            if (cursorInsideDockZone && _edgeRevealed)
+            {
+                _edgeLeaveStartMs = 0;
+            }
+
             bool insideKeepZone = startupConfirming ||
                                   popupBlockingHide ||
                                   nowMs < _keyWakeUntilMs ||
-                                  (_edgeRevealed && !_postClickHideLatch &&
-                                   ((_hideSlide01 < 0.95f && Visible && Bounds.Contains(pt)) ||
-                                    (pt.Y >= mon.Bottom - (BarHeight + 18) && pt.X >= Left - 12 && pt.X <= Right + 12)));
+                                  (_edgeRevealed && cursorInsideDockZone);
 
-            if (!_postClickHideLatch && onTriggerEdge && !_edgeRevealed)
+            if (!_postClickHideLatch && !_edgeRevealed)
             {
-                if (_edgeDwellStartMs == 0) _edgeDwellStartMs = nowMs;
-                if (nowMs - _edgeDwellStartMs >= 65)
+                if (onTriggerEdge)
                 {
-                    _edgeRevealed = true;
-                    _edgeDwellStartMs = 0;
-                    _edgeLeaveStartMs = 0;
+                    if (_edgeDwellStartMs == 0) _edgeDwellStartMs = nowMs;
+                    if (nowMs - _edgeDwellStartMs >= 65)
+                    {
+                        _edgeRevealed = true;
+                        _edgeDwellStartMs = 0;
+                        _edgeLeaveStartMs = 0;
+                    }
+                    if (!_edgeCheckTimer.Enabled) _edgeCheckTimer.Start();
                 }
-                if (!_edgeCheckTimer.Enabled) _edgeCheckTimer.Start();
-            }
-            else if (!onTriggerEdge)
-            {
-                _edgeDwellStartMs = 0;
+                else
+                {
+                    _edgeDwellStartMs = 0;
+                }
             }
 
-            if (startupConfirming)
+            if (startupConfirming || popupBlockingHide)
             {
                 _edgeRevealed = true;
                 _edgeLeaveStartMs = 0;
@@ -2377,7 +2431,7 @@ namespace OpenPixel.UI
                 _edgeTriggerForm?.HideStrip();
             }
 
-            if (MathF.Abs(_hideSlideTarget - _hideSlide01) >= 0.004f)
+            if (MathF.Abs(_hideSlideTarget - _hideSlide01) >= 0.001f)
             {
                 if (_edgeRevealed)
                 {
@@ -2563,7 +2617,29 @@ namespace OpenPixel.UI
             _parkedHidden = true;
         }
 
-        private void PresentDockSurface(int x, int y, int w, int h)
+        private void PresentDockSurfaceAlphaOnly()
+        {
+            if (Handle == IntPtr.Zero || !Win32Layered.IsWindow(Handle) || _memDc == IntPtr.Zero || _surfW <= 0 || _surfH <= 0)
+                return;
+            byte slideAlpha = _hideSlide01 <= 0.01f
+                ? (byte)254
+                : (byte)Math.Clamp((int)MathF.Round(254.0f * (1.0f - MathF.Pow(_hideSlide01, 2.2f))), 0, 254);
+            IntPtr screenDc = Win32Layered.GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero) return;
+            try
+            {
+                var size = new Win32Layered.SIZE { cx = _surfW, cy = _surfH };
+                var srcPt = new Win32Layered.POINT { x = 0, y = 0 };
+                var blend = new Win32Layered.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = slideAlpha, AlphaFormat = 1 };
+                Win32Layered.UpdateLayeredWindow(Handle, screenDc, IntPtr.Zero, ref size, _memDc, ref srcPt, 0, ref blend, 2);
+            }
+            finally
+            {
+                Win32Layered.ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
+        private void PresentDockSurface(int w, int h)
         {
             if (Handle == IntPtr.Zero || !Win32Layered.IsWindow(Handle) || _memDc == IntPtr.Zero) return;
             byte slideAlpha = _hideSlide01 <= 0.01f
@@ -2575,9 +2651,8 @@ namespace OpenPixel.UI
             {
                 var size = new Win32Layered.SIZE { cx = w, cy = h };
                 var srcPt = new Win32Layered.POINT { x = 0, y = 0 };
-                var dstPt = new Win32Layered.POINT { x = x, y = y };
                 var blend = new Win32Layered.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = slideAlpha, AlphaFormat = 1 };
-                Win32Layered.UpdateLayeredWindow(Handle, screenDc, ref dstPt, ref size, _memDc, ref srcPt, 0, ref blend, 2);
+                Win32Layered.UpdateLayeredWindow(Handle, screenDc, IntPtr.Zero, ref size, _memDc, ref srcPt, 0, ref blend, 2);
                 _hasRenderedFrame = true;
                 _parkedHidden = false;
             }
@@ -2796,7 +2871,7 @@ namespace OpenPixel.UI
                 _lastPaintTicks = Stopwatch.GetTimestamp();
                 _paintPending = false;
 
-                if (_hideSlide01 >= 0.985f && _hideSlideTarget >= 0.985f)
+                if (_hideSlide01 >= 0.999f && _hideSlideTarget >= 0.99f)
                 {
                     ParkTaskbarOffscreenZero(TargetMonitor().Bounds);
                     return;
@@ -2868,8 +2943,8 @@ namespace OpenPixel.UI
             int physW = Math.Min(monitor.Width - 8, (int)MathF.Round(logicalW * tbScale));
             int physH = (int)MathF.Round(logicalH * tbScale);
             int x = monitor.Left + (monitor.Width - physW) / 2;
-            int slideOffset = (int)MathF.Round(_hideSlide01 * (physH + 2));
-            int y = monitor.Bottom - physH - BottomMargin + slideOffset;
+            var (shownY, _, y) = ComputeDockY(monitor, physH, _hideSlide01);
+            DiagLogger.ReportTaskbarShownY(_lastHideMode, shownY);
             _lastWinX = x;
             _lastWinY = y;
 
@@ -2943,7 +3018,7 @@ namespace OpenPixel.UI
                 SKImage backdropImg = onBatteryEffectsOff && wantsGlassTheme
                     ? null
                     : _backdropCache.GetBackdropImage(
-                        new Rectangle(x, monitor.Bottom - physH - BottomMargin, physW, physH),
+                        new Rectangle(x, shownY, physW, physH),
                         physW, physH, logicalW, logicalH, tbScale, notchR, FlarePad,
                         _state.Settings.Theme, Math.Clamp(_state.Settings.GlassBlurRadius, 0.0f, 40.0f),
                         _tbIsFullscreen, isHoverOrSlideAnimating,
@@ -3305,7 +3380,7 @@ namespace OpenPixel.UI
 
             canvas.Restore();
             canvas.Flush();
-            PresentDockSurface(x, y, physW, physH);
+            PresentDockSurface(physW, physH);
 
             if (wantsHwGlass)
             {
@@ -3613,6 +3688,14 @@ namespace OpenPixel.UI
             if (_trayOverflowPopup != null && Environment.TickCount64 - _trayOverflowPopup.LastHiddenMs < 240)
                 return;
 
+            // Snap taskbar cleanly to full shownY before opening ^ popup so chevron anchor & dock never sit halfway
+            if (_hideSlide01 > 0.001f)
+            {
+                _edgeRevealed = true;
+                _hideSlideTarget = 0.0f;
+                _hideSlide01 = 0.0f;
+                _hideSlideSpring.Snap(0.0f);
+            }
             _trayExpanded = true;
             RenderNow();
             try
@@ -3631,7 +3714,8 @@ namespace OpenPixel.UI
                 }
                 Rectangle monitor = TargetMonitor().Bounds;
                 int anchorX = _chevronScreenX > 0 ? _chevronScreenX : (Left + Width - 180);
-                _trayOverflowPopup.ShowAt(anchorX, Top, monitor);
+                var (shownY, _, _) = ComputeDockY(monitor, _surfH > 8 ? _surfH : Height, 0.0f);
+                _trayOverflowPopup.ShowAt(anchorX, shownY, monitor);
             }
             catch { }
         }
@@ -3943,6 +4027,10 @@ namespace OpenPixel.UI
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (!_draggingPinActive && e.X == _lastMovePxX && e.Y == _lastMovePxY)
+                return;
+            _lastMovePxX = e.X;
+            _lastMovePxY = e.Y;
             float sc = Math.Max(0.5f, _tbScale);
             _mouseX = e.X / sc;
             _mouseY = e.Y / sc;
@@ -3984,6 +4072,8 @@ namespace OpenPixel.UI
             base.OnMouseLeave(e);
             if (!_draggingPinActive)
             {
+                _lastMovePxX = int.MinValue;
+                _lastMovePxY = int.MinValue;
                 _mouseX = -1000.0f;
                 _mouseY = -1000.0f;
                 _waveTargetAmp = 0.0f;

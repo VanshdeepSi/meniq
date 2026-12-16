@@ -44,6 +44,10 @@ namespace OpenPixel.Services
         private static TimeSpan _cpuSampleLastTime;
         private static double _restingIdleCpuPct;
         private static double _restingMediaCpuPct;
+        private static double _musicTabOpenCpuPct;
+        private static double _trayOpenCpuPct;
+        private static int _taskbarDesktopShownY;
+        private static int _taskbarEdgeRevealShownY;
 
         private static readonly object FileSync = new();
 
@@ -150,6 +154,12 @@ namespace OpenPixel.Services
             WriteSnapshot("FirstTaskbarSlide", state, 0, 0.0, frames, durMs);
         }
 
+        public static void ReportTaskbarShownY(bool isEdgeReveal, int shownY)
+        {
+            if (isEdgeReveal) Volatile.Write(ref _taskbarEdgeRevealShownY, shownY);
+            else Volatile.Write(ref _taskbarDesktopShownY, shownY);
+        }
+
         public static void SampleCpuUsage(GlobalAppState state)
         {
             try
@@ -163,12 +173,19 @@ namespace OpenPixel.Services
                     if (wallSec < 0.25) return;
                     double deltaCpu = (cpuTime - _cpuSampleLastTime).TotalSeconds;
                     double pct = Math.Clamp((deltaCpu / Math.Max(0.1, wallSec)) / Math.Max(1, Environment.ProcessorCount) * 100.0, 0.0, 100.0);
-                    if (state != null && !state.IslandOpen)
+                    if (state != null)
                     {
-                        if (state.Media.HasSession && state.Media.IsPlaying)
-                            _restingMediaCpuPct = pct;
-                        else
-                            _restingIdleCpuPct = pct;
+                        if (OpenPixel.UI.AuxiliaryWindows.IsTrayOverflowOpen)
+                            _trayOpenCpuPct = pct;
+                        else if (state.IslandOpen && state.ShownPanel == PanelId.Music)
+                            _musicTabOpenCpuPct = pct;
+                        else if (!state.IslandOpen)
+                        {
+                            if (state.Media.HasSession && state.Media.IsPlaying)
+                                _restingMediaCpuPct = pct;
+                            else
+                                _restingIdleCpuPct = pct;
+                        }
                     }
                 }
                 _cpuSampleLastTs = nowTs;
@@ -231,6 +248,10 @@ namespace OpenPixel.Services
             sb.AppendLine($"SkiaCacheMB: {skiaMb:F2}");
             sb.AppendLine($"RestingIdleCpuPct: {_restingIdleCpuPct:F2}");
             sb.AppendLine($"RestingMediaCpuPct: {_restingMediaCpuPct:F2}");
+            sb.AppendLine($"MusicTabOpenCpuPct: {_musicTabOpenCpuPct:F2}");
+            sb.AppendLine($"TrayOpenCpuPct: {_trayOpenCpuPct:F2}");
+            sb.AppendLine($"TaskbarDesktopShownY: {Volatile.Read(ref _taskbarDesktopShownY)}");
+            sb.AppendLine($"TaskbarEdgeRevealShownY: {Volatile.Read(ref _taskbarEdgeRevealShownY)}");
             sb.AppendLine($"ActiveAnimAvgTickMs: {avgMs:F2}");
             sb.AppendLine($"DesktopOccludedPaused: {WindowsSystemHooks.LastDesktopOccluded}");
             sb.AppendLine($"LiveBehindWindowBlur: {s?.LiveBehindWindowBlur ?? false}");

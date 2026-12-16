@@ -308,9 +308,9 @@ namespace OpenPixel
             _telemetryTimer.Tick += (_, _) =>
             {
                 long nowTickMs = Environment.TickCount64;
-                bool activeUi = _state.IslandOpen || _state.PointerInsideIsland || _state.ToastActive || _state.IsFullscreenGameActive;
-                // True 0% idle CPU: when closed & idle, only run heavy Win32/WMI/sensor telemetry
-                // every 2000ms instead of 5x/sec, while keeping the ultra-cheap cursor hover check responsive.
+                bool activeUi = (!_state.IslandOpen && (_state.PointerInsideIsland || _state.ToastActive || _state.IsFullscreenGameActive)) ||
+                                (_state.IslandOpen && (nowTickMs - lastHeavyTelemetryMs) >= 250);
+                // True 0% idle CPU: run heavy telemetry at 4Hz max when notch is open and 0.5Hz when idle.
                 bool runHeavy = activeUi || (nowTickMs - lastHeavyTelemetryMs) >= 2000;
                 bool windowStateChanged = false;
                 if (runHeavy)
@@ -449,7 +449,9 @@ namespace OpenPixel
                 // causes zero CPU/DWM frame-pacing stutter in DirectX/Vulkan games.
                 int want = (_state.IsFullscreenGameActive && !_state.IslandOpen)
                     ? 750
-                    : ((_state.IslandOpen || _state.PointerInsideIsland) ? 33 : 200);
+                    : (_state.IslandOpen
+                        ? 250
+                        : (_state.PointerInsideIsland ? 33 : 200));
                 if (_telemetryTimer.Interval != want) _telemetryTimer.Interval = want;
                 if (!_animTimer.Enabled && !hiddenForFs && (AmbienceShouldAnimate() || IdleFramesShouldRun()))
                     StartAnimTimer();
@@ -1051,6 +1053,7 @@ namespace OpenPixel
                     {
                         _state.LyricsSmoothIndex += (targetIdx - _state.LyricsSmoothIndex) * (1.0f - MathF.Exp(-dt * 11.0f));
                         if (MathF.Abs(targetIdx - _state.LyricsSmoothIndex) > 0.004f) moving = true;
+                        else _state.LyricsSmoothIndex = targetIdx;
                     }
                 }
                 else
@@ -1152,8 +1155,8 @@ namespace OpenPixel
                                        !_state.Settings.ReduceMotion &&
                                        !PowerAndDisplayProfile.IsBatterySaverActiveForEffects(_state) &&
                                        (playingUnmuted || liveCallWave || AmbienceShouldAnimate());
-            bool keepClockAlive = _state.IslandOpen || waitingForToastExpiry || hasSecondsTicker ||
-                                  (_state.Settings.ShowIdleClock && !_state.IslandHidden && Visible && !_state.IsFullscreenGameActive);
+            bool keepClockAlive = waitingForToastExpiry || hasSecondsTicker ||
+                                  (_state.Settings.ShowIdleClock && !_state.IslandOpen && !_state.IslandHidden && Visible && !_state.IsFullscreenGameActive);
 
             if (!moving && !_state.IslandOpen && !_state.IsThemeBlending && !waitingForToastExpiry &&
                 !needsPassiveAmbient && !hasSecondsTicker)
@@ -1178,7 +1181,7 @@ namespace OpenPixel
                 }
                 else if (needsPassiveAmbient)
                 {
-                    wantedInterval = 56; // ~18 FPS gentle marquee/visualizer cadence (zero DwmFlush / timeBeginPeriod)
+                    wantedInterval = 60; // ~16.7 FPS light playback wave/marquee (zero DwmFlush / timeBeginPeriod)
                 }
                 else if (waitingForToastExpiry)
                 {

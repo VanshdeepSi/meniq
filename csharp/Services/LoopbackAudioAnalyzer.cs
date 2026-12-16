@@ -190,7 +190,7 @@ namespace OpenPixel.Services
 
                     while (_running && !_rebindRequested)
                     {
-                        Thread.Sleep(16);
+                        Thread.Sleep(50);
                         if (!_running) break;
 
                         bool anyPacket = false;

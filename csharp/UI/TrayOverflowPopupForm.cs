@@ -63,7 +63,7 @@ namespace OpenPixel.UI
         private int _targetTop;
         private int _targetLeft;
         private byte _curAlpha = 255;
-        private readonly System.Windows.Forms.Timer _openAnimTimer = new() { Interval = 10 };
+        private readonly System.Windows.Forms.Timer _openAnimTimer = new() { Interval = 16 };
         public long LastHiddenMs { get; private set; }
 
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -389,7 +389,7 @@ namespace OpenPixel.UI
                     _state.Settings.Theme,
                     cornerRadiusPx: radius,
                     cornerSheen: 0.7f,
-                    reuseWithoutCaptureMs: 250.0f);
+                    reuseWithoutCaptureMs: 60000.0f);
                 if (drewGlass && !light)
                     _renderer.ApplyAdaptiveGlassLegibilityScrim(box, radius, _state.Settings.Theme, minAlpha: 44, maxAlpha: 176);
                 else if (drewGlass && light)
@@ -578,6 +578,7 @@ namespace OpenPixel.UI
         {
             _openAnimTimer.Stop();
             if (Visible) Hide();
+            ClearItems();
             LastHiddenMs = Environment.TickCount64;
             _onClosed?.Invoke();
         }

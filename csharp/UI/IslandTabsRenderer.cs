@@ -1697,6 +1697,10 @@ namespace OpenPixel.UI
             }
         }
 
+        private static string _cachedMusicTitle = "";
+        private static float _cachedMusicScale = -1.0f;
+        private static float _cachedMusicTitleW;
+
         private static float MeasureButtonWidth(
             LiquidGlassRenderer r, GlobalAppState state, string text, float fontSizeDip,
             bool bold, float horizontalPad, float minW, float maxW, bool mono = false)
@@ -2239,25 +2243,35 @@ namespace OpenPixel.UI
                         : musicMuted;
 
                     var titleRect = new RectangleF(textX, top + 46.0f + swShift, textW, 25.0f);
-                    using (var measureFont = UiFonts.Get(15.5f * r.TextScaleMultiplier, bold: true, mono: false))
+                    float titleW;
+                    if (string.Equals(_cachedMusicTitle, dispTitle, StringComparison.Ordinal) &&
+                        MathF.Abs(_cachedMusicScale - r.TextScaleMultiplier) < 0.005f)
                     {
-                        float titleW = r.G.MeasureString(dispTitle, measureFont, 2000, StringFormat.GenericTypographic).Width;
-                        if (titleW > textW && !s.ReduceMotion && state.Media.HasSession)
-                        {
-                            float gap = 22.0f;
-                            float runSec = (titleW + gap) / 30.0f;
-                            float k = state.MarqueeSec % (3.0f + runSec);
-                            float dx = k < 3.0f ? 0.0f : (k - 3.0f) * 30.0f;
-                            Region oldClip = r.G.Clip;
-                            r.G.SetClip(titleRect, CombineMode.Intersect);
-                            r.DrawTextStr(dispTitle, new RectangleF(textX - dx, titleRect.Y, titleW + 16.0f, 25.0f), 15.5f, true, titleCol);
-                            r.DrawTextStr(dispTitle, new RectangleF(textX - dx + titleW + gap, titleRect.Y, titleW + 16.0f, 25.0f), 15.5f, true, titleCol);
-                            r.G.Clip = oldClip;
-                        }
-                        else
-                        {
-                            r.DrawTextStr(dispTitle, titleRect, 15.5f, true, titleCol);
-                        }
+                        titleW = _cachedMusicTitleW;
+                    }
+                    else
+                    {
+                        using (var measureFont = UiFonts.Get(15.5f * r.TextScaleMultiplier, bold: true, mono: false))
+                            titleW = r.G.MeasureString(dispTitle, measureFont, 2000, StringFormat.GenericTypographic).Width;
+                        _cachedMusicTitle = dispTitle;
+                        _cachedMusicScale = r.TextScaleMultiplier;
+                        _cachedMusicTitleW = titleW;
+                    }
+                    if (titleW > textW && !s.ReduceMotion && state.Media.HasSession)
+                    {
+                        float gap = 22.0f;
+                        float runSec = (titleW + gap) / 30.0f;
+                        float k = state.MarqueeSec % (3.0f + runSec);
+                        float dx = k < 3.0f ? 0.0f : (k - 3.0f) * 30.0f;
+                        Region oldClip = r.G.Clip;
+                        r.G.SetClip(titleRect, CombineMode.Intersect);
+                        r.DrawTextStr(dispTitle, new RectangleF(textX - dx, titleRect.Y, titleW + 16.0f, 25.0f), 15.5f, true, titleCol);
+                        r.DrawTextStr(dispTitle, new RectangleF(textX - dx + titleW + gap, titleRect.Y, titleW + 16.0f, 25.0f), 15.5f, true, titleCol);
+                        r.G.Clip = oldClip;
+                    }
+                    else
+                    {
+                        r.DrawTextStr(dispTitle, titleRect, 15.5f, true, titleCol);
                     }
                     r.DrawTextStr(dispSub, new RectangleF(textX, top + 70.0f + swShift, textW, 21.0f), 12.6f, false, artistCol);
                     r.Opacity = savedTextOp;
