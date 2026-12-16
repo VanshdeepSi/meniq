@@ -296,7 +296,7 @@ namespace OpenPixel.Core
         public int NotchFileLimit { get; set; } = 6; // 3, 5, 6, 8, 10, 12, or 0 = Unlimited
         public string CustomDownloadsWatchDirectory { get; set; } = "";
         public bool AutoCatchScreenshots { get; set; } = true;
-        public string MeniqHubUrl { get; set; } = "http://localhost:5173";
+        public string MeniqHubUrl { get; set; } = "https://meniq-beta.vercel.app";
         public string SupabaseUrl { get; set; } = "";
         public string SupabaseAnonKey { get; set; } = "";
 
@@ -1390,6 +1390,12 @@ namespace OpenPixel.Core
                                     if (!loaded.PanelOrder.Contains(PanelId.Memory))
                                         loaded.PanelOrder.Add(PanelId.Memory);
                                     loaded.MemoryPanelMigrated = true;
+                                }
+                                if (string.IsNullOrWhiteSpace(loaded.MeniqHubUrl) ||
+                                    loaded.MeniqHubUrl.TrimEnd('/').Equals("http://localhost:5173", StringComparison.OrdinalIgnoreCase) ||
+                                    loaded.MeniqHubUrl.TrimEnd('/').Equals("http://127.0.0.1:5173", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    loaded.MeniqHubUrl = Services.DesktopTemplateService.DefaultHubUrl;
                                 }
                                 if (loaded.PanelOrder != null && loaded.PanelOrder.Count > 0 && !loaded.PanelOrder.Contains(state.ActivePanel))
                                 {

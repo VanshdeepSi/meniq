@@ -5268,7 +5268,7 @@ namespace OpenPixel.UI
                 {
                     try
                     {
-                        string hubUrl = string.IsNullOrWhiteSpace(s.MeniqHubUrl) ? "http://localhost:5173" : s.MeniqHubUrl;
+                        string hubUrl = Services.DesktopTemplateService.ResolveHubUrl(_state);
                         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(hubUrl) { UseShellExecute = true });
                     }
                     catch { }

@@ -739,13 +739,35 @@ namespace OpenPixel.Services
             }
         }
 
+        public const string DefaultHubUrl = "https://meniq-beta.vercel.app";
+
+        public static string ResolveHubUrl(GlobalAppState state)
+        {
+            string raw = state?.Settings?.MeniqHubUrl?.Trim() ?? "";
+            if (string.IsNullOrWhiteSpace(raw) ||
+                raw.TrimEnd('/').Equals("http://localhost:5173", StringComparison.OrdinalIgnoreCase) ||
+                raw.TrimEnd('/').Equals("http://127.0.0.1:5173", StringComparison.OrdinalIgnoreCase))
+            {
+                return DefaultHubUrl;
+            }
+            return raw.TrimEnd('/');
+        }
+
+        private static string[] GetHubCandidateBases(GlobalAppState state)
+        {
+            string primary = ResolveHubUrl(state);
+            var list = new List<string> { primary };
+            if (!string.Equals(primary, DefaultHubUrl, StringComparison.OrdinalIgnoreCase))
+                list.Add(DefaultHubUrl);
+            if (primary.Contains("localhost", StringComparison.OrdinalIgnoreCase))
+                list.Add(primary.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase));
+            return list.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
         private static async System.Threading.Tasks.Task<bool> FetchFromHubAndApplyAsync(GlobalAppState state, string tplId, System.Threading.CancellationToken ct)
         {
             DesktopTemplateSpec chosen = null;
-            string hubBase = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
-            string[] bases = hubBase.Contains("localhost", StringComparison.OrdinalIgnoreCase)
-                ? new[] { hubBase, hubBase.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase) }
-                : new[] { hubBase };
+            string[] bases = GetHubCandidateBases(state);
             foreach (string b in bases)
             {
                 try
@@ -753,7 +775,12 @@ namespace OpenPixel.Services
                     using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(6) };
                     string json = await http.GetStringAsync($"{b}/templates/{Uri.EscapeDataString(tplId)}.meniqtemplate", ct).ConfigureAwait(false);
                     chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(json, JsonOpts);
-                    if (chosen != null) { state.Settings.MeniqHubUrl = b; break; }
+                    if (chosen != null)
+                    {
+                        if (string.IsNullOrWhiteSpace(state.Settings.MeniqHubUrl))
+                            state.Settings.MeniqHubUrl = b;
+                        break;
+                    }
                 }
                 catch { }
             }
@@ -794,7 +821,7 @@ namespace OpenPixel.Services
 
         private static async System.Threading.Tasks.Task<bool> ResolveRemoteWallpaperAndApplyAsync(GlobalAppState state, DesktopTemplateSpec chosen, System.Threading.CancellationToken ct = default)
         {
-            string hubRoot = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
+            string hubRoot = ResolveHubUrl(state);
             if (chosen.Wallpaper != null && chosen.Wallpaper.ProceduralTheme <= 0)
             {
                 if (!string.IsNullOrWhiteSpace(chosen.Wallpaper.CustomWallpaperPath) && !File.Exists(chosen.Wallpaper.CustomWallpaperPath))
@@ -1016,10 +1043,7 @@ namespace OpenPixel.Services
 
                 if (results.Count == 0)
                 {
-                    string hubBase = (state?.Settings?.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
-                    string[] bases = hubBase.Contains("localhost", StringComparison.OrdinalIgnoreCase)
-                        ? new[] { hubBase, hubBase.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase) }
-                        : new[] { hubBase };
+                    string[] bases = GetHubCandidateBases(state);
                     foreach (string b in bases)
                     {
                         try
@@ -1062,7 +1086,8 @@ namespace OpenPixel.Services
                                 }
                                 if (results.Count > 0)
                                 {
-                                    if (state?.Settings != null) state.Settings.MeniqHubUrl = b;
+                                    if (state?.Settings != null && string.IsNullOrWhiteSpace(state.Settings.MeniqHubUrl))
+                                        state.Settings.MeniqHubUrl = b;
                                     break;
                                 }
                             }
@@ -1072,7 +1097,7 @@ namespace OpenPixel.Services
                 }
 
                 lock (OnlineLock) _cachedOnline = results;
-                OnlineStatusNote = results.Count > 0 ? $"Loaded {results.Count} 4K templates ({results[0].Source})" : "Online Hub unreachable — run meniq-hub or configure Supabase";
+                OnlineStatusNote = results.Count > 0 ? $"Loaded {results.Count} 4K templates ({results[0].Source})" : "Online Hub unreachable — check internet or configure Supabase";
             }
             catch (Exception ex)
             {
@@ -1158,10 +1183,7 @@ namespace OpenPixel.Services
                         }
                         if (chosen == null)
                         {
-                            string hubBase = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
-                            string[] bases = hubBase.Contains("localhost", StringComparison.OrdinalIgnoreCase)
-                                ? new[] { hubBase, hubBase.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase) }
-                                : new[] { hubBase };
+                            string[] bases = GetHubCandidateBases(state);
                             foreach (string b in bases)
                             {
                                 try
@@ -1171,7 +1193,8 @@ namespace OpenPixel.Services
                                     chosen = JsonSerializer.Deserialize<DesktopTemplateSpec>(json);
                                     if (chosen != null)
                                     {
-                                        state.Settings.MeniqHubUrl = b;
+                                        if (string.IsNullOrWhiteSpace(state.Settings.MeniqHubUrl))
+                                            state.Settings.MeniqHubUrl = b;
                                         break;
                                     }
                                 }
@@ -1222,7 +1245,7 @@ namespace OpenPixel.Services
                 spec ??= CaptureCurrentAsTemplate(state, safeName, safeTag);
                 SaveCustomTemplate(spec);
 
-                string hubBase = (state.Settings.MeniqHubUrl ?? "http://localhost:5173").TrimEnd('/');
+                string hubBase = ResolveHubUrl(state);
                 var (sbUrl, sbKey) = ResolveSupabaseConfig(state);
                 bool validSb = sbUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
                                !sbUrl.Contains("YOUR_PROJECT_ID", StringComparison.OrdinalIgnoreCase) &&
