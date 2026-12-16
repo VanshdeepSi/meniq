@@ -3442,21 +3442,22 @@ namespace OpenPixel.UI
                 _skFillPaint.Color = new SKColor(255, 255, 255, (byte)(qcOpen ? 44 : 36 * qsHover));
                 canvas.DrawRoundRect(ToSkRect(quickCluster), 9, 9, _skFillPaint);
             }
+            // Register unified full-bar-height hit region so clicking anywhere across Wi-Fi / Speaker / Battery opens Control Center seamlessly
+            var quickClusterHit = new RectangleF(cursor, barRect.Y, clusterW, barRect.Height);
+            _hitRegions.Add(("tb-qs", quickClusterHit, OpenQuickSettings));
 
             var wifi = new RectangleF(cursor + 2, cy - 10, 20, 20);
             _hoverZones.Add((new RectangleF(cursor, cy - 16, 24, 32),
-                _netWireless ? "Wi-Fi connected · Quick Settings" : (_netWired ? "Ethernet connected · Quick Settings" : "Network disconnected"),
+                _netWireless ? "Wi-Fi connected · Control Center" : (_netWired ? "Ethernet connected · Control Center" : "Network offline · Control Center"),
                 null, false));
             DrawNetworkGlyph(canvas, wifi, priInk);
-            _hitRegions.Add(("tb-network", wifi, OpenQuickSettings));
             cursor += 24;
 
             var volume = new RectangleF(cursor + 2, cy - 10, 20, 20);
             _hoverZones.Add((new RectangleF(cursor, cy - 16, 24, 32),
-                _state.MasterOutputMuted ? "Audio muted · Quick Settings" : $"Speakers: {Math.Round(_state.MasterVolume)}% · Quick Settings",
+                _state.MasterOutputMuted ? "Audio muted · Control Center" : $"Speakers: {Math.Round(_state.MasterVolume)}% · Control Center",
                 null, false));
             DrawVolumeGlyph(canvas, volume, priInk, _state.MasterOutputMuted ? 0 : _state.MasterVolume);
-            _hitRegions.Add(("tb-volume", volume, OpenQuickSettings));
             cursor += 24;
 
             if (_state.Telemetry.HasBattery)
@@ -3471,11 +3472,10 @@ namespace OpenPixel.UI
                         battIconRect.Right + 3.0f, cy, SKTextAlign.Left);
                 }
                 _hoverZones.Add((battZone, $"Battery: {_state.Telemetry.BatteryPercent}%", null, true));
-                _hitRegions.Add(("tb-battery", battZone, OpenQuickSettings));
             }
             else
             {
-                _hoverZones.Add((new RectangleF(cursor, cy - 16, preBattW, 32), "Quick Settings (Win+A)", null, false));
+                _hoverZones.Add((new RectangleF(cursor, cy - 16, preBattW, 32), "Control Center", null, false));
             }
             cursor += preBattW;
 
@@ -3751,22 +3751,37 @@ namespace OpenPixel.UI
 
         private void DrawNetworkGlyph(SKCanvas c, RectangleF r, SKColor col)
         {
-            float cx = r.X + r.Width * 0.5f, cy = r.Y + r.Height * 0.5f;
-            _skStrokePaint.Color = col;
+            float cx = r.X + r.Width * 0.5f;
+            float cy = r.Y + r.Height * 0.5f;
+            _skStrokePaint.StrokeCap = SKStrokeCap.Round;
             _skStrokePaint.StrokeWidth = 1.45f;
-            if (_netWireless)
+
+            if (!_netWireless && _netWired)
             {
-                c.DrawArc(new SKRect(cx - 7.5f, cy - 5.2f, cx + 7.5f, cy + 9.8f), 225, 90, false, _skStrokePaint);
-                c.DrawArc(new SKRect(cx - 4.8f, cy - 2.6f, cx + 4.8f, cy + 7.0f), 225, 90, false, _skStrokePaint);
-                _skFillPaint.Color = col;
-                c.DrawCircle(cx, cy + 4.2f, 1.3f, _skFillPaint);
-            }
-            else
-            {
+                _skStrokePaint.Color = col;
                 c.DrawRoundRect(new SKRect(cx - 6.5f, cy - 4.5f, cx + 6.5f, cy + 4.0f), 2.0f, 2.0f, _skStrokePaint);
                 c.DrawLine(cx - 3.0f, cy + 4.0f, cx - 3.0f, cy + 6.5f, _skStrokePaint);
                 c.DrawLine(cx + 3.0f, cy + 4.0f, cx + 3.0f, cy + 6.5f, _skStrokePaint);
                 c.DrawLine(cx - 5.5f, cy + 6.5f, cx + 5.5f, cy + 6.5f, _skStrokePaint);
+                return;
+            }
+
+            // Crisp 3-arc concentric Wi-Fi waves sharing one exact origin dot
+            float oy = cy + 4.8f;
+            bool connected = _netWireless;
+            _skStrokePaint.Color = connected ? col : new SKColor(col.Red, col.Green, col.Blue, 130);
+            c.DrawArc(new SKRect(cx - 9.6f, oy - 9.6f, cx + 9.6f, oy + 9.6f), 226, 88, false, _skStrokePaint);
+            c.DrawArc(new SKRect(cx - 6.6f, oy - 6.6f, cx + 6.6f, oy + 6.6f), 225, 90, false, _skStrokePaint);
+            c.DrawArc(new SKRect(cx - 3.6f, oy - 3.6f, cx + 3.6f, oy + 3.6f), 224, 92, false, _skStrokePaint);
+
+            _skFillPaint.Color = _skStrokePaint.Color;
+            c.DrawCircle(cx, oy, 1.35f, _skFillPaint);
+
+            if (!connected)
+            {
+                _skStrokePaint.Color = new SKColor(255, 110, 102, 235);
+                _skStrokePaint.StrokeWidth = 1.55f;
+                c.DrawLine(cx - 6.2f, cy - 5.2f, cx + 6.2f, cy + 5.4f, _skStrokePaint);
             }
         }
 
@@ -3950,6 +3965,11 @@ namespace OpenPixel.UI
 
         private void OpenQuickSettings()
         {
+            _pendingHoverKey = "";
+            _hoverDwellTimer?.Stop();
+            _hoverHideGraceTimer?.Stop();
+            _hoverPopup?.HidePopup();
+
             if (_quickControlCenter != null && !_quickControlCenter.IsDisposed && _quickControlCenter.Visible)
             {
                 _quickControlCenter.HidePopup();
@@ -4077,6 +4097,9 @@ namespace OpenPixel.UI
             _hoverPopup?.HidePopup();
             _glassContextMenu?.DismissMenu();
             _trayOverflowPopup?.HidePopup();
+            _quickControlCenter?.HidePopup();
+            if (_startMenuForm != null && !_startMenuForm.IsDisposed && _startMenuForm.Visible)
+                _startMenuForm.Close();
             _lastHoverKey = "";
             _pendingHoverKey = "";
         }
@@ -4142,7 +4165,7 @@ namespace OpenPixel.UI
                     _hoverDwellTimer.Tick += (_, _) =>
                     {
                         _hoverDwellTimer.Stop();
-                        if (IsDisposed || string.IsNullOrEmpty(_pendingHoverKey) || _draggingPinActive) return;
+                        if (IsDisposed || string.IsNullOrEmpty(_pendingHoverKey) || _draggingPinActive || AnyTaskbarPopupOpen()) return;
                         _lastHoverKey = _pendingHoverKey;
                         _activeHoverScreenX = _pendingHoverX;
                         EnsureHoverPopupCreated();

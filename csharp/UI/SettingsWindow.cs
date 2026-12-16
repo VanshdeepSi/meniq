@@ -131,6 +131,10 @@ namespace OpenPixel.UI
         private readonly Dictionary<string, float> _segTarget = new();
         private readonly Dictionary<string, float> _hoverValue = new();
         private readonly Dictionary<string, float> _hoverTarget = new();
+        private readonly Dictionary<string, float> _sliderVis = new();
+        private readonly Dictionary<string, float> _sliderTarget = new();
+        private bool _isDraggingSettingSlider;
+        private long _lastDragSyncMs;
         private readonly List<(SettingsCategory Cat, string Label, string Icon)> _visibleCats = new();
         private DesktopWidgetForm _widgetPreviewForm;
         private readonly HashSet<WidgetType> _failedDesktopPreviews = new();
@@ -785,6 +789,18 @@ namespace OpenPixel.UI
             _savePending = true;
             _saveTimer.Stop();
             _saveTimer.Start();
+            if (_isDraggingSettingSlider)
+            {
+                // Keep slider drags running at full native Hz by coalescing downstream cross-window sync
+                // (~35ms) and skipping redundant BeginInvoke RenderNow() double-paints while dragging.
+                long nowMs = Environment.TickCount64;
+                if (nowMs - _lastDragSyncMs >= 35)
+                {
+                    _lastDragSyncMs = nowMs;
+                    _onSettingsChanged?.Invoke();
+                }
+                return;
+            }
             _onSettingsChanged?.Invoke();
             RequestRender();
         }
@@ -944,7 +960,8 @@ namespace OpenPixel.UI
 
             moved |= EaseMap(_toggleValue, _toggleTarget, dt, 11.5f);
             moved |= EaseMap(_segValue, _segTarget, dt, 12.5f);
-            moved |= EaseMap(_hoverValue, _hoverTarget, dt, 12.0f);
+            moved |= EaseMap(_hoverValue, _hoverTarget, dt, 14.0f);
+            moved |= EaseMap(_sliderVis, _sliderTarget, dt, 26.0f);
 
             // Browser-style caret blink (~530ms cycle) without excessive repaints
             if (_searchFocused && now - _lastSearchPaintMs >= 260)
@@ -3362,22 +3379,44 @@ namespace OpenPixel.UI
             float trackW = Math.Max(80.0f, w - leftW - valW - 28.0f);
             float trackY = y + rowH * 0.45f;
 
-            var track = new RectangleF(trackX, trackY, trackW, 4.0f);
-            _renderer.FillRoundedRect(track, 2.0f, Color.FromArgb(255, 44, 44, 48));
-            float fill = Math.Clamp(norm01, 0.0f, 1.0f);
+            string fullKey = $"fsld-{key}";
+            bool isActivelyDragged = _isDraggingSettingSlider && string.Equals(_renderer.ActiveDragId, fullKey, StringComparison.Ordinal);
+            var hitArea = new RectangleF(trackX - 8, trackY - 14, trackW + 16, 30);
+            float hover = GetHover(fullKey, isActivelyDragged || _renderer.IsHovered(hitArea, _mouseX, _mouseY));
+
+            float fillTarget = Math.Clamp(norm01, 0.0f, 1.0f);
+            _sliderTarget[fullKey] = fillTarget;
+            if (isActivelyDragged || _state.Settings.ReduceMotion || !_sliderVis.ContainsKey(fullKey))
+                _sliderVis[fullKey] = fillTarget;
+            float fill = Math.Clamp(_sliderVis[fullKey], 0.0f, 1.0f);
+
+            var track = new RectangleF(trackX, trackY, trackW, 4.5f);
+            _renderer.FillRoundedRect(track, 2.25f, Color.FromArgb(255, 44, 44, 48));
             if (fill > 0.001f)
             {
-                _renderer.FillRoundedRect(new RectangleF(track.X, track.Y, Math.Max(4.0f, track.Width * fill), 4.0f), 2.0f, Color.FromArgb(255, 237, 237, 237));
+                _renderer.FillRoundedRect(new RectangleF(track.X, track.Y, Math.Max(4.0f, track.Width * fill), 4.5f), 2.25f, Color.FromArgb(255, 240, 240, 245));
             }
 
             float thumbCx = track.X + track.Width * fill;
-            float thumbCy = track.Y + 2.0f;
-            _renderer.FillCircle(thumbCx, thumbCy, 7.0f, Color.FromArgb(255, 245, 245, 247));
+            float thumbCy = track.Y + 2.25f;
+            float pillW = 14.0f + 10.0f * hover;
+            float pillH = 14.0f + 3.0f * hover;
+            var thumbRect = new RectangleF(thumbCx - pillW * 0.5f, thumbCy - pillH * 0.5f, pillW, pillH);
+            if (hover > 0.02f)
+            {
+                var haloRect = new RectangleF(thumbRect.X - 3.5f, thumbRect.Y - 3.5f, thumbRect.Width + 7.0f, thumbRect.Height + 7.0f);
+                _renderer.DrawRoundedRect(haloRect, haloRect.Height * 0.5f, Color.FromArgb((int)(130 * hover), 255, 255, 255), 1.4f);
+            }
+            _renderer.FillRoundedRect(thumbRect, thumbRect.Height * 0.5f, Color.FromArgb((int)(255 - 110 * hover), 255, 255, 255));
+            if (hover > 0.02f)
+            {
+                _renderer.DrawRoundedRect(thumbRect, thumbRect.Height * 0.5f, Color.FromArgb((int)(170 * hover), 185, 232, 255), 1.1f);
+            }
+
             float valH = Math.Max(20.0f, 18.0f * UiScale);
             _renderer.DrawTextStr(valueText, new RectangleF(x + w - valW, trackY - valH * 0.42f, valW, valH), 10.0f, false, Color.FromArgb(255, 205, 205, 210), mono: true, hAlign: StringAlignment.Far);
 
-            var slideArea = new RectangleF(track.X - 8, trackY - 14, track.Width + 16, 30);
-            if (ControlVisible(slideArea)) _renderer.AddHitRegion($"fsld-{key}", slideArea, null, onSlide);
+            if (ControlVisible(hitArea)) _renderer.AddHitRegion(fullKey, hitArea, null, onSlide, verticalDrag: false, dragBounds: track);
 
             y += rowH;
             _renderer.DrawLine(x, y, x + w, y, Color.FromArgb(255, 30, 30, 32), 1.0f);
@@ -4186,7 +4225,9 @@ namespace OpenPixel.UI
             float sH = SliderH;
             if (!IsRowVisible(y, sH)) { y += sH; return; }
             var row = new RectangleF(x, y, w, sH);
-            float hover = GetHover($"sld-{key}", _renderer.IsHovered(row, _mouseX, _mouseY));
+            string fullKey = $"sld-{key}";
+            bool isActivelyDragged = _isDraggingSettingSlider && string.Equals(_renderer.ActiveDragId, fullKey, StringComparison.Ordinal);
+            float hover = GetHover(fullKey, isActivelyDragged || _renderer.IsHovered(row, _mouseX, _mouseY));
             float valW = (value?.Length ?? 0) > 6 ? Math.Max(114.0f, 102.0f * UiScale) : Math.Max(58.0f, 54.0f * UiScale);
             float lblW = Math.Min(182.0f, Math.Max(155.0f, 155.0f * UiScale));
             _renderer.DrawTextStr(label, new RectangleF(x, y + 2, lblW, sH - 4), 11.5f, true, theme.TextPrimary);
@@ -4196,7 +4237,12 @@ namespace OpenPixel.UI
             float trackW = Math.Max(40.0f, w - lblW - valW - 18.0f);
             var track = new RectangleF(trackX, y + sH * 0.42f, trackW, 4.5f);
             _renderer.FillRoundedRect(track, 2.25f, Color.FromArgb(52, 255, 255, 255));
-            float fill = Math.Clamp(norm01, 0.0f, 1.0f);
+
+            float fillTarget = Math.Clamp(norm01, 0.0f, 1.0f);
+            _sliderTarget[fullKey] = fillTarget;
+            if (isActivelyDragged || _state.Settings.ReduceMotion || !_sliderVis.ContainsKey(fullKey))
+                _sliderVis[fullKey] = fillTarget;
+            float fill = Math.Clamp(_sliderVis[fullKey], 0.0f, 1.0f);
             if (fill > 0.001f)
                 _renderer.FillRoundedRect(new RectangleF(track.X, track.Y, Math.Max(4.0f, track.Width * fill), 4.5f), 2.25f, Color.White);
 
@@ -4220,7 +4266,7 @@ namespace OpenPixel.UI
             }
 
             var slideArea = new RectangleF(track.X - 8, y, track.Width + 16, SliderH);
-            if (ControlVisible(slideArea)) _renderer.AddHitRegion($"sld-{key}", slideArea, null, onSlide);
+            if (ControlVisible(slideArea)) _renderer.AddHitRegion(fullKey, slideArea, null, onSlide, verticalDrag: false, dragBounds: track);
             y += SliderH;
         }
 
@@ -4440,8 +4486,12 @@ namespace OpenPixel.UI
             catch { /* never let a control action crash the window */ }
             if (handled)
             {
-                _lastAnimMs = Environment.TickCount64;
-                _animTimer.Start();
+                if (!string.IsNullOrEmpty(_renderer.ActiveDragId))
+                {
+                    _isDraggingSettingSlider = true;
+                    Capture = true;
+                }
+                WakeSettingsAnimation();
                 if (Visible) RenderNow();
                 return;
             }
@@ -4552,16 +4602,17 @@ namespace OpenPixel.UI
                 }
                 return;
             }
-            bool draggingControl = (e.Button & MouseButtons.Left) != 0;
+            bool draggingControl = (e.Button & MouseButtons.Left) != 0 && !string.IsNullOrEmpty(_renderer.ActiveDragId);
             if (draggingControl)
             {
+                _isDraggingSettingSlider = true;
                 try { _renderer.DispatchDrag(lx, ly); }
                 catch { }
-                if (now - _lastHoverPaintMs >= 16)
+                int minFrameMs = Math.Max(5, (int)MathF.Floor(1000.0f / Math.Max(60.0f, _settingsMonitorHz)) - 1);
+                if (now - _lastHoverPaintMs >= minFrameMs)
                 {
                     _lastHoverPaintMs = now;
-                    _lastAnimMs = now;
-                    if (!_animTimer.Enabled) _animTimer.Start();
+                    WakeSettingsAnimation();
                     RenderNow();
                 }
                 return;
@@ -4582,6 +4633,8 @@ namespace OpenPixel.UI
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            bool wasDraggingSlider = _isDraggingSettingSlider || !string.IsNullOrEmpty(_renderer.ActiveDragId);
+            _isDraggingSettingSlider = false;
             _renderer.ClearActiveDrag();
             bool wasDraggingTitle = _draggingTitlebar;
             bool wasDraggingMod = _dragModulePid.HasValue;
@@ -4591,6 +4644,11 @@ namespace OpenPixel.UI
             _dragModulePid = null;
             Cursor = Cursors.Default;
             Capture = false;
+            if (wasDraggingSlider)
+            {
+                _onSettingsChanged?.Invoke();
+                RenderNow();
+            }
             if (wasDraggingMod)
             {
                 NotifyChanged();

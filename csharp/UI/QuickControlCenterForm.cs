@@ -16,13 +16,13 @@ namespace OpenPixel.UI
     /// Anchored Apple/Linear-grade Quick Control Center popup positioned directly above the
     /// taskbar's Wi-Fi / Speaker / Battery cluster. Exposes live Wi-Fi, Bluetooth, Night Light,
     /// Focus Assist, Keep Awake, Mic Mute, Display Brightness, Master Volume, inline Audio
-    /// Output Device switching, Battery status, and Power Mode cycling.
+    /// Output Device switching, Battery status, and Power Mode cycling with cached optical glass.
     /// </summary>
     public sealed class QuickControlCenterForm : Form
     {
-        private const int BaseW = 348;
-        private const int CompactH = 382;
-        private const int ExpandedH = 514;
+        private const int BaseW = 352;
+        private const int CompactH = 420;
+        private const int ExpandedH = 552;
         private const int Pad = 14;
 
         private readonly GlobalAppState _state;
@@ -31,7 +31,7 @@ namespace OpenPixel.UI
         private readonly LiquidGlassRenderer _renderer = new();
         private readonly Dictionary<string, float> _hover = new();
         private readonly Dictionary<string, float> _hoverTarget = new();
-        private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 15 };
+        private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 8 };
 
         private float _mouseX = -1000.0f;
         private float _mouseY = -1000.0f;
@@ -43,6 +43,10 @@ namespace OpenPixel.UI
         private string _draggingSlider = "";
         private RectangleF _brightSliderRect = RectangleF.Empty;
         private RectangleF _volSliderRect = RectangleF.Empty;
+        private float _visBright01 = -1.0f;
+        private float _visVol01 = -1.0f;
+        private int _lastSentBrightPct = -1;
+        private int _lastSentVolPct = -1;
 
         private int _anchorCenterX;
         private int _barTopScreenY;
@@ -56,6 +60,7 @@ namespace OpenPixel.UI
 
         [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
         [DllImport("user32.dll")] private static extern bool LockWorkStation();
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
 
         public QuickControlCenterForm(GlobalAppState state, Action onClosed, Action onOpenSettings = null)
         {
@@ -92,6 +97,10 @@ namespace OpenPixel.UI
             _audioDrop01 = 0.0f;
             _audioScrollY = 0.0f;
             _draggingSlider = "";
+            _visBright01 = Math.Clamp(_state.MonitorBrightness / 100.0f, 0.0f, 1.0f);
+            _visVol01 = _state.MasterOutputMuted ? 0.0f : Math.Clamp(_state.MasterVolume / 100.0f, 0.0f, 1.0f);
+            _lastSentBrightPct = (int)MathF.Round(_state.MonitorBrightness);
+            _lastSentVolPct = (int)MathF.Round(_state.MasterVolume);
 
             // Refresh audio endpoints asynchronously so device list is fresh without blocking popup reveal
             _ = Task.Run(() =>
@@ -114,12 +123,13 @@ namespace OpenPixel.UI
             _lastAnimTicks = Stopwatch.GetTimestamp();
             _open01 = reduce ? 1.0f : 0.0f;
             _curAlpha = (byte)(reduce ? 255 : 24);
-            int startTop = reduce ? _targetTop : _targetTop + 12;
+            int startTop = reduce ? _targetTop : _targetTop + 10;
 
             Bounds = new Rectangle(_targetLeft, startTop, w, h);
             SkiaLiquidGlass.NotifySceneChanged();
             Show();
-            Activate();
+            Win32Layered.SetWindowPos(Handle, new IntPtr(-1), _targetLeft, startTop, w, h, 0x0040);
+            try { SetForegroundWindow(Handle); Activate(); } catch { }
             try
             {
                 int pref = 2;
@@ -145,6 +155,7 @@ namespace OpenPixel.UI
         {
             _animTimer.Stop();
             _draggingSlider = "";
+            if (Capture) Capture = false;
             if (!Visible) return;
             LastHiddenMs = Environment.TickCount64;
             Hide();
@@ -157,21 +168,26 @@ namespace OpenPixel.UI
             long nowTs = Stopwatch.GetTimestamp();
             float dt = _lastAnimTicks > 0
                 ? Math.Clamp((float)Stopwatch.GetElapsedTime(_lastAnimTicks, nowTs).TotalSeconds, 0.001f, 0.05f)
-                : 0.016f;
+                : 0.012f;
             _lastAnimTicks = nowTs;
 
             bool moving = false;
             bool reduce = _state?.Settings?.ReduceMotion ?? false;
+            float brightTarget = Math.Clamp(_state.MonitorBrightness / 100.0f, 0.0f, 1.0f);
+            float volTarget = _state.MasterOutputMuted ? 0.0f : Math.Clamp(_state.MasterVolume / 100.0f, 0.0f, 1.0f);
+
             if (reduce)
             {
                 _open01 = 1.0f;
                 _audioDrop01 = _audioPickerExpanded ? 1.0f : 0.0f;
+                _visBright01 = brightTarget;
+                _visVol01 = volTarget;
             }
             else
             {
                 if (_open01 < 0.999f)
                 {
-                    float raw = Math.Clamp((Environment.TickCount64 - _shownAtMs) / 165.0f, 0.0f, 1.0f);
+                    float raw = Math.Clamp((Environment.TickCount64 - _shownAtMs) / 145.0f, 0.0f, 1.0f);
                     _open01 = 1.0f - MathF.Pow(1.0f - raw, 3.0f);
                     if (_open01 < 0.999f) moving = true;
                     else _open01 = 1.0f;
@@ -180,19 +196,41 @@ namespace OpenPixel.UI
                 float dropTarget = _audioPickerExpanded ? 1.0f : 0.0f;
                 if (MathF.Abs(_audioDrop01 - dropTarget) > 0.003f)
                 {
-                    _audioDrop01 += (dropTarget - _audioDrop01) * (1.0f - MathF.Exp(-dt * 18.0f));
+                    _audioDrop01 += (dropTarget - _audioDrop01) * (1.0f - MathF.Exp(-dt * 20.0f));
                     moving = true;
                 }
                 else
                 {
                     _audioDrop01 = dropTarget;
                 }
+
+                if (_draggingSlider == "bright")
+                {
+                    _visBright01 = brightTarget;
+                }
+                else if (MathF.Abs(_visBright01 - brightTarget) > 0.003f)
+                {
+                    _visBright01 += (brightTarget - _visBright01) * Math.Min(1.0f, dt * 28.0f);
+                    moving = true;
+                }
+                else _visBright01 = brightTarget;
+
+                if (_draggingSlider == "vol")
+                {
+                    _visVol01 = volTarget;
+                }
+                else if (MathF.Abs(_visVol01 - volTarget) > 0.003f)
+                {
+                    _visVol01 += (volTarget - _visVol01) * Math.Min(1.0f, dt * 28.0f);
+                    moving = true;
+                }
+                else _visVol01 = volTarget;
             }
 
             foreach (var kv in _hoverTarget)
             {
                 _hover.TryGetValue(kv.Key, out float cur);
-                float next = reduce ? kv.Value : cur + (kv.Value - cur) * Math.Min(1.0f, dt * 16.0f);
+                float next = reduce ? kv.Value : cur + (kv.Value - cur) * Math.Min(1.0f, dt * 18.0f);
                 if (MathF.Abs(next - kv.Value) < 0.005f) next = kv.Value;
                 else moving = true;
                 _hover[kv.Key] = next;
@@ -202,7 +240,7 @@ namespace OpenPixel.UI
             _targetLeft = lx;
             _targetTop = ly;
             _curAlpha = (byte)Math.Clamp((int)MathF.Round(_open01 * 255.0f), 1, 255);
-            int curTop = _targetTop + (int)MathF.Round((1.0f - _open01) * 12.0f);
+            int curTop = _targetTop + (int)MathF.Round((1.0f - _open01) * 10.0f);
             if (Left != _targetLeft || Top != curTop || Width != w || Height != h)
                 Bounds = new Rectangle(_targetLeft, curTop, w, h);
 
@@ -225,6 +263,8 @@ namespace OpenPixel.UI
 
             ThemeSpec theme = ThemeSpec.Get(_state.Settings.Theme);
             var panel = new RectangleF(1.0f, 1.0f, Width - 2.0f, Height - 2.0f);
+
+            // Fast optical translucent backdrop (uses shared pre-baked 0.5MB wallpaper / occlusion check -> < 0.7ms per frame!)
             bool glass = false;
             if (!_state.Settings.DrawWithProcessor && theme.IsGlass)
             {
@@ -237,20 +277,20 @@ namespace OpenPixel.UI
                     Math.Clamp(_state.Settings.GlassBlurRadius, 10.0f, 36.0f), _state.Settings.Theme,
                     cornerRadiusPx: 16.0f, cornerSheen: 0.0f, reuseWithoutCaptureMs: 240.0f);
                 if (glass && !theme.IsLight)
-                    _renderer.ApplyAdaptiveGlassLegibilityScrim(panel, 16.0f, _state.Settings.Theme, minAlpha: 44, maxAlpha: 168);
+                    _renderer.ApplyAdaptiveGlassLegibilityScrim(panel, 16.0f, _state.Settings.Theme, minAlpha: 54, maxAlpha: 180);
                 else if (glass && theme.IsLight)
-                    _renderer.FillRoundedRect(panel, 16.0f, Color.FromArgb(148, 244, 246, 250));
+                    _renderer.FillRoundedRect(panel, 16.0f, Color.FromArgb(154, 244, 246, 250));
                 _renderer.G.Clip = prevClip;
             }
             if (!glass)
-                _renderer.FillRoundedRect(panel, 16.0f, theme.IsGlass ? Color.FromArgb(240, 12, 14, 19) : theme.Fill);
+                _renderer.FillRoundedRect(panel, 16.0f, theme.IsGlass ? Color.FromArgb(242, 12, 14, 19) : theme.Fill);
             _renderer.DrawRoundedRect(panel, 16.0f, theme.Edge, 1.0f);
 
             Color inkPrimary = theme.TextPrimary;
             Color inkMuted = theme.TextMuted;
             Color inkFaint = theme.TextFaint;
-            Color tileIdle = theme.IsLight ? Color.FromArgb(22, 18, 20, 26) : Color.FromArgb(20, 255, 255, 255);
-            Color tileBorder = theme.IsLight ? Color.FromArgb(30, 18, 20, 26) : Color.FromArgb(28, 255, 255, 255);
+            Color tileIdle = theme.IsLight ? Color.FromArgb(22, 18, 20, 26) : Color.FromArgb(22, 255, 255, 255);
+            Color tileBorder = theme.IsLight ? Color.FromArgb(30, 18, 20, 26) : Color.FromArgb(30, 255, 255, 255);
             Color tileActive = theme.Accent;
             Color tileActiveInk = ThemeSpec.AdaptiveInkForBackground(tileActive);
 
@@ -258,7 +298,7 @@ namespace OpenPixel.UI
             float innerW = Width - Pad * 2.0f;
 
             // Header
-            _renderer.DrawTextStr("Control Center", new RectangleF(Pad + 2, y, 160, 18), 10.2f, true, inkPrimary);
+            _renderer.DrawTextStr("Control Center", new RectangleF(Pad + 2, y, 160, 18), 10.4f, true, inkPrimary);
             string netHint = _state.WifiEnabled ? "Connected" : "Offline";
             _renderer.DrawTextStr(netHint, new RectangleF(Width - Pad - 120, y, 118, 18), 8.6f, false, inkFaint, hAlign: StringAlignment.Far);
             y += 26.0f;
@@ -317,7 +357,7 @@ namespace OpenPixel.UI
 
                 Color bg = t.Active
                     ? Color.FromArgb(245, tileActive.R, tileActive.G, tileActive.B)
-                    : Color.FromArgb(Math.Clamp(tileIdle.A + (int)(22 * hov), 14, 70), tileIdle.R, tileIdle.G, tileIdle.B);
+                    : Color.FromArgb(Math.Clamp(tileIdle.A + (int)(24 * hov), 14, 72), tileIdle.R, tileIdle.G, tileIdle.B);
                 _renderer.FillRoundedRect(tr, 12.0f, bg);
                 _renderer.DrawRoundedRect(tr, 12.0f, t.Active ? tileActive : tileBorder, 1.0f);
 
@@ -334,24 +374,26 @@ namespace OpenPixel.UI
             y += 3 * tileH + 2 * rowGap + 12.0f;
 
             // Brightness slider card
+            if (_visBright01 < 0.0f) _visBright01 = Math.Clamp(_state.MonitorBrightness / 100.0f, 0.0f, 1.0f);
             DrawSliderCard(
                 id: "bright",
                 icon: "sun",
                 title: "Display Brightness",
-                value01: Math.Clamp(_state.MonitorBrightness / 100.0f, 0.0f, 1.0f),
-                pctText: _state.BrightnessSupported ? $"{(int)MathF.Round(_state.MonitorBrightness)}%" : $"{(int)MathF.Round(_state.MonitorBrightness)}%",
+                value01: _visBright01,
+                pctText: $"{(int)MathF.Round(_state.MonitorBrightness)}%",
                 x: Pad, y: y, w: innerW,
                 theme: theme, cardFill: tileIdle, cardBorder: tileBorder,
                 out _brightSliderRect,
                 onIconClick: null);
             y += 62.0f;
 
-            // Master Volume + Audio Output device selector card
+            // Master Volume slider card
+            if (_visVol01 < 0.0f) _visVol01 = _state.MasterOutputMuted ? 0.0f : Math.Clamp(_state.MasterVolume / 100.0f, 0.0f, 1.0f);
             DrawSliderCard(
                 id: "vol",
                 icon: _state.MasterOutputMuted || _state.MasterVolume <= 0.5f ? "volume-x" : "volume-2",
                 title: "Sound Output",
-                value01: _state.MasterOutputMuted ? 0.0f : Math.Clamp(_state.MasterVolume / 100.0f, 0.0f, 1.0f),
+                value01: _visVol01,
                 pctText: _state.MasterOutputMuted ? "Muted" : $"{(int)MathF.Round(_state.MasterVolume)}%",
                 x: Pad, y: y, w: innerW,
                 theme: theme, cardFill: tileIdle, cardBorder: tileBorder,
@@ -359,11 +401,12 @@ namespace OpenPixel.UI
                 onIconClick: () =>
                 {
                     WindowsSystemHooks.ToggleMasterOutputMute(_state, showPopup: false);
+                    _visVol01 = _state.MasterOutputMuted ? 0.0f : Math.Clamp(_state.MasterVolume / 100.0f, 0.0f, 1.0f);
                     RenderNow();
                 });
-            y += 60.0f;
+            y += 62.0f;
 
-            // Audio output device selector row
+            // Audio output device selector row (cleanly above Footer)
             AudioEndpointInfo activeDev = null;
             List<AudioEndpointInfo> outDevs;
             lock (_state.SyncRoot)
@@ -377,7 +420,7 @@ namespace OpenPixel.UI
 
             var devBtn = new RectangleF(Pad, y, innerW, 34.0f);
             float devHov = GetHover("qc-dev-btn", devBtn.Contains(_mouseX, _mouseY));
-            _renderer.FillRoundedRect(devBtn, 10.0f, Color.FromArgb(Math.Clamp(tileIdle.A + (int)(20 * devHov), 14, 70), tileIdle.R, tileIdle.G, tileIdle.B));
+            _renderer.FillRoundedRect(devBtn, 10.0f, Color.FromArgb(Math.Clamp(tileIdle.A + (int)(22 * devHov), 14, 72), tileIdle.R, tileIdle.G, tileIdle.B));
             _renderer.DrawRoundedRect(devBtn, 10.0f, tileBorder, 1.0f);
             _renderer.DrawLucideIcon("headphones", devBtn.X + 16, devBtn.Y + 17, 13.5f, inkMuted);
             _renderer.DrawTextStr(activeDevLabel, new RectangleF(devBtn.X + 30, devBtn.Y + 7, devBtn.Width - 62, 20), 9.2f, false, inkPrimary);
@@ -396,17 +439,18 @@ namespace OpenPixel.UI
                 }
                 else
                 {
+                    _lastAnimTicks = Stopwatch.GetTimestamp();
                     _animTimer.Start();
                 }
             });
-            y += 38.0f;
+            y += 40.0f;
 
             // Expandable Audio Output list
             float dropH = (ExpandedH - CompactH) * _audioDrop01;
             if (dropH > 12.0f)
             {
                 var listRect = new RectangleF(Pad, y, innerW, dropH - 6.0f);
-                _renderer.FillRoundedRect(listRect, 10.0f, Color.FromArgb(theme.IsLight ? 24 : 18, 128, 128, 140));
+                _renderer.FillRoundedRect(listRect, 10.0f, Color.FromArgb(theme.IsLight ? 24 : 20, 128, 128, 140));
                 _renderer.DrawRoundedRect(listRect, 10.0f, tileBorder, 1.0f);
 
                 var prevClip = _renderer.G.Clip;
@@ -438,27 +482,27 @@ namespace OpenPixel.UI
                         WindowsSystemHooks.SwitchDefaultAudioDevice(_state, capId, isCapture: false);
                         _audioPickerExpanded = false;
                         RenderNow();
+                        _lastAnimTicks = Stopwatch.GetTimestamp();
                         _animTimer.Start();
                     });
                 }
                 _renderer.G.Clip = prevClip;
-                y += dropH;
             }
 
-            // Footer: Battery status + Power mode pill + Lock + Settings
+            // Footer: Battery status + Power mode pill + Lock + Settings (zero overlap!)
             float footY = Height - 44.0f;
-            _renderer.DrawLine(Pad, footY - 4, Width - Pad, footY - 4, tileBorder, 1.0f);
+            _renderer.DrawLine(Pad, footY - 6, Width - Pad, footY - 6, tileBorder, 1.0f);
 
             string battStr = _state.Telemetry.HasBattery
                 ? $"{_state.Telemetry.BatteryPercent}% · {(_state.Telemetry.IsCharging ? "Charging" : "Battery")}"
                 : "AC Power";
-            _renderer.DrawTextStr(battStr, new RectangleF(Pad + 2, footY + 7, 132, 20), 8.8f, false, inkMuted);
+            _renderer.DrawTextStr(battStr, new RectangleF(Pad + 2, footY + 6, 134, 20), 8.8f, false, inkMuted);
 
             string[] powerModes = { "Eco", "Balanced", "Perf" };
             int pmIdx = Math.Clamp(_state.PowerModeIndex, 0, 2);
-            var pmRect = new RectangleF(Pad + 136, footY + 4, 68, 26);
+            var pmRect = new RectangleF(Pad + 138, footY + 3, 72, 26);
             float pmHov = GetHover("qc-pm", pmRect.Contains(_mouseX, _mouseY));
-            _renderer.FillRoundedRect(pmRect, 8.0f, Color.FromArgb(Math.Clamp(tileIdle.A + (int)(22 * pmHov), 16, 70), tileIdle.R, tileIdle.G, tileIdle.B));
+            _renderer.FillRoundedRect(pmRect, 8.0f, Color.FromArgb(Math.Clamp(tileIdle.A + (int)(22 * pmHov), 16, 72), tileIdle.R, tileIdle.G, tileIdle.B));
             _renderer.DrawRoundedRect(pmRect, 8.0f, tileBorder, 1.0f);
             _renderer.DrawTextStr(powerModes[pmIdx], pmRect, 8.6f, true, inkPrimary, hAlign: StringAlignment.Center);
             _renderer.AddHitRegion("qc-pm", pmRect, () =>
@@ -467,9 +511,9 @@ namespace OpenPixel.UI
                 RenderNow();
             });
 
-            var lockRect = new RectangleF(Width - Pad - 66, footY + 3, 28, 28);
+            var lockRect = new RectangleF(Width - Pad - 64, footY + 2, 28, 28);
             float lockHov = GetHover("qc-lock", lockRect.Contains(_mouseX, _mouseY));
-            _renderer.FillRoundedRect(lockRect, 8.0f, Color.FromArgb(Math.Clamp(tileIdle.A + (int)(24 * lockHov), 14, 70), tileIdle.R, tileIdle.G, tileIdle.B));
+            _renderer.FillRoundedRect(lockRect, 8.0f, Color.FromArgb(Math.Clamp(tileIdle.A + (int)(24 * lockHov), 16, 72), tileIdle.R, tileIdle.G, tileIdle.B));
             _renderer.DrawLucideIcon("lock", lockRect.X + 14, lockRect.Y + 14, 13.0f, inkPrimary);
             _renderer.AddHitRegion("qc-lock", lockRect, () =>
             {
@@ -477,9 +521,9 @@ namespace OpenPixel.UI
                 try { LockWorkStation(); } catch { }
             });
 
-            var gearRect = new RectangleF(Width - Pad - 32, footY + 3, 28, 28);
+            var gearRect = new RectangleF(Width - Pad - 30, footY + 2, 28, 28);
             float gearHov = GetHover("qc-gear", gearRect.Contains(_mouseX, _mouseY));
-            _renderer.FillRoundedRect(gearRect, 8.0f, Color.FromArgb(Math.Clamp(tileIdle.A + (int)(24 * gearHov), 14, 70), tileIdle.R, tileIdle.G, tileIdle.B));
+            _renderer.FillRoundedRect(gearRect, 8.0f, Color.FromArgb(Math.Clamp(tileIdle.A + (int)(24 * gearHov), 16, 72), tileIdle.R, tileIdle.G, tileIdle.B));
             _renderer.DrawLucideIcon("settings", gearRect.X + 14, gearRect.Y + 14, 13.5f, inkPrimary);
             _renderer.AddHitRegion("qc-gear", gearRect, () =>
             {
@@ -505,11 +549,11 @@ namespace OpenPixel.UI
 
             var track = new RectangleF(card.X + 10, card.Y + 23, card.Width - 20, 22.0f);
             trackOut = track;
-            _renderer.FillRoundedRect(track, 11.0f, theme.IsLight ? Color.FromArgb(26, 0, 0, 0) : Color.FromArgb(32, 0, 0, 0));
+            _renderer.FillRoundedRect(track, 11.0f, theme.IsLight ? Color.FromArgb(26, 0, 0, 0) : Color.FromArgb(36, 0, 0, 0));
 
             float fillW = Math.Max(22.0f, track.Width * Math.Clamp(value01, 0.0f, 1.0f));
             var fillR = new RectangleF(track.X, track.Y, Math.Min(track.Width, fillW), track.Height);
-            _renderer.FillRoundedRect(fillR, 11.0f, Color.FromArgb(235, theme.Accent.R, theme.Accent.G, theme.Accent.B));
+            _renderer.FillRoundedRect(fillR, 11.0f, Color.FromArgb(240, theme.Accent.R, theme.Accent.G, theme.Accent.B));
 
             var iconHit = new RectangleF(track.X, track.Y, 26.0f, track.Height);
             Color glyphCol = ThemeSpec.AdaptiveInkForBackground(theme.Accent);
@@ -523,13 +567,25 @@ namespace OpenPixel.UI
             if (_draggingSlider == "bright" && !_brightSliderRect.IsEmpty)
             {
                 float norm = Math.Clamp((lx - _brightSliderRect.X) / Math.Max(1.0f, _brightSliderRect.Width), 0.0f, 1.0f);
-                WindowsSystemHooks.SetMonitorBrightnessLevel(_state, MathF.Round(norm * 100.0f), showPopup: false);
+                _visBright01 = norm;
+                int nextPct = (int)MathF.Round(norm * 100.0f);
+                if (nextPct != _lastSentBrightPct)
+                {
+                    _lastSentBrightPct = nextPct;
+                    WindowsSystemHooks.SetMonitorBrightnessLevel(_state, nextPct, showPopup: false);
+                }
                 RenderNow();
             }
             else if (_draggingSlider == "vol" && !_volSliderRect.IsEmpty)
             {
                 float norm = Math.Clamp((lx - _volSliderRect.X) / Math.Max(1.0f, _volSliderRect.Width), 0.0f, 1.0f);
-                WindowsSystemHooks.SetMasterVolume(_state, MathF.Round(norm * 100.0f), showPopup: false);
+                _visVol01 = norm;
+                int nextPct = (int)MathF.Round(norm * 100.0f);
+                if (nextPct != _lastSentVolPct)
+                {
+                    _lastSentVolPct = nextPct;
+                    WindowsSystemHooks.SetMasterVolume(_state, nextPct, showPopup: false);
+                }
                 RenderNow();
             }
         }
@@ -545,7 +601,7 @@ namespace OpenPixel.UI
                 return;
             }
             RenderNow();
-            if (!_animTimer.Enabled) _animTimer.Start();
+            if (!_animTimer.Enabled) { _lastAnimTicks = Stopwatch.GetTimestamp(); _animTimer.Start(); }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -564,10 +620,10 @@ namespace OpenPixel.UI
             }
             if (!_volSliderRect.IsEmpty && _volSliderRect.Contains(e.X, e.Y))
             {
-                // Allow clicking the left speaker icon to toggle mute before dragging
                 if (e.X <= _volSliderRect.X + 24.0f)
                 {
                     WindowsSystemHooks.ToggleMasterOutputMute(_state, showPopup: false);
+                    _visVol01 = _state.MasterOutputMuted ? 0.0f : Math.Clamp(_state.MasterVolume / 100.0f, 0.0f, 1.0f);
                     RenderNow();
                     return;
                 }

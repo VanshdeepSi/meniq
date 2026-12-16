@@ -16,6 +16,7 @@ namespace OpenPixel.Rendering
     {
         public string Id { get; init; } = "";
         public RectangleF Rect { get; init; }
+        public RectangleF? DragBounds { get; init; }
         public Action OnClick { get; init; }
         public Action<float> OnDrag { get; init; }
         public bool VerticalDrag { get; init; }
@@ -1886,6 +1887,40 @@ namespace OpenPixel.Rendering
                     DrawLine(cx + r * 0.17f, cy + r * 0.20f, cx + r * 0.67f, cy + r * 0.20f, color, strokeWidth);
                     DrawCircle(cx + r * 0.24f, cy + r * 0.62f, r * 0.10f, color, strokeWidth);
                     break;
+                case "coffee":
+                    DrawRoundedRect(new RectangleF(cx - r * 0.56f, cy - r * 0.12f, r * 0.90f, r * 0.78f), r * 0.18f, color, strokeWidth);
+                    using (var cupPen = new Pen(ApplyOpacity(color), strokeWidth) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        _g.DrawArc(cupPen, cx + r * 0.18f, cy - r * 0.04f, r * 0.52f, r * 0.44f, 270, 180);
+                    }
+                    DrawLine(cx - r * 0.30f, cy - r * 0.66f, cx - r * 0.30f, cy - r * 0.34f, color, strokeWidth);
+                    DrawLine(cx - r * 0.02f, cy - r * 0.66f, cx - r * 0.02f, cy - r * 0.34f, color, strokeWidth);
+                    break;
+                case "lock":
+                    DrawRoundedRect(new RectangleF(cx - r * 0.54f, cy - r * 0.06f, r * 1.08f, r * 0.78f), r * 0.18f, color, strokeWidth);
+                    using (var lckPen = new Pen(ApplyOpacity(color), strokeWidth) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        _g.DrawArc(lckPen, cx - r * 0.34f, cy - r * 0.68f, r * 0.68f, r * 0.72f, 180, 180);
+                    }
+                    _g.DrawLine(_paintPen, cx - r * 0.34f, cy - r * 0.32f, cx - r * 0.34f, cy - r * 0.06f);
+                    _g.DrawLine(_paintPen, cx + r * 0.34f, cy - r * 0.32f, cx + r * 0.34f, cy - r * 0.06f);
+                    FillCircle(cx, cy + r * 0.33f, Math.Max(1.3f, r * 0.11f), color);
+                    break;
+                case "power":
+                    using (var pwrPen = new Pen(ApplyOpacity(color), strokeWidth) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        _g.DrawArc(pwrPen, cx - r * 0.64f, cy - r * 0.56f, r * 1.28f, r * 1.28f, 305, 290);
+                    }
+                    DrawLine(cx, cy - r * 0.76f, cx, cy - r * 0.06f, color, strokeWidth);
+                    break;
+                case "refresh-cw":
+                    using (var refPen = new Pen(ApplyOpacity(color), strokeWidth) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        _g.DrawArc(refPen, cx - r * 0.60f, cy - r * 0.60f, r * 1.20f, r * 1.20f, 30, 295);
+                    }
+                    DrawLine(cx + r * 0.24f, cy - r * 0.58f, cx + r * 0.62f, cy - r * 0.58f, color, strokeWidth);
+                    DrawLine(cx + r * 0.62f, cy - r * 0.58f, cx + r * 0.62f, cy - r * 0.20f, color, strokeWidth);
+                    break;
                 default:
                     DrawCircle(cx, cy, r * 0.65f, color, strokeWidth);
                     break;
@@ -1957,10 +1992,10 @@ namespace OpenPixel.Rendering
 
         public bool SuppressHitRegions { get; set; }
 
-        public void AddHitRegion(string id, RectangleF r, Action onClick, Action<float> onDrag = null, bool verticalDrag = false)
+        public void AddHitRegion(string id, RectangleF r, Action onClick, Action<float> onDrag = null, bool verticalDrag = false, RectangleF? dragBounds = null)
         {
             if (SuppressHitRegions) return;
-            _hitRegions.Add(new HitRegion { Id = id, Rect = r, OnClick = onClick, OnDrag = onDrag, VerticalDrag = verticalDrag });
+            _hitRegions.Add(new HitRegion { Id = id, Rect = r, DragBounds = dragBounds, OnClick = onClick, OnDrag = onDrag, VerticalDrag = verticalDrag });
         }
 
         public bool IsHovered(RectangleF r, float dipX, float dipY) => r.Contains(dipX, dipY);
@@ -2002,9 +2037,10 @@ namespace OpenPixel.Rendering
                     if (hr.OnDrag != null)
                     {
                         _activeDragId = hr.Id;
+                        RectangleF dr = hr.DragBounds ?? hr.Rect;
                         float norm = hr.VerticalDrag
-                            ? Math.Clamp(1.0f - (dipY - hr.Rect.Top) / Math.Max(1.0f, hr.Rect.Height), 0.0f, 1.0f)
-                            : Math.Clamp((dipX - hr.Rect.Left) / Math.Max(1.0f, hr.Rect.Width), 0.0f, 1.0f);
+                            ? Math.Clamp(1.0f - (dipY - dr.Top) / Math.Max(1.0f, dr.Height), 0.0f, 1.0f)
+                            : Math.Clamp((dipX - dr.Left) / Math.Max(1.0f, dr.Width), 0.0f, 1.0f);
                         hr.OnDrag(norm);
                         return true;
                     }
@@ -2030,9 +2066,10 @@ namespace OpenPixel.Rendering
                 var hr = _hitRegions[i];
                 if (hr.OnDrag != null && hr.Id == _activeDragId)
                 {
+                    RectangleF dr = hr.DragBounds ?? hr.Rect;
                     float norm = hr.VerticalDrag
-                        ? Math.Clamp(1.0f - (dipY - hr.Rect.Top) / Math.Max(1.0f, hr.Rect.Height), 0.0f, 1.0f)
-                        : Math.Clamp((dipX - hr.Rect.Left) / Math.Max(1.0f, hr.Rect.Width), 0.0f, 1.0f);
+                        ? Math.Clamp(1.0f - (dipY - dr.Top) / Math.Max(1.0f, dr.Height), 0.0f, 1.0f)
+                        : Math.Clamp((dipX - dr.Left) / Math.Max(1.0f, dr.Width), 0.0f, 1.0f);
                     hr.OnDrag(norm);
                     return true;
                 }
