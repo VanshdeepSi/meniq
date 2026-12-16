@@ -415,7 +415,7 @@ namespace OpenPixel.UI
             return _settingsPacer ??= new DwmVSyncPacer(
                 "MeniqSettingsVsyncPump",
                 WM_APP_SETTINGS_TICK,
-                () => PowerAndDisplayProfile.IsBatteryLowPowerActive(_state)
+                () => PowerAndDisplayProfile.IsBatterySaverActiveForEffects(_state)
                     ? Math.Min(_settingsMonitorHz, 60.0f)
                     : _settingsMonitorHz);
         }

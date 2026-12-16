@@ -1135,7 +1135,7 @@ namespace OpenPixel
             return _notchPacer ??= new DwmVSyncPacer(
                 "MeniqNotchVsyncPump",
                 WM_APP_TICK_ANIM,
-                () => PowerAndDisplayProfile.IsBatteryLowPowerActive(_state)
+                () => PowerAndDisplayProfile.IsBatterySaverActiveForEffects(_state)
                     ? Math.Min(_notchMonitorHz, 60.0f)
                     : _notchMonitorHz);
         }

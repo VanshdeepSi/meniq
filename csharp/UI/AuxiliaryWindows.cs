@@ -1712,7 +1712,7 @@ namespace OpenPixel.UI
             return _tbPacer ??= new DwmVSyncPacer(
                 "MeniqTaskbarVsyncPump",
                 WM_APP_TICK_ANIM_TB,
-                () => PowerAndDisplayProfile.IsBatteryLowPowerActive(_state)
+                () => PowerAndDisplayProfile.IsBatterySaverActiveForEffects(_state)
                     ? Math.Min(_tbMonitorHz, 60.0f)
                     : _tbMonitorHz);
         }
@@ -1783,6 +1783,12 @@ namespace OpenPixel.UI
             _hideSlideSpring.SetTarget(_hideSlideTarget * 100.0f, _state.Settings.ReduceMotion);
             bool slideStepMoved = _hideSlideSpring.Step(dt, in SpringPresets.DockSlide, 1.0f, _state.Settings.ReduceMotion);
             float slideNext = Math.Clamp(_hideSlideSpring.Value / 100.0f, 0.0f, 1.0f);
+            if (_hideSlideTarget >= 0.99f && slideNext >= 0.985f)
+            {
+                slideNext = 1.0f;
+                _hideSlideSpring.Snap(100.0f);
+                slideStepMoved = false;
+            }
             if (slideStepMoved || MathF.Abs(slideNext - _hideSlide01) > 0.0005f)
             {
                 slideMoved = true;
@@ -1818,7 +1824,11 @@ namespace OpenPixel.UI
             int minute = DateTime.Now.Minute;
             if (minute != _clockMinute) { _clockMinute = minute; contentMoved = true; }
 
-            if ((contentMoved || _paintPending) && Stopwatch.GetElapsedTime(_lastPaintTicks, nowTicks).TotalMilliseconds >= 3.0)
+            bool activelySliding = MathF.Abs(_hideSlide01 - _hideSlideTarget) >= 0.004f || !_hideSlideSpring.IsSettled();
+            bool hoverMagnifying = _waveTargetAmp > 0.1f || MathF.Abs(_waveAmp - _waveTargetAmp) > 0.05f;
+            if ((!activelySliding || hoverMagnifying || !_hasRenderedFrame || _parkedHidden) &&
+                (contentMoved || _paintPending) &&
+                Stopwatch.GetElapsedTime(_lastPaintTicks, nowTicks).TotalMilliseconds >= 3.0)
             {
                 if (slideMoved) DiagLogger.OnTaskbarSlideRedraw();
                 _parkedHidden = false;
