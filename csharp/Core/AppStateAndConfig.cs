@@ -112,12 +112,13 @@ namespace OpenPixel.Core
         // Zero follows the active theme; otherwise this color overrides its accent.
         public int AccentColorArgb { get; set; } = 0;
         public MotionSpeed MotionSpeed { get; set; } = MotionSpeed.Normal;
-        public float HoverOpenDelaySec { get; set; } = 0.15f;
+        public float HoverOpenDelaySec { get; set; } = 0.07f;
         public float TabScrollSpeed { get; set; } = 0.75f; // [0.25..2.0] controls notch top tab scroll-wheel speed
         public bool ReopenOnLastTab { get; set; } = true;
         public bool NotchAutoHide { get; set; } = true; // Collapse to the slim idle strip over apps; stay normal on desktop; hover to open.
         public float IdleNotchLengthPercent { get; set; } = 100.0f; // 0 = hidden until top-center hover, 100 = default length
         public float IdleNotchWidthPercent { get; set; } = 100.0f; // 0 = hidden until top-center hover, 100 = default thickness (1.75 DIP)
+        public string NotchCompanionId { get; set; } = "cat"; // "off", "cat", "dog", "bunny", "fox", "bot"
         public bool PerWallpaperWidgetLayouts { get; set; } = true; // Save & restore widget positions + theme per wallpaper
         public Dictionary<string, WallpaperLayoutProfile> WallpaperLayouts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public RestingInfoMode RestingMode { get; set; } = RestingInfoMode.MediaOnly;
@@ -257,6 +258,8 @@ namespace OpenPixel.Core
         public TaskbarDockStyle TaskbarDockStyle { get; set; } = TaskbarDockStyle.DockedGlassBar;
         public bool TaskbarShowUtilitySlot { get; set; } = true;
         public bool UseMeniqStartMenu { get; set; } = true;
+        public int TaskbarInlineTrayLimit { get; set; } = 0; // 0 = None (all in ^ drawer), -1 = Pinned only, 3 = Up to 3
+        public List<string> PinnedTrayAppNames { get; set; } = new();
         public bool TaskbarDockMagnification { get; set; } = true;
         public bool TaskbarLiveHoverPreviews { get; set; } = true;
         public bool TaskbarWinNumberHotkeys { get; set; } = true;
@@ -651,10 +654,12 @@ namespace OpenPixel.Core
             }
             else
             {
-                // Morph container width & height immediately in lockstep with tab highlight & content crossfade
+                // Swap immediately on frame 1 (interruptible glide+fade) so rapid tab clicks never stall
+                ShownPanel = pid;
                 CardWidthSpring.SetTarget(targetW, false);
                 CardHeightSpring.SetTarget(targetH, false);
-                PanelSpring.SetTarget(0.0f, false);
+                PanelSpring.Snap(35.0f);
+                PanelSpring.SetTarget(100.0f, false);
             }
         }
 
@@ -682,9 +687,11 @@ namespace OpenPixel.Core
             }
             else
             {
+                ShownPanel = PanelId.Widgets;
                 CardWidthSpring.SetTarget(492.0f, false);
                 CardHeightSpring.SetTarget(ThemeSpec.GetExpandedHeight(PanelId.Widgets), false);
-                PanelSpring.SetTarget(0.0f, false);
+                PanelSpring.Snap(35.0f);
+                PanelSpring.SetTarget(100.0f, false);
             }
         }
 

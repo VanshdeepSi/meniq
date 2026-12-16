@@ -737,30 +737,15 @@ namespace OpenPixel.UI
                 }
                 StopLiveVideoWallpaper();
 
-                // Launch Live Video Wallpaper as a completely separate "OpenPlayer" process in Task Manager
-                // ("OpenPlayer.exe --wallpaper <parentPid> <path>") hosting ALL active monitors cleanly!
+                // Launch Live Video Wallpaper hosting active monitors directly using the existing binary
+                // (avoids copying a 90 MB duplicate OpenPlayer.exe on disk).
                 try
                 {
                     string exe = Environment.ProcessPath;
                     if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
                     {
                         string exeDir = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory;
-                        string playerExe = Path.Combine(exeDir, "OpenPlayer.exe");
-                        try
-                        {
-                            var srcInfo = new FileInfo(exe);
-                            var dstInfo = File.Exists(playerExe) ? new FileInfo(playerExe) : null;
-                            if (dstInfo == null || dstInfo.Length != srcInfo.Length || dstInfo.LastWriteTimeUtc != srcInfo.LastWriteTimeUtc)
-                            {
-                                File.Copy(exe, playerExe, overwrite: true);
-                            }
-                        }
-                        catch
-                        {
-                            playerExe = exe;
-                        }
-
-                        var psi = new ProcessStartInfo(playerExe)
+                        var psi = new ProcessStartInfo(exe)
                         {
                             UseShellExecute = false,
                             CreateNoWindow = false,
@@ -892,6 +877,22 @@ namespace OpenPixel.UI
 
         public static bool IsTrayOverflowOpen =>
             _taskbarForm != null && !_taskbarForm.IsDisposed && _taskbarForm.IsTrayOverflowVisible;
+
+        public static void ToggleTaskbarStartMenu(GlobalAppState state)
+        {
+            BottomTaskbarForm tb = _taskbarForm;
+            if (tb != null && !tb.IsDisposed && tb.IsHandleCreated)
+            {
+                try
+                {
+                    if (tb.InvokeRequired)
+                        tb.BeginInvoke(new Action(() => { if (!tb.IsDisposed) tb.ToggleStartMenuFromHotkey(); }));
+                    else
+                        tb.ToggleStartMenuFromHotkey();
+                }
+                catch { }
+            }
+        }
 
         public static void RequestTaskbarGlassWake()
         {
@@ -1262,7 +1263,10 @@ namespace OpenPixel.UI
                 {
                     if (Win32Layered.IsWindowVisible(cur) && !IsIconic(cur))
                     {
-                        bool cloaked = DwmGetWindowAttribute(cur, 14, out int cVal, sizeof(int)) == 0 && cVal != 0;
+                        long ex = Win32Layered.GetWindowLongPtr(cur, -20).ToInt64();
+                        if ((ex & 0x80L) == 0 && (ex & 0x08000000L) == 0 && (ex & 0x20L) == 0)
+                        {
+                            bool cloaked = DwmGetWindowAttribute(cur, 14, out int cVal, sizeof(int)) == 0 && cVal != 0;
                         if (!cloaked)
                         {
                             Win32Layered.GetWindowThreadProcessId(cur, out uint pid);
@@ -1287,6 +1291,7 @@ namespace OpenPixel.UI
                                     }
                                 }
                             }
+                        }
                         }
                     }
                     cur = Win32Layered.GetWindow(cur, 2);
@@ -2942,6 +2947,47 @@ namespace OpenPixel.UI
             return gp;
         }
 
+        private List<TrayEntry> ResolveInlineTrayEntries(IReadOnlyList<TrayEntry> tray)
+        {
+            var result = new List<TrayEntry>();
+            if (tray == null || tray.Count == 0) return result;
+            int mode = _state?.Settings?.TaskbarInlineTrayLimit ?? 0;
+            if (mode == 0) return result; // None (all hidden in ^ drawer)
+
+            if (mode < 0)
+            {
+                var pinned = _state?.Settings?.PinnedTrayAppNames;
+                if (pinned == null || pinned.Count == 0) return result;
+                for (int i = 0; i < tray.Count && result.Count < 4; ++i)
+                {
+                    string key = NormalizeTrayPinKey(tray[i]?.Tooltip);
+                    if (string.IsNullOrEmpty(key)) continue;
+                    foreach (string p in pinned)
+                    {
+                        if (string.Equals(key, NormalizeTrayPinKey(p), StringComparison.OrdinalIgnoreCase))
+                        {
+                            result.Add(tray[i]);
+                            break;
+                        }
+                    }
+                }
+                return result;
+            }
+
+            int cap = Math.Min(tray.Count, Math.Clamp(mode, 1, 3));
+            for (int i = 0; i < cap; ++i) result.Add(tray[i]);
+            return result;
+        }
+
+        internal static string NormalizeTrayPinKey(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            string s = raw.Trim();
+            int nl = s.IndexOfAny(new[] { '\r', '\n' });
+            if (nl > 0) s = s.Substring(0, nl).Trim();
+            return s;
+        }
+
         private void SyncTraySkCache()
         {
             if (ReferenceEquals(_lastTrayCacheSrc, _cachedTray)) return;
@@ -3053,7 +3099,8 @@ namespace OpenPixel.UI
             }
 
             IReadOnlyList<TrayEntry> tray = _cachedTray;
-            int trayCount = _trayExpanded ? Math.Min(tray.Count, 12) : Math.Min(tray.Count, 4);
+            List<TrayEntry> inlineTray = ResolveInlineTrayEntries(tray);
+            int trayCount = inlineTray.Count;
             List<TaskbarApp> allApps = _cachedDockApps;
 
             DateTime nowClock = DateTime.Now;
@@ -3393,7 +3440,7 @@ namespace OpenPixel.UI
             // Tray icons + overflow chevron
             for (int i = 0; i < trayCount; ++i)
             {
-                TrayEntry entry = tray[i];
+                TrayEntry entry = inlineTray[i];
                 var traySlot = new RectangleF(cursor, cy - 13, 24, 26);
                 float tHov = Animate($"tb-tray-{i}", traySlot.Contains(_mouseX, _mouseY) ? 1.0f : 0.0f);
                 if (tHov > 0.01f)
@@ -3866,6 +3913,8 @@ namespace OpenPixel.UI
             c.DrawArc(new SKRect(cx - 2.0f, cy + 3.0f, cx + 2.0f, cy + 6.5f), 0, 180, false, _skStrokePaint);
         }
 
+        internal void ToggleStartMenuFromHotkey() => OpenStartMenu();
+
         private void OpenStartMenu()
         {
             if (_state?.Settings?.UseMeniqStartMenu == false)
@@ -3882,11 +3931,12 @@ namespace OpenPixel.UI
 
             if (_startMenuForm != null && !_startMenuForm.IsDisposed && _startMenuForm.Visible)
             {
-                _startMenuForm.Close();
-                _startMenuForm = null;
+                _startMenuForm.HideMenu();
                 RenderNow();
                 return;
             }
+            if (_startMenuForm != null && !_startMenuForm.IsDisposed && Environment.TickCount64 - _startMenuForm.LastHiddenMs < 200)
+                return;
 
             if (_hideSlide01 > 0.001f)
             {
@@ -3895,22 +3945,26 @@ namespace OpenPixel.UI
                 _hideSlide01 = 0.0f;
                 _hideSlideSpring.Snap(0.0f);
             }
+            _hoverDwellTimer?.Stop();
+            _hoverPopup?.HidePopup();
             _quickControlCenter?.HidePopup();
             _trayOverflowPopup?.HidePopup();
 
             try
             {
-                _startMenuForm?.Dispose();
-                _startMenuForm = new StartMenuForm(_state, OpenTaskbarSettingsPanel, () =>
+                if (_startMenuForm == null || _startMenuForm.IsDisposed)
                 {
-                    if (!IsDisposed && IsHandleCreated)
+                    _startMenuForm = new StartMenuForm(_state, OpenTaskbarSettingsPanel, () =>
                     {
-                        BeginInvoke(new Action(() =>
+                        if (!IsDisposed && IsHandleCreated)
                         {
-                            if (!IsDisposed) { RenderNow(); ReconcileVisibilityState(fromEvent: true); }
-                        }));
-                    }
-                });
+                            BeginInvoke(new Action(() =>
+                            {
+                                if (!IsDisposed) { RenderNow(); ReconcileVisibilityState(fromEvent: true); }
+                            }));
+                        }
+                    });
+                }
                 Rectangle mon = TargetMonitor().Bounds;
                 var (shownY, _, _) = ComputeDockY(mon, _surfH > 8 ? _surfH : Height, 0.0f);
                 int anchorX = _startBtnScreenX > 0 ? _startBtnScreenX : Left + 12;
@@ -3939,6 +3993,10 @@ namespace OpenPixel.UI
                 _hideSlide01 = 0.0f;
                 _hideSlideSpring.Snap(0.0f);
             }
+            _hoverDwellTimer?.Stop();
+            _hoverPopup?.HidePopup();
+            _quickControlCenter?.HidePopup();
+            _startMenuForm?.HideMenu();
             _trayExpanded = true;
             RenderNow();
             try
@@ -3986,9 +4044,11 @@ namespace OpenPixel.UI
                 _hideSlide01 = 0.0f;
                 _hideSlideSpring.Snap(0.0f);
             }
+            _hoverDwellTimer?.Stop();
+            _hoverPopup?.HidePopup();
             _trayOverflowPopup?.HidePopup();
             if (_startMenuForm != null && !_startMenuForm.IsDisposed && _startMenuForm.Visible)
-                _startMenuForm.Close();
+                _startMenuForm.HideMenu();
 
             try
             {
@@ -4099,7 +4159,7 @@ namespace OpenPixel.UI
             _trayOverflowPopup?.HidePopup();
             _quickControlCenter?.HidePopup();
             if (_startMenuForm != null && !_startMenuForm.IsDisposed && _startMenuForm.Visible)
-                _startMenuForm.Close();
+                _startMenuForm.HideMenu();
             _lastHoverKey = "";
             _pendingHoverKey = "";
         }
@@ -5599,6 +5659,8 @@ namespace OpenPixel.UI
         private static readonly object _appsCacheLock = new();
         private static List<StartAppEntry> _cachedInstalledApps;
         private static long _appsCacheTicks;
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Bitmap> _shortcutIconCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _shortcutIconQueued = new(StringComparer.OrdinalIgnoreCase);
 
         private readonly GlobalAppState _state;
         private readonly Action _onOpenSettings;
@@ -5612,18 +5674,29 @@ namespace OpenPixel.UI
         private readonly List<StartAppEntry> _filtered = new();
         private readonly List<(RectangleF Rect, StartAppEntry Entry)> _tileHits = new();
         private string _searchQuery = "";
+        private bool _querySelectedAll = false;
         private string _calcResult = "";
         private string _calcCopiedFlash = "";
         private float _scrollY = 0.0f;
+        private int _selectedIdx = 0;
+        private string _lastHoverHitKey = "";
         private long _openedMs;
         private long _lastMs;
+        public long LastHiddenMs { get; private set; }
         private float _mouseX = -1000.0f;
         private float _mouseY = -1000.0f;
         private bool _powerMenuOpen = false;
         private bool _contextMenuOpen = false;
+        private int _iconBatchQueued = 0;
         private TaskbarContextMenuForm _ctxMenu;
 
         [DllImport("user32.dll")] private static extern bool LockWorkStation();
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int dwProcessId);
 
         public StartMenuForm(GlobalAppState state, Action onOpenSettings = null, Action onClosed = null)
         {
@@ -5641,12 +5714,54 @@ namespace OpenPixel.UI
             ApplyFilter();
             _openedMs = Environment.TickCount64;
             _timer.Tick += (_, _) => Step();
-            _timer.Start();
-            Shown += (_, _) => RenderNow();
-            FormClosed += (_, _) =>
+            Shown += (_, _) => { ForceForegroundFocus(); RenderNow(); };
+            FormClosing += (s, e) =>
             {
-                try { _onClosed?.Invoke(); } catch { }
+                if (e.CloseReason == CloseReason.UserClosing)
+                {
+                    e.Cancel = true;
+                    HideMenu();
+                }
             };
+        }
+
+        private void ForceForegroundFocus()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                AllowSetForegroundWindow(-1);
+                IntPtr fg = GetForegroundWindow();
+                uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
+                uint myTid = GetCurrentThreadId();
+                bool attached = fgTid != 0 && fgTid != myTid && AttachThreadInput(myTid, fgTid, true);
+                try
+                {
+                    SetForegroundWindow(Handle);
+                    Activate();
+                    Focus();
+                }
+                finally
+                {
+                    if (attached) AttachThreadInput(myTid, fgTid, false);
+                }
+            }
+            catch { }
+        }
+
+        public void HideMenu()
+        {
+            if (IsDisposed) return;
+            _timer.Stop();
+            _powerMenuOpen = false;
+            _contextMenuOpen = false;
+            _mouseX = -1000.0f;
+            _mouseY = -1000.0f;
+            _lastHoverHitKey = "";
+            _dwmBacking.HideBacking();
+            if (Visible) Hide();
+            LastHiddenMs = Environment.TickCount64;
+            try { _onClosed?.Invoke(); } catch { }
         }
 
         private void LoadAllInstalledAppsAsyncFirst()
@@ -5729,6 +5844,61 @@ namespace OpenPixel.UI
             }
         }
 
+        private static bool IsClutterShortcut(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return true;
+            string lower = name.Trim().ToLowerInvariant();
+            string[] noise =
+            {
+                "uninstall", "readme", "read me", "help", "license", "website", "visit ", "manual",
+                "about java", "configure java", "check for update", "release notes", "changelog", "change log",
+                "documentation", "app recovery", "application verifier", "attach digital", "administrative",
+                "component services", "odbc ", "iscsi", "recovery drive", "steps recorder", "memory diagnostic",
+                "sdk command", "developer command", "native tools command", "powershell ise",
+                "speech recognition", "narrator", "magnifier", "on-screen keyboard", "support"
+            };
+            foreach (string n in noise)
+                if (lower.Contains(n, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        private void QueueShortcutIconBatch(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            if (_shortcutIconCache.ContainsKey(path)) return;
+            if (!_shortcutIconQueued.TryAdd(path, 1)) return;
+            if (System.Threading.Interlocked.Exchange(ref _iconBatchQueued, 1) == 1) return;
+
+            _ = System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    int loaded = 0;
+                    foreach (string key in _shortcutIconQueued.Keys)
+                    {
+                        if (_shortcutIconQueued.TryRemove(key, out _) && !_shortcutIconCache.ContainsKey(key))
+                        {
+                            try
+                            {
+                                Bitmap bmp = AppIcons.ForPinnedShortcut(key, IntPtr.Zero);
+                                _shortcutIconCache[key] = bmp;
+                                if (bmp != null) loaded++;
+                            }
+                            catch { _shortcutIconCache[key] = null; }
+                        }
+                    }
+                    if (loaded > 0 && !IsDisposed && IsHandleCreated)
+                    {
+                        try { BeginInvoke(new Action(() => { if (!IsDisposed && Visible) RenderNow(); })); } catch { }
+                    }
+                }
+                finally
+                {
+                    System.Threading.Interlocked.Exchange(ref _iconBatchQueued, 0);
+                }
+            });
+        }
+
         private static List<StartAppEntry> ScanStartMenuShortcuts()
         {
             var installed = new List<StartAppEntry>();
@@ -5753,11 +5923,7 @@ namespace OpenPixel.UI
                     foreach (string lnk in Directory.EnumerateFiles(root, "*.lnk", SearchOption.AllDirectories))
                     {
                         string name = Path.GetFileNameWithoutExtension(lnk);
-                        if (string.IsNullOrWhiteSpace(name)) continue;
-                        string lower = name.ToLowerInvariant();
-                        if (lower.Contains("uninstall") || lower.Contains("readme") || lower.Contains("help") ||
-                            lower.Contains("license") || lower.Contains("website") || lower.Contains("manual"))
-                            continue;
+                        if (IsClutterShortcut(name)) continue;
                         if (!seen.Add(name)) continue;
                         installed.Add(new StartAppEntry
                         {
@@ -5801,6 +5967,7 @@ namespace OpenPixel.UI
                 foreach (var item in scored) _filtered.Add(item.Entry);
             }
             _scrollY = 0.0f;
+            _selectedIdx = 0;
         }
 
         private static int FuzzyScore(string text, string query)
@@ -5896,14 +6063,40 @@ namespace OpenPixel.UI
 
         public void ShowAt(Point location)
         {
+            _searchQuery = "";
+            _querySelectedAll = false;
+            _calcResult = "";
+            _calcCopiedFlash = "";
+            _scrollY = 0.0f;
+            _selectedIdx = 0;
+            _powerMenuOpen = false;
+            _contextMenuOpen = false;
+            _mouseX = -1000.0f;
+            _mouseY = -1000.0f;
+            _lastHoverHitKey = "";
+            LoadAllInstalledAppsAsyncFirst();
+            ApplyFilter();
+
             Rectangle wa = Screen.FromPoint(location).WorkingArea;
             int x = Math.Clamp(location.X, wa.Left + 8, Math.Max(wa.Left + 8, wa.Right - Width - 8));
             int y = Math.Clamp(location.Y, wa.Top + 8, Math.Max(wa.Top + 8, wa.Bottom - Height - 8));
             Location = new Point(x, y);
+            _openedMs = Environment.TickCount64;
+            _lastMs = 0;
+
             SkiaLiquidGlass.NotifySceneChanged();
-            Show();
-            Activate();
+            if (!Visible) Show();
+            if (!_timer.Enabled) _timer.Start();
             RenderNow();
+            ForceForegroundFocus();
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    if (!IsDisposed && Visible) ForceForegroundFocus();
+                }));
+            }
+            catch { }
         }
 
         private float OpenProgress
@@ -5966,29 +6159,29 @@ namespace OpenPixel.UI
             ThemeSpec fx = ThemeSpec.Lerp(bgView, theme, t);
 
             var panel = new RectangleF(4, offsetY + 4, Width - 8, Height - 12);
-            bool glass = false;
-            if (!_state.Settings.DrawWithProcessor && theme.IsGlass)
+            bool useDwm = !_state.Settings.DrawWithProcessor && theme.IsGlass && Visible;
+            if (useDwm)
             {
-                using var gp = _renderer.CreateIslandOrNotchPath(panel.X, panel.Y, panel.Width, panel.Height, 20, 0, EdgePlacement.TopCenter);
-                Region glassPrevClip = _renderer.G.Clip;
-                _renderer.G.SetClip(gp, CombineMode.Replace);
-                var glassRect = new Rectangle(Left + 4, Top + (int)MathF.Round(offsetY) + 4, Math.Max(16, Width - 8), Math.Max(16, Height - 12));
-                glass = _renderer.RenderLiquidGlassBackdrop(glassRect, panel.X, panel.Y, panel.Width, panel.Height,
-                    Math.Clamp(_state.Settings.GlassBlurRadius, 10.0f, 36.0f), _state.Settings.Theme,
-                    cornerRadiusPx: 20.0f, cornerSheen: 0.0f, reuseWithoutCaptureMs: 220.0f);
-                if (glass && !theme.IsLight)
-                    _renderer.ApplyAdaptiveGlassLegibilityScrim(panel, 20, _state.Settings.Theme, minAlpha: 44, maxAlpha: 168);
-                else if (glass && theme.IsLight)
-                    _renderer.FillRoundedRect(panel, 20, Color.FromArgb(145, 244, 246, 250));
-                _renderer.G.Clip = glassPrevClip;
+                var dRect = new Rectangle(Left + 4, Top + (int)MathF.Round(offsetY) + 4, Math.Max(16, Width - 8), Math.Max(16, Height - 12));
+                uint dTint = theme.IsLight
+                    ? DwmGlassBackingForm.PackAbgr(185, 240, 243, 249)
+                    : DwmGlassBackingForm.PackAbgr(220, 12, 14, 20);
+                _dwmBacking.SyncBehindRounded(Handle, dRect, 20.0f, dTint, _state.Settings.HideFromScreenshots);
+                _renderer.FillRoundedRect(panel, 20, Color.FromArgb(theme.IsLight ? 175 : 158, theme.IsLight ? 245 : 13, theme.IsLight ? 247 : 15, theme.IsLight ? 250 : 21));
             }
-            if (!glass) _renderer.FillRoundedRect(panel, 20, theme.IsGlass ? Color.FromArgb(242, 14, 15, 20) : theme.Fill);
+            else
+            {
+                _dwmBacking.HideBacking();
+                _renderer.FillRoundedRect(panel, 20, theme.IsGlass ? Color.FromArgb(242, 14, 15, 20) : theme.Fill);
+            }
             _renderer.DrawRoundedRect(panel, 20, fx.Edge, 1.0f);
 
             // Header + Live Search bar
             var searchBox = new RectangleF(24, offsetY + 18, Width - 48, 36);
-            _renderer.FillRoundedRect(searchBox, 12, Color.FromArgb(24, 255, 255, 255));
-            _renderer.DrawRoundedRect(searchBox, 12, Color.FromArgb(40, 255, 255, 255), 1.0f);
+            _renderer.FillRoundedRect(searchBox, 12, _querySelectedAll && !string.IsNullOrEmpty(_searchQuery)
+                ? Color.FromArgb(52, theme.Accent.R, theme.Accent.G, theme.Accent.B)
+                : Color.FromArgb(24, 255, 255, 255));
+            _renderer.DrawRoundedRect(searchBox, 12, Color.FromArgb(46, 255, 255, 255), 1.0f);
             _renderer.DrawLucideIcon("search", searchBox.X + 18, searchBox.Y + 18, 14, fx.TextMuted);
             string searchDisplay = string.IsNullOrEmpty(_searchQuery)
                 ? $"Type to search {_allApps.Count} apps or calculate (= 42 * 1.5)..."
@@ -6035,6 +6228,7 @@ namespace OpenPixel.UI
             _tileHits.Clear();
             Region prevClip = _renderer.G.Clip;
             _renderer.G.SetClip(new RectangleF(20, gridTop, Width - 40, gridH), CombineMode.Replace);
+            if (_filtered.Count > 0) _selectedIdx = Math.Clamp(_selectedIdx, 0, _filtered.Count - 1);
 
             for (int i = 0; i < _filtered.Count; ++i)
             {
@@ -6047,15 +6241,27 @@ namespace OpenPixel.UI
                 StartAppEntry entry = _filtered[i];
                 var tile = new RectangleF(tx, ty, tileW, tileH);
                 _tileHits.Add((tile, entry));
+                bool isSel = i == _selectedIdx;
                 float hover = Hover($"tile-{i}", _renderer.IsHovered(tile, _mouseX, _mouseY));
-                _renderer.FillRoundedRect(tile, 12, Color.FromArgb((int)(12 + 22 * hover), 255, 255, 255));
+                _renderer.FillRoundedRect(tile, 12, isSel
+                    ? Color.FromArgb((int)(28 + 16 * hover), theme.Accent.R, theme.Accent.G, theme.Accent.B)
+                    : Color.FromArgb((int)(14 + 22 * hover), 255, 255, 255));
+                if (isSel)
+                    _renderer.DrawRoundedRect(tile, 12, Color.FromArgb(150, theme.Accent.R, theme.Accent.G, theme.Accent.B), 1.3f);
 
                 if (entry.IsPinnedOrRunning)
                     _renderer.FillCircle(tile.Right - 10, tile.Y + 10, 2.2f, entry.RunningApp?.Running == true ? theme.Accent : Color.FromArgb(140, 255, 255, 255));
 
-                Bitmap icon = entry.RunningApp != null
-                    ? AppIcons.ForTaskbarApp(entry.RunningApp)
-                    : AppIcons.ForPinnedShortcut(entry.LaunchPath, IntPtr.Zero);
+                Bitmap icon = null;
+                if (entry.RunningApp != null)
+                {
+                    icon = AppIcons.ForTaskbarApp(entry.RunningApp);
+                }
+                else if (!string.IsNullOrWhiteSpace(entry.LaunchPath))
+                {
+                    if (!_shortcutIconCache.TryGetValue(entry.LaunchPath, out icon))
+                        QueueShortcutIconBatch(entry.LaunchPath);
+                }
                 if (icon != null)
                 {
                     _renderer.G.InterpolationMode = InterpolationMode.HighQualityBicubic;
@@ -6074,15 +6280,8 @@ namespace OpenPixel.UI
                 StartAppEntry captured = entry;
                 _renderer.AddHitRegion($"start-{i}", tile, () =>
                 {
-                    if (captured.RunningApp != null)
-                    {
-                        TaskbarApps.Activate(captured.RunningApp);
-                    }
-                    else if (!string.IsNullOrWhiteSpace(captured.LaunchPath))
-                    {
-                        try { Process.Start(new ProcessStartInfo(captured.LaunchPath) { UseShellExecute = true }); } catch { }
-                    }
-                    Close();
+                    LaunchEntry(captured);
+                    HideMenu();
                 });
             }
 
@@ -6117,7 +6316,7 @@ namespace OpenPixel.UI
             _renderer.DrawLucideIcon("settings", setBtn.X + 17, setBtn.Y + 15, 14, fx.TextPrimary);
             _renderer.AddHitRegion("sm-settings", setBtn, () =>
             {
-                Close();
+                HideMenu();
                 try { _onOpenSettings?.Invoke(); } catch { }
             });
 
@@ -6138,10 +6337,10 @@ namespace OpenPixel.UI
                 _renderer.DrawRoundedRect(pMenu, 12, Color.FromArgb(56, 255, 255, 255), 1.0f);
                 var pItems = new (string Label, string Icon, Action Act)[]
                 {
-                    ("Lock", "lock", () => { Close(); try { LockWorkStation(); } catch { } }),
-                    ("Sleep", "moon", () => { Close(); try { Application.SetSuspendState(PowerState.Suspend, false, false); } catch { } }),
-                    ("Restart", "refresh-cw", () => { Close(); try { Process.Start(new ProcessStartInfo("shutdown", "/r /t 0") { CreateNoWindow = true, UseShellExecute = false }); } catch { } }),
-                    ("Shut down", "power", () => { Close(); try { Process.Start(new ProcessStartInfo("shutdown", "/s /t 0") { CreateNoWindow = true, UseShellExecute = false }); } catch { } }),
+                    ("Lock", "lock", () => { HideMenu(); try { LockWorkStation(); } catch { } }),
+                    ("Sleep", "moon", () => { HideMenu(); try { Application.SetSuspendState(PowerState.Suspend, false, false); } catch { } }),
+                    ("Restart", "refresh-cw", () => { HideMenu(); try { Process.Start(new ProcessStartInfo("shutdown", "/r /t 0") { CreateNoWindow = true, UseShellExecute = false }); } catch { } }),
+                    ("Shut down", "power", () => { HideMenu(); try { Process.Start(new ProcessStartInfo("shutdown", "/s /t 0") { CreateNoWindow = true, UseShellExecute = false }); } catch { } }),
                 };
                 for (int pi = 0; pi < pItems.Length; ++pi)
                 {
@@ -6171,19 +6370,100 @@ namespace OpenPixel.UI
             }
         }
 
+        private static void LaunchEntry(StartAppEntry entry)
+        {
+            if (entry == null) return;
+            if (entry.RunningApp != null)
+            {
+                TaskbarApps.Activate(entry.RunningApp);
+            }
+            else if (!string.IsNullOrWhiteSpace(entry.LaunchPath))
+            {
+                try { Process.Start(new ProcessStartInfo(entry.LaunchPath) { UseShellExecute = true }); } catch { }
+            }
+        }
+
+        private void EnsureSelectedTileVisible()
+        {
+            if (_filtered.Count == 0) return;
+            int cols = 5;
+            float tileH = 76.0f, gap = 10.0f;
+            float gridTop = (string.IsNullOrEmpty(_calcResult) ? 62.0f : 98.0f) + 26.0f;
+            float gridH = Math.Max(60.0f, (Height - 60) - gridTop);
+            int row = _selectedIdx / cols;
+            float rowTop = row * (tileH + gap);
+            float rowBot = rowTop + tileH;
+            if (rowTop < _scrollY) _scrollY = rowTop;
+            else if (rowBot > _scrollY + gridH) _scrollY = rowBot - gridH;
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys k = keyData & Keys.KeyCode;
+            if (k == Keys.Up || k == Keys.Down || k == Keys.Left || k == Keys.Right || k == Keys.Return || k == Keys.Escape)
+                return true;
+            return base.IsInputKey(keyData);
+        }
+
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Escape) { Close(); return; }
-            if (e.KeyCode == Keys.Back && _searchQuery.Length > 0)
+            if (e.KeyCode == Keys.Escape) { HideMenu(); e.Handled = true; return; }
+            if (e.Control && e.KeyCode == Keys.A)
             {
-                _searchQuery = _searchQuery.Substring(0, _searchQuery.Length - 1);
+                _querySelectedAll = _searchQuery.Length > 0;
+                RenderNow();
+                e.Handled = true;
+                return;
+            }
+            if (e.Control && e.KeyCode == Keys.V)
+            {
+                try
+                {
+                    string paste = Clipboard.GetText()?.Replace("\r", " ").Replace("\n", " ").Trim() ?? "";
+                    if (!string.IsNullOrEmpty(paste))
+                    {
+                        _searchQuery = _querySelectedAll ? paste : (_searchQuery + paste);
+                        if (_searchQuery.Length > 48) _searchQuery = _searchQuery.Substring(0, 48);
+                        _querySelectedAll = false;
+                        ApplyFilter();
+                        RenderNow();
+                    }
+                }
+                catch { }
+                e.Handled = true;
+                return;
+            }
+            if (e.KeyCode == Keys.Back)
+            {
+                if (_querySelectedAll || _searchQuery.Length <= 1) _searchQuery = "";
+                else _searchQuery = _searchQuery.Substring(0, _searchQuery.Length - 1);
+                _querySelectedAll = false;
                 ApplyFilter();
                 RenderNow();
+                e.Handled = true;
+                return;
             }
-            else if (e.KeyCode == Keys.Enter)
+            if ((e.KeyCode == Keys.Left || e.KeyCode == Keys.Right || e.KeyCode == Keys.Up || e.KeyCode == Keys.Down) && _filtered.Count > 0)
             {
-                if (!string.IsNullOrEmpty(_calcResult) && _filtered.Count == 0)
+                int cols = 5;
+                int delta = e.KeyCode switch
+                {
+                    Keys.Left => -1,
+                    Keys.Right => 1,
+                    Keys.Up => -cols,
+                    Keys.Down => cols,
+                    _ => 0
+                };
+                _selectedIdx = Math.Clamp(_selectedIdx + delta, 0, _filtered.Count - 1);
+                EnsureSelectedTileVisible();
+                RenderNow();
+                e.Handled = true;
+                return;
+            }
+            if (e.KeyCode == Keys.Enter)
+            {
+                if (!string.IsNullOrEmpty(_calcResult) && (_filtered.Count == 0 || _searchQuery.TrimStart().StartsWith('=')))
                 {
                     try { Clipboard.SetText(_calcResult); _calcCopiedFlash = "Copied"; } catch { }
                     RenderNow();
@@ -6191,11 +6471,9 @@ namespace OpenPixel.UI
                 }
                 if (_filtered.Count > 0)
                 {
-                    var first = _filtered[0];
-                    if (first.RunningApp != null) TaskbarApps.Activate(first.RunningApp);
-                    else if (!string.IsNullOrWhiteSpace(first.LaunchPath))
-                        try { Process.Start(new ProcessStartInfo(first.LaunchPath) { UseShellExecute = true }); } catch { }
-                    Close();
+                    int idx = Math.Clamp(_selectedIdx, 0, _filtered.Count - 1);
+                    LaunchEntry(_filtered[idx]);
+                    HideMenu();
                 }
             }
         }
@@ -6205,6 +6483,7 @@ namespace OpenPixel.UI
             base.OnKeyPress(e);
             if (!char.IsControl(e.KeyChar) && _searchQuery.Length < 48)
             {
+                if (_querySelectedAll) { _searchQuery = ""; _querySelectedAll = false; }
                 _searchQuery += e.KeyChar;
                 ApplyFilter();
                 RenderNow();
@@ -6223,7 +6502,12 @@ namespace OpenPixel.UI
             base.OnMouseMove(e);
             _mouseX = e.X;
             _mouseY = e.Y;
-            RenderNow();
+            string hit = _renderer.HoverId(e.X, e.Y) ?? "";
+            if (!string.Equals(hit, _lastHoverHitKey, StringComparison.Ordinal))
+            {
+                _lastHoverHitKey = hit;
+                RenderNow();
+            }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -6245,8 +6529,8 @@ namespace OpenPixel.UI
             }
             bool handled = false;
             try { handled = _renderer.DispatchClick(e.X, e.Y); } catch { }
-            if (!handled) Close();
-            else if (!IsDisposed) RenderNow();
+            if (!handled) HideMenu();
+            else if (!IsDisposed && Visible) RenderNow();
         }
 
         private void ShowStartAppContextMenu(StartAppEntry entry, Point screenPt)
@@ -6261,10 +6545,8 @@ namespace OpenPixel.UI
                     Icon = "open",
                     OnClick = () =>
                     {
-                        if (entry.RunningApp != null) TaskbarApps.Activate(entry.RunningApp);
-                        else if (!string.IsNullOrWhiteSpace(entry.LaunchPath))
-                            try { Process.Start(new ProcessStartInfo(entry.LaunchPath) { UseShellExecute = true }); } catch { }
-                        Close();
+                        LaunchEntry(entry);
+                        HideMenu();
                     }
                 }
             };
@@ -6277,7 +6559,7 @@ namespace OpenPixel.UI
                     OnClick = () =>
                     {
                         try { Process.Start(new ProcessStartInfo(entry.LaunchPath) { UseShellExecute = true, Verb = "runas" }); } catch { }
-                        Close();
+                        HideMenu();
                     }
                 });
                 menuItems.Add(new TaskbarMenuItemSpec
@@ -6292,7 +6574,7 @@ namespace OpenPixel.UI
                                 Process.Start("explorer.exe", $"/select,\"{entry.LaunchPath}\"");
                         }
                         catch { }
-                        Close();
+                        HideMenu();
                     }
                 });
             }
@@ -6315,7 +6597,7 @@ namespace OpenPixel.UI
                         if (isPinned) TaskbarApps.UnpinApp(_state, pinTarget);
                         else TaskbarApps.PinApp(_state, pinTarget);
                         AuxiliaryWindows.UpdateBottomTaskbar(_state);
-                        Close();
+                        HideMenu();
                     }
                 });
             }
@@ -6327,7 +6609,7 @@ namespace OpenPixel.UI
         {
             base.OnDeactivate(e);
             if (_contextMenuOpen || Environment.TickCount64 - _openedMs < 180) return;
-            Close();
+            HideMenu();
         }
 
         protected override void Dispose(bool disposing)

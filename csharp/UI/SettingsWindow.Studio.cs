@@ -579,7 +579,7 @@ namespace OpenPixel.UI
                         float hov = GetHover($"lw-sh-card-{lp.Id}", _renderer.IsHovered(rc, _mouseX, _mouseY));
                         _renderer.FillRoundedRect(rc, 12.0f, Color.FromArgb(255, 16, 17, 21));
 
-                        var swatch = new RectangleF(rc.X + 8, rc.Y + 8, 52, cardH - 16);
+                        var swatch = new RectangleF(rc.X + 8, rc.Y + 11, 46, cardH - 22);
                         Bitmap shThumb = TryGetOrBakeShaderThumb(lp);
                         using (var gp = CreateRoundedPath(swatch, 8.0f))
                         {
@@ -600,12 +600,14 @@ namespace OpenPixel.UI
                         }
                         _renderer.DrawRoundedRect(swatch, 8.0f, Color.FromArgb(40, 255, 255, 255), 0.8f);
 
-                        _renderer.DrawTextStr(lp.Name, new RectangleF(swatch.Right + 10, rc.Y + 12, rc.Width - 134, 18), 10.2f, true, act ? theme.Accent : theme.TextPrimary);
-                        _renderer.DrawTextStr($"Live Shader \u00B7 {lp.DefaultSpeed:0.0}x", new RectangleF(swatch.Right + 10, rc.Y + 32, rc.Width - 134, 20), 8.6f, false, theme.TextMuted);
+                        var applyR = new RectangleF(rc.Right - 56, rc.Y + (cardH - 24) * 0.5f, 48, 24);
+                        float textX = swatch.Right + 8;
+                        float textW = Math.Max(60.0f, applyR.X - textX - 6);
+                        _renderer.DrawTextStr(lp.Name, new RectangleF(textX, rc.Y + 13, textW, 18), 9.0f, true, act ? theme.Accent : theme.TextPrimary);
+                        _renderer.DrawTextStr($"Shader \u00B7 {lp.DefaultSpeed:0.0}x", new RectangleF(textX, rc.Y + 33, textW, 18), 7.8f, false, theme.TextMuted);
 
-                        var applyR = new RectangleF(rc.Right - 66, rc.Y + (cardH - 24) * 0.5f, 56, 24);
                         _renderer.FillRoundedRect(applyR, 7.0f, act ? theme.Accent : Color.FromArgb((int)(24 + 18 * hov), 255, 255, 255));
-                        _renderer.DrawTextStr(act ? "Active" : "Apply", applyR, 8.6f, true, act ? ThemeSpec.AdaptiveInkForBackground(theme.Accent) : theme.TextPrimary, hAlign: StringAlignment.Center);
+                        _renderer.DrawTextStr(act ? "Active" : "Apply", applyR, 8.2f, true, act ? ThemeSpec.AdaptiveInkForBackground(theme.Accent) : theme.TextPrimary, hAlign: StringAlignment.Center);
 
                         _renderer.DrawRoundedRect(rc, 12.0f, act ? theme.Accent : Color.FromArgb((int)(26 + 38 * hov), 255, 255, 255), act ? 1.4f : 1.0f);
                         if (ControlVisible(rc))

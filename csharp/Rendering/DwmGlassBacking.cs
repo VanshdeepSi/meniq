@@ -57,6 +57,15 @@ namespace OpenPixel.Rendering
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr BeginDeferWindowPos(int nNumWindows);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr DeferWindowPos(IntPtr hWinPosInfo, IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool EndDeferWindowPos(IntPtr hWinPosInfo);
+
         private Rectangle _lastBounds = Rectangle.Empty;
         private long _lastShapeSig = long.MinValue;
         private uint _lastAbgr = 0;
@@ -161,6 +170,45 @@ namespace OpenPixel.Rendering
                 Win32Layered.SetWindowPos(Handle, foregroundHwnd, 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
             }
+        }
+
+        /// <summary>
+        /// Atomically moves both the foreground Settings/overlay window and its DWM acrylic backing
+        /// in the exact same DWM frame via DeferWindowPos so dragging never leaves a dark ghost trail.
+        /// </summary>
+        public void SyncPositionAtomic(IntPtr foregroundHwnd, int x, int y, int w, int h)
+        {
+            if (foregroundHwnd == IntPtr.Zero) return;
+            const uint SWP_NOZORDER = 0x0004;
+            if (!IsDisposed && IsHandleCreated && Visible)
+            {
+                IntPtr hdwp = BeginDeferWindowPos(2);
+                if (hdwp != IntPtr.Zero)
+                {
+                    hdwp = DeferWindowPos(hdwp, foregroundHwnd, IntPtr.Zero, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+                    if (hdwp != IntPtr.Zero)
+                        hdwp = DeferWindowPos(hdwp, Handle, foregroundHwnd, x, y, w, h, SWP_NOACTIVATE | SWP_NOREDRAW);
+                    if (hdwp != IntPtr.Zero)
+                        EndDeferWindowPos(hdwp);
+                    _lastBounds = new Rectangle(x, y, w, h);
+                    return;
+                }
+                Win32Layered.SetWindowPos(foregroundHwnd, IntPtr.Zero, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+                Win32Layered.SetWindowPos(Handle, foregroundHwnd, x, y, w, h, SWP_NOACTIVATE | SWP_NOREDRAW);
+                _lastBounds = new Rectangle(x, y, w, h);
+            }
+            else
+            {
+                Win32Layered.SetWindowPos(foregroundHwnd, IntPtr.Zero, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+            }
+        }
+
+        public void SyncBehindPositionOnly(IntPtr foregroundHwnd, Rectangle screenRect)
+        {
+            if (IsDisposed || !IsHandleCreated || !Visible || foregroundHwnd == IntPtr.Zero) return;
+            if (_lastBounds == screenRect) return;
+            Win32Layered.SetWindowPos(Handle, foregroundHwnd, screenRect.Left, screenRect.Top, screenRect.Width, screenRect.Height, SWP_NOACTIVATE | SWP_NOREDRAW);
+            _lastBounds = screenRect;
         }
 
         public void SyncBehindPath(

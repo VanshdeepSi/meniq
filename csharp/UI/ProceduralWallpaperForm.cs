@@ -45,6 +45,22 @@ namespace OpenPixel.UI
         private SKSurface _skSurf;
         private int _surfW, _surfH;
 
+        private readonly object _renderLock = new();
+        private readonly AutoResetEvent _renderSignal = new(false);
+        private Thread _renderThread;
+        private volatile bool _disposing;
+        private volatile bool _renderBusy;
+        private byte[] _stagingBgra;
+        private int _stagingW, _stagingH;
+        private volatile bool _stagingReady;
+        private int _pendingDrawW, _pendingDrawH;
+        private float _pendingTime, _pendingMouseX, _pendingMouseY, _pendingAudio, _pendingIntensity;
+        private string _pendingShaderId = "", _pendingAccentA = "#60A5FA", _pendingAccentB = "#818CF8";
+        private int _pendingThemeId;
+        private bool _pendingHasSession;
+        private Color _pendingDomColor = Color.Black, _pendingSecColor = Color.Black;
+        private bool _pendingMediaPlaying;
+
         private bool _sessionLocked = false;
         private float _timeAccum = 0.0f;
         private long _lastTickMs = 0;
@@ -78,6 +94,13 @@ namespace OpenPixel.UI
 
             Rectangle mon = TargetBounds();
             Bounds = mon;
+
+            _renderThread = new Thread(RenderWorkerLoop)
+            {
+                Name = "meniq-shader-worker",
+                IsBackground = true
+            };
+            _renderThread.Start();
 
             SystemEvents.SessionSwitch += OnSessionSwitch;
             _timer.Tick += (_, _) => StepFrame();
@@ -169,15 +192,17 @@ namespace OpenPixel.UI
             if (!Visible) Show();
             _lastOcclusionEpoch = -1;
             _cachedOccluded = false;
-            RenderNow(0.016f);
+            StepFrame();
         }
 
-        public void RenderNow() => RenderNow(0.016f);
+        public void RenderNow() => QueueWorkerRender(0.016f);
 
         private bool IsOccludedNow()
         {
             if (_sessionLocked || _state.IsFullscreenGameActive) return true;
-            if (SHQueryUserNotificationState(out int q) == 0 && (q == 2 || q == 3 || q == 4))
+            // Only pause for true D3D fullscreen (3) or presentation mode (4) — ignore QUNS_BUSY (2)
+            // which Windows sets during Quiet Hours / overlays / borderless states.
+            if (SHQueryUserNotificationState(out int q) == 0 && (q == 3 || q == 4))
                 return true;
             if (!_state.Settings.LiveWallpaperPauseWhenCovered && !_state.Settings.PauseVideoWallpaperWhenCovered)
                 return false;
@@ -197,7 +222,7 @@ namespace OpenPixel.UI
 
         private void StepFrame()
         {
-            if (IsDisposed || !IsHandleCreated) { _timer.Stop(); return; }
+            if (IsDisposed || !IsHandleCreated || _disposing) { _timer.Stop(); return; }
             bool hasLiveShader = !string.IsNullOrWhiteSpace(_state.Settings.LiveShaderId);
             int themeId = _state.Settings.ProceduralWallpaperTheme;
             if ((!hasLiveShader && themeId <= 0) || _state.Settings.LiveVideoWallpaperEnabled)
@@ -228,7 +253,7 @@ namespace OpenPixel.UI
 
             int wantMs = _state.Settings.ReduceMotion
                 ? 250
-                : (onBattery ? 33 : Math.Clamp((int)MathF.Round(1000.0f / Math.Clamp(_state.CurrentRefreshHz, 60.0f, 144.0f)), 8, 17));
+                : (onBattery ? 33 : Math.Clamp((int)MathF.Round(1000.0f / Math.Clamp(_state.CurrentRefreshHz, 60.0f, 144.0f)), 10, 17));
             if (_timer.Interval != wantMs) _timer.Interval = wantMs;
 
             long nowMs = _clock.ElapsedMilliseconds;
@@ -279,7 +304,7 @@ namespace OpenPixel.UI
                 if (_smoothAudio < 0.005f) _smoothAudio = 0.0f;
             }
 
-            RenderNow(dt);
+            QueueWorkerRender(dt);
         }
 
         private (SKColor C1, SKColor C2, SKColor C3, SKColor C4, float Fog) GetThemePalette(int id)
@@ -297,10 +322,10 @@ namespace OpenPixel.UI
                 case ProceduralWallpaperTheme.DeepOcean:
                     return (new(8, 20, 38), new(16, 56, 94), new(34, 110, 146), new(10, 26, 48), 0.18f);
                 case ProceduralWallpaperTheme.AlbumChameleon:
-                    if (_state.Media.HasSession)
+                    if (_pendingHasSession)
                     {
-                        Color d = _state.Media.DominantColor;
-                        Color s = _state.Media.SecondaryColor;
+                        Color d = _pendingDomColor;
+                        Color s = _pendingSecColor;
                         return (
                             new(d.R, d.G, d.B),
                             new(s.R, s.G, s.B),
@@ -314,56 +339,172 @@ namespace OpenPixel.UI
             }
         }
 
-        private void RenderNow(float dt)
+        private void QueueWorkerRender(float dt)
         {
-            if (IsDisposed || !IsHandleCreated) return;
+            if (IsDisposed || !IsHandleCreated || _disposing) return;
+            if (_renderBusy) return; // Drop redundant frame while worker is still drawing SkSL
+
+            int monW = Math.Clamp(Width, 320, 3840);
+            int monH = Math.Clamp(Height, 200, 2160);
+            // Render SkSL off-thread up to 1600px wide so even 4K screens hit 60fps with 0 UI stall
+            float downScale = monW > 1600 ? (1600.0f / monW) : 1.0f;
+            int drawW = Math.Clamp((int)MathF.Round(monW * downScale), 320, 1600);
+            int drawH = Math.Clamp((int)MathF.Round(monH * downScale), 180, 1080);
+
+            lock (_renderLock)
+            {
+                _pendingDrawW = drawW;
+                _pendingDrawH = drawH;
+                _pendingTime = _timeAccum;
+                _pendingMouseX = _smoothMouseX;
+                _pendingMouseY = _smoothMouseY;
+                _pendingAudio = _smoothAudio;
+                _pendingShaderId = (_state.Settings.LiveShaderId ?? "").Trim();
+                _pendingAccentA = _state.Settings.LiveShaderAccentA;
+                _pendingAccentB = _state.Settings.LiveShaderAccentB;
+                _pendingIntensity = _state.Settings.LiveShaderIntensity;
+                _pendingThemeId = _state.Settings.ProceduralWallpaperTheme;
+                _pendingHasSession = _state.Media.HasSession;
+                _pendingDomColor = _state.Media.DominantColor;
+                _pendingSecColor = _state.Media.SecondaryColor;
+                _pendingMediaPlaying = _state.Media.IsPlaying;
+            }
+            _renderSignal.Set();
+        }
+
+        private void RenderWorkerLoop()
+        {
+            SKSurface workerSurf = null;
+            int curW = 0, curH = 0;
             try
             {
-                int w = Math.Clamp(Width, 320, 3840);
-                int h = Math.Clamp(Height, 200, 2160);
-                if (!EnsureSurface(w, h) || _skSurf == null) return;
-
-                SKCanvas c = _skSurf.Canvas;
-                string shaderId = (_state.Settings.LiveShaderId ?? "").Trim();
-                if (!string.IsNullOrEmpty(shaderId))
+                while (!_disposing)
                 {
-                    _liveShaders.Render(
-                        c, w, h, shaderId,
-                        _timeAccum,
-                        _smoothMouseX, _smoothMouseY,
-                        _smoothAudio,
-                        _state.Settings.LiveShaderAccentA,
-                        _state.Settings.LiveShaderAccentB,
-                        _state.Settings.LiveShaderIntensity);
-                }
-                else
-                {
-                    var pal = GetThemePalette(_state.Settings.ProceduralWallpaperTheme);
-                    float beat = _state.Media.IsPlaying ? 0.15f * MathF.Sin(_timeAccum * 3.1f) + 0.15f : 0.0f;
-                    _shaderCfg.FogParticlesIntensity = pal.Fog;
-                    c.Clear(pal.C1);
-                    _shaders.DrawBackground(c, w, h, _timeAccum, beat, pal.C1, pal.C2, pal.C3, pal.C4,
-                        _shaderCfg, batterySaverActive: false, transparentBase: false);
-                }
-                c.Flush();
+                    _renderSignal.WaitOne(1000);
+                    if (_disposing) break;
 
-                BlitBackBufferToHdc(null);
+                    int w, h, themeId;
+                    float t, mx, my, audio, intensity;
+                    string shaderId, accA, accB;
+                    bool mediaPlay;
+                    lock (_renderLock)
+                    {
+                        w = _pendingDrawW;
+                        h = _pendingDrawH;
+                        if (w <= 8 || h <= 8) continue;
+                        t = _pendingTime;
+                        mx = _pendingMouseX;
+                        my = _pendingMouseY;
+                        audio = _pendingAudio;
+                        shaderId = _pendingShaderId;
+                        accA = _pendingAccentA;
+                        accB = _pendingAccentB;
+                        intensity = _pendingIntensity;
+                        themeId = _pendingThemeId;
+                        mediaPlay = _pendingMediaPlaying;
+                    }
+
+                    _renderBusy = true;
+                    try
+                    {
+                        if (workerSurf == null || curW != w || curH != h)
+                        {
+                            workerSurf?.Dispose();
+                            workerSurf = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+                            curW = w;
+                            curH = h;
+                        }
+                        if (workerSurf == null) continue;
+
+                        SKCanvas c = workerSurf.Canvas;
+                        if (!string.IsNullOrEmpty(shaderId))
+                        {
+                            _liveShaders.Render(c, w, h, shaderId, t, mx, my, audio, accA, accB, intensity);
+                        }
+                        else
+                        {
+                            var pal = GetThemePalette(themeId);
+                            float beat = mediaPlay ? 0.15f * MathF.Sin(t * 3.1f) + 0.15f : 0.0f;
+                            _shaderCfg.FogParticlesIntensity = pal.Fog;
+                            c.Clear(pal.C1);
+                            _shaders.DrawBackground(c, w, h, t, beat, pal.C1, pal.C2, pal.C3, pal.C4,
+                                _shaderCfg, batterySaverActive: false, transparentBase: false);
+                        }
+                        c.Flush();
+
+                        int needBytes = w * h * 4;
+                        lock (_renderLock)
+                        {
+                            if (_stagingBgra == null || _stagingBgra.Length != needBytes)
+                                _stagingBgra = new byte[needBytes];
+                            var handle = GCHandle.Alloc(_stagingBgra, GCHandleType.Pinned);
+                            try
+                            {
+                                workerSurf.ReadPixels(
+                                    new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul),
+                                    handle.AddrOfPinnedObject(), w * 4, 0, 0);
+                            }
+                            finally { handle.Free(); }
+                            _stagingW = w;
+                            _stagingH = h;
+                            _stagingReady = true;
+                        }
+
+                        if (!_disposing && IsHandleCreated && !IsDisposed)
+                        {
+                            try { BeginInvoke(new Action(PresentStagingFrame)); } catch { }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        ConfigManager.LogCrash("ProceduralWallpaperForm.Worker", ex);
+                    }
+                    finally
+                    {
+                        _renderBusy = false;
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                workerSurf?.Dispose();
+            }
+        }
+
+        private void PresentStagingFrame()
+        {
+            if (_disposing || IsDisposed || !IsHandleCreated || !Visible) return;
+            try
+            {
+                if (!_stagingReady) return;
+                lock (_renderLock)
+                {
+                    if (_stagingBgra == null || _stagingW <= 8 || _stagingH <= 8) return;
+                    if (!EnsureSurface(_stagingW, _stagingH) || _dibBits == IntPtr.Zero) return;
+                    int copyLen = Math.Min(_stagingBgra.Length, _surfW * _surfH * 4);
+                    Marshal.Copy(_stagingBgra, 0, _dibBits, copyLen);
+                    _stagingReady = false;
+                }
+                Invalidate(false);
             }
             catch (Exception ex)
             {
-                ConfigManager.LogCrash("ProceduralWallpaperForm.RenderNow", ex);
+                ConfigManager.LogCrash("ProceduralWallpaperForm.Present", ex);
             }
         }
 
         private void BlitBackBufferToHdc(Graphics g)
         {
             if (_memDc == IntPtr.Zero || _surfW <= 0 || _surfH <= 0 || !IsHandleCreated) return;
+            int dstW = Math.Max(1, ClientSize.Width);
+            int dstH = Math.Max(1, ClientSize.Height);
             if (g != null)
             {
                 IntPtr hdc = g.GetHdc();
                 try
                 {
-                    Win32Layered.StretchBlt(hdc, 0, 0, _surfW, _surfH, _memDc, 0, 0, _surfW, _surfH, 0x00CC0020);
+                    Win32Layered.StretchBlt(hdc, 0, 0, dstW, dstH, _memDc, 0, 0, _surfW, _surfH, 0x00CC0020);
                 }
                 finally { g.ReleaseHdc(hdc); }
                 return;
@@ -372,7 +513,7 @@ namespace OpenPixel.UI
             if (wndDc == IntPtr.Zero) return;
             try
             {
-                Win32Layered.StretchBlt(wndDc, 0, 0, _surfW, _surfH, _memDc, 0, 0, _surfW, _surfH, 0x00CC0020);
+                Win32Layered.StretchBlt(wndDc, 0, 0, dstW, dstH, _memDc, 0, 0, _surfW, _surfH, 0x00CC0020);
             }
             finally { Win32Layered.ReleaseDC(Handle, wndDc); }
         }
@@ -421,9 +562,13 @@ namespace OpenPixel.UI
         {
             if (disposing)
             {
+                _disposing = true;
                 SystemEvents.SessionSwitch -= OnSessionSwitch;
                 _timer.Stop();
                 _timer.Dispose();
+                try { _renderSignal.Set(); } catch { }
+                try { _renderThread?.Join(250); } catch { }
+                try { _renderSignal.Dispose(); } catch { }
                 if (IsHandleCreated && Win32Layered.IsWindow(Handle)) DesktopLayer.Detach(Handle);
                 DesktopLayer.RestoreStaticWallpaper();
                 ReleaseDib();

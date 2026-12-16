@@ -384,8 +384,9 @@ namespace OpenPixel.UI
         }
     }
 
-    // Global low-level keyboard hook that listens for holding Fn (or the user's custom shortcut)
-    // to display the GTA-style radial file converter wheel over Windows File Explorer.
+    // Global low-level keyboard hook running on a dedicated high-priority STA message-pump thread
+    // so Windows keyboard responsiveness is never delayed by UI/Skia frames. Also handles
+    // macOS Quick Look (Space) and standalone Windows-key -> meniq Start Menu toggle.
     public sealed class RadialConverterHook : IDisposable
     {
         private const int WH_KEYBOARD_LL = 13;
@@ -393,6 +394,12 @@ namespace OpenPixel.UI
         private const int WM_KEYUP = 0x0101;
         private const int WM_SYSKEYDOWN = 0x0104;
         private const int WM_SYSKEYUP = 0x0105;
+        private const int WM_QUIT = 0x0012;
+        private const uint LLKHF_INJECTED = 0x00000010;
+        private const uint KEYEVENTF_KEYUP = 0x0002;
+        private const uint VK_LWIN = 0x5B;
+        private const uint VK_RWIN = 0x5C;
+        private static readonly UIntPtr MeniqExtraInfo = new(0x4D454E51);
 
         private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -403,7 +410,18 @@ namespace OpenPixel.UI
             public uint scanCode;
             public uint flags;
             public uint time;
-            public IntPtr dwExtraInfo;
+            public UIntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MSG
+        {
+            public IntPtr hwnd;
+            public uint message;
+            public IntPtr wParam;
+            public IntPtr lParam;
+            public uint time;
+            public Point pt;
         }
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -418,6 +436,27 @@ namespace OpenPixel.UI
         [DllImport("user32.dll")]
         private static extern short GetAsyncKeyState(int vKey);
 
+        [DllImport("user32.dll")]
+        private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+        [DllImport("user32.dll")]
+        private static extern bool PeekMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+        [DllImport("user32.dll")]
+        private static extern int GetMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+        [DllImport("user32.dll")]
+        private static extern bool TranslateMessage(ref MSG lpMsg);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr DispatchMessageW(ref MSG lpMsg);
+
+        [DllImport("user32.dll")]
+        private static extern bool PostThreadMessageW(uint idThread, uint msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
+
         [DllImport("kernel32.dll", CharSet = CharSet.Auto)]
         private static extern IntPtr GetModuleHandle(string lpModuleName);
 
@@ -426,10 +465,16 @@ namespace OpenPixel.UI
         private readonly RadialFileConverterForm _wheel;
         private readonly QuickLookPreviewForm _quickLook;
         private readonly LowLevelKeyboardProc _proc;
+        private readonly System.Threading.Thread _hookThread;
+        private uint _hookThreadId;
+        private volatile bool _disposed;
         private IntPtr _hookId = IntPtr.Zero;
         private bool _holdingTrigger;
         private bool _spaceDown;
         private long _lastSpaceToggleMs;
+        private uint _winKeyDownVk;
+        private bool _winComboUsed;
+        private long _winDownTickMs;
 
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
@@ -457,13 +502,48 @@ namespace OpenPixel.UI
             _wheel = wheel;
             _quickLook = quickLook;
             _proc = HookCallback;
+            _hookThread = new System.Threading.Thread(HookThreadMain)
+            {
+                Name = "meniq-kb-hook",
+                IsBackground = true,
+                Priority = System.Threading.ThreadPriority.AboveNormal
+            };
+            _hookThread.SetApartmentState(System.Threading.ApartmentState.STA);
+            _hookThread.Start();
+        }
+
+        private void HookThreadMain()
+        {
+            _hookThreadId = GetCurrentThreadId();
+            // Ensure Windows creates a message queue on this thread before hooking
+            PeekMessageW(out _, IntPtr.Zero, 0, 0, 0);
             try
             {
                 using var cur = Process.GetCurrentProcess();
                 using var mod = cur.MainModule;
-                _hookId = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(mod?.ModuleName), 0);
+                if (!_disposed)
+                    _hookId = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(mod?.ModuleName), 0);
             }
             catch { }
+
+            if (_hookId == IntPtr.Zero) return;
+            try
+            {
+                while (!_disposed && GetMessageW(out MSG msg, IntPtr.Zero, 0, 0) > 0)
+                {
+                    TranslateMessage(ref msg);
+                    DispatchMessageW(ref msg);
+                }
+            }
+            catch { }
+            finally
+            {
+                if (_hookId != IntPtr.Zero)
+                {
+                    try { UnhookWindowsHookEx(_hookId); } catch { }
+                    _hookId = IntPtr.Zero;
+                }
+            }
         }
 
         private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -477,9 +557,60 @@ namespace OpenPixel.UI
                 {
                     var kb = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
 
+                    // Never intercept synthetic/injected events (including our own 0xFF dummy chord key)
+                    if ((kb.flags & LLKHF_INJECTED) != 0 || kb.dwExtraInfo == MeniqExtraInfo)
+                        return CallNextHookEx(_hookId, nCode, wParam, lParam);
+
+                    // Standalone Windows key tap -> meniq Start Menu (keeps Win+<key> combos 100% native)
+                    var settings = _state?.Settings;
+                    if (settings != null && settings.BottomTaskbarEnabled && settings.UseMeniqStartMenu)
+                    {
+                        bool isWinKey = kb.vkCode == VK_LWIN || kb.vkCode == VK_RWIN;
+                        if (isWinKey)
+                        {
+                            if (isDown)
+                            {
+                                if (_winKeyDownVk == 0)
+                                {
+                                    _winKeyDownVk = kb.vkCode;
+                                    _winComboUsed = false;
+                                    _winDownTickMs = Environment.TickCount64;
+                                }
+                            }
+                            else if (isUp && _winKeyDownVk == kb.vkCode)
+                            {
+                                bool openMeniq = !_winComboUsed && (Environment.TickCount64 - _winDownTickMs) < 600;
+                                _winKeyDownVk = 0;
+                                _winComboUsed = false;
+                                if (openMeniq)
+                                {
+                                    bool modHeld = (GetAsyncKeyState((int)Keys.ControlKey) & 0x8000) != 0
+                                                || (GetAsyncKeyState((int)Keys.Menu) & 0x8000) != 0
+                                                || (GetAsyncKeyState((int)Keys.ShiftKey) & 0x8000) != 0;
+                                    if (!modHeld)
+                                    {
+                                        // Suppress native Windows Start menu without breaking Win+<key> hotkeys
+                                        keybd_event(0xFF, 0, 0, MeniqExtraInfo);
+                                        keybd_event(0xFF, 0, KEYEVENTF_KEYUP, MeniqExtraInfo);
+                                        MarshalToUi(() => AuxiliaryWindows.ToggleTaskbarStartMenu(_state));
+                                    }
+                                }
+                            }
+                        }
+                        else if (_winKeyDownVk != 0 && isDown)
+                        {
+                            _winComboUsed = true;
+                        }
+                    }
+                    else
+                    {
+                        _winKeyDownVk = 0;
+                        _winComboUsed = false;
+                    }
+
                     // macOS Quick Look: Spacebar over a supported file in File Explorer or Desktop
                     // Independent of RadialConverterEnabled, with key-repeat guard so holding Space doesn't flicker!
-                    if (kb.vkCode == (uint)Keys.Space && _quickLook != null && _state.Settings.QuickLookEnabled)
+                    if (kb.vkCode == (uint)Keys.Space && _quickLook != null && settings?.QuickLookEnabled == true)
                     {
                         if (isUp)
                         {
@@ -494,14 +625,14 @@ namespace OpenPixel.UI
                             bool anyMod = (GetAsyncKeyState((int)Keys.ControlKey) & 0x8000) != 0
                                        || (GetAsyncKeyState((int)Keys.Menu) & 0x8000) != 0
                                        || (GetAsyncKeyState((int)Keys.ShiftKey) & 0x8000) != 0
-                                       || (GetAsyncKeyState((int)Keys.LWin) & 0x8000) != 0;
+                                       || (GetAsyncKeyState((int)Keys.LWin) & 0x8000) != 0
+                                       || (GetAsyncKeyState((int)Keys.RWin) & 0x8000) != 0;
                             if (!anyMod)
                             {
-                                bool explorerReady = IsExplorerOrDesktopNotTyping();
                                 MarshalToUi(() =>
                                 {
                                     if (_quickLook.Visible) { _quickLook.ClosePreview(); return; }
-                                    if (!explorerReady) return;
+                                    if (!IsExplorerOrDesktopNotTyping()) return;
                                     string selected = FileConversionService.TryGetExplorerSelectedFile();
                                     if (!string.IsNullOrEmpty(selected))
                                         _quickLook.TryToggleForFile(selected);
@@ -515,7 +646,7 @@ namespace OpenPixel.UI
                         MarshalToUi(() => _quickLook.ClosePreview());
                     }
 
-                    if (_state.Settings.RadialConverterEnabled)
+                    if (settings?.RadialConverterEnabled == true)
                     {
                         if (isDown && kb.vkCode == (uint)Keys.Escape && _holdingTrigger)
                         {
@@ -620,10 +751,11 @@ namespace OpenPixel.UI
 
         public void Dispose()
         {
-            if (_hookId != IntPtr.Zero)
+            _disposed = true;
+            uint tid = _hookThreadId;
+            if (tid != 0)
             {
-                UnhookWindowsHookEx(_hookId);
-                _hookId = IntPtr.Zero;
+                try { PostThreadMessageW(tid, WM_QUIT, IntPtr.Zero, IntPtr.Zero); } catch { }
             }
         }
     }

@@ -29,6 +29,7 @@ namespace OpenPixel.UI
             public int ProcessId;
             public string ExePath = "";
             public IntPtr MainHwnd = IntPtr.Zero;
+            public bool IsMeniqSelf;
         }
 
         private static readonly HashSet<string> KnownTrayProcesses = new(StringComparer.OrdinalIgnoreCase)
@@ -64,6 +65,9 @@ namespace OpenPixel.UI
         private int _targetTop;
         private int _targetLeft;
         private byte _curAlpha = 255;
+        private float _dpiScale = 1.0f;
+        private bool _contextMenuOpen;
+        private Bitmap _meniqTileBmp;
         private readonly System.Windows.Forms.Timer _openAnimTimer = new() { Interval = 16 };
         public long LastHiddenMs { get; private set; }
 
@@ -120,22 +124,27 @@ namespace OpenPixel.UI
 
         public void ShowAt(int anchorScreenX, int taskbarTopScreenY, Rectangle monitorBounds)
         {
+            if (!IsHandleCreated) CreateHandle();
+            _dpiScale = Math.Clamp(DeviceDpi / 96.0f, 1.0f, 2.5f);
             RebuildItems();
 
             int count = Math.Max(1, _items.Count);
             int cols = _items.Count == 0 ? 4 : Math.Clamp(count, 3, MaxCols);
             int rows = _items.Count == 0 ? 1 : (int)Math.Ceiling(count / (double)cols);
 
-            int w = Pad * 2 + cols * CellSize + (cols - 1) * CellGap;
-            int h = Pad * 2 + HeaderH + rows * CellSize + Math.Max(0, rows - 1) * CellGap;
-            if (_items.Count == 0) h = Pad * 2 + HeaderH + 34;
+            int logW = Pad * 2 + cols * CellSize + (cols - 1) * CellGap;
+            int logH = Pad * 2 + HeaderH + rows * CellSize + Math.Max(0, rows - 1) * CellGap;
+            if (_items.Count == 0) logH = Pad * 2 + HeaderH + 34;
+
+            int w = (int)MathF.Round(logW * _dpiScale);
+            int h = (int)MathF.Round(logH * _dpiScale);
 
             int left = Math.Clamp(anchorScreenX - w / 2, monitorBounds.Left + 8, monitorBounds.Right - w - 8);
-            int top = Math.Max(monitorBounds.Top + 8, taskbarTopScreenY - h - 10);
+            int top = Math.Max(monitorBounds.Top + 8, taskbarTopScreenY - h - (int)MathF.Round(10 * _dpiScale));
             _targetLeft = left;
             _targetTop = top;
 
-            Bounds = new Rectangle(left, top + 10, w, h);
+            Bounds = new Rectangle(left, top + (int)MathF.Round(10 * _dpiScale), w, h);
             _hoverIdx = -1;
             _lastTipIdx = -1;
             _shownAtMs = Environment.TickCount64;
@@ -180,6 +189,39 @@ namespace OpenPixel.UI
             ClearItems();
             var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // 0. Dedicated meniq self-entry (always first so user can right-click -> Settings / Restart / Exit meniq)
+            try
+            {
+                if (_meniqTileBmp == null)
+                {
+                    Icon trayIco = BrandLogo.TrayIcon();
+                    if (trayIco != null)
+                    {
+                        var bmp = new Bitmap(22, 22, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                        using (var g = Graphics.FromImage(bmp))
+                        {
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.DrawIcon(trayIco, new Rectangle(0, 0, 22, 22));
+                        }
+                        _meniqTileBmp = bmp;
+                    }
+                    else
+                    {
+                        _meniqTileBmp = GetOrExtractExeIcon(Environment.ProcessPath ?? "");
+                    }
+                }
+                _items.Add(new OverflowItem
+                {
+                    Name = "meniq",
+                    Icon = _meniqTileBmp,
+                    OwnsIcon = false,
+                    IsMeniqSelf = true,
+                    ExePath = Environment.ProcessPath ?? ""
+                });
+                seenNames.Add("meniq");
+            }
+            catch { }
 
             // 1. Live Shell_NotifyIcon tray entries (real tooltips & native tray click callbacks)
             try
@@ -382,7 +424,10 @@ namespace OpenPixel.UI
         private void RenderLayered()
         {
             if (IsDisposed || !IsHandleCreated) return;
-            if (!_renderer.BeginLayeredFrame(Width, Height, 1.0f)) return;
+            float dpi = Math.Clamp(_dpiScale, 1.0f, 2.5f);
+            if (!_renderer.BeginLayeredFrame(Width, Height, dpi)) return;
+            float logW = Width / dpi;
+            float logH = Height / dpi;
 
             var theme = ThemeSpec.Get(_state.Settings.Theme);
             bool light = theme.IsLight;
@@ -391,12 +436,12 @@ namespace OpenPixel.UI
             Color textCol = light ? Color.FromArgb(255, 22, 24, 30) : Color.FromArgb(255, 238, 240, 246);
             Color mutedCol = light ? Color.FromArgb(215, 92, 98, 110) : Color.FromArgb(215, 162, 168, 184);
 
-            var box = new RectangleF(1, 1, Width - 2, Height - 2);
+            var box = new RectangleF(1, 1, logW - 2, logH - 2);
             const float radius = 14.0f;
             bool drewGlass = false;
             if (!_state.Settings.DrawWithProcessor && theme.IsGlass)
             {
-                using var gp = RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), (int)radius);
+                using var gp = RoundedRect(new Rectangle(1, 1, (int)MathF.Ceiling(logW - 2), (int)MathF.Ceiling(logH - 2)), (int)radius);
                 Region prevClip = _renderer.G.Clip;
                 _renderer.G.SetClip(gp, CombineMode.Replace);
                 drewGlass = _renderer.RenderLiquidGlassBackdrop(
@@ -417,14 +462,14 @@ namespace OpenPixel.UI
             _renderer.DrawRoundedRect(box, radius, border, 1.0f);
 
             string title = _hoverIdx >= 0 && _hoverIdx < _items.Count
-                ? _items[_hoverIdx].Name
+                ? (_items[_hoverIdx].IsMeniqSelf ? "meniq  \u00B7  Right-click for Exit" : _items[_hoverIdx].Name)
                 : "Hidden Icons";
-            _renderer.DrawTextStr(title, new RectangleF(Pad, 9, Width - Pad * 2, 18), 8.8f, true, mutedCol);
+            _renderer.DrawTextStr(title, new RectangleF(Pad, 9, logW - Pad * 2, 18), 8.8f, true, mutedCol);
 
             _cellRects.Clear();
             if (_items.Count == 0)
             {
-                _renderer.DrawTextStr("No hidden tray apps", new RectangleF(Pad, Pad + HeaderH, Width - Pad * 2, 30),
+                _renderer.DrawTextStr("No hidden tray apps", new RectangleF(Pad, Pad + HeaderH, logW - Pad * 2, 30),
                     9.0f, false, mutedCol, hAlign: StringAlignment.Center);
                 _renderer.EndLayeredFrame(Handle, Location, _curAlpha);
                 return;
@@ -441,14 +486,17 @@ namespace OpenPixel.UI
                 _cellRects.Add(rect);
 
                 bool hov = i == _hoverIdx;
+                OverflowItem item = _items[i];
+                bool isPinned = !item.IsMeniqSelf && IsTrayAppPinned(item.Name);
                 Color fill = hov
                     ? (light ? Color.FromArgb(30, 0, 0, 0) : Color.FromArgb(44, 255, 255, 255))
                     : (light ? Color.FromArgb(12, 0, 0, 0) : Color.FromArgb(16, 255, 255, 255));
                 _renderer.FillRoundedRect(rect, 10.0f, fill);
-                if (hov)
-                    _renderer.DrawRoundedRect(rect, 10.0f, light ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(72, 255, 255, 255), 0.9f);
+                if (hov || item.IsMeniqSelf || isPinned)
+                    _renderer.DrawRoundedRect(rect, 10.0f, item.IsMeniqSelf ? Color.FromArgb(90, theme.Accent.R, theme.Accent.G, theme.Accent.B) : (light ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(72, 255, 255, 255)), 0.9f);
+                if (isPinned)
+                    _renderer.FillCircle(rect.Right - 6, rect.Y + 6, 2.2f, theme.Accent);
 
-                OverflowItem item = _items[i];
                 if (item.Icon != null)
                 {
                     try
@@ -515,11 +563,29 @@ namespace OpenPixel.UI
             OverflowItem item = _items[idx];
             Point screenPt = PointToScreen(e.Location);
 
+            if (item.IsMeniqSelf)
+            {
+                if (e.Button == MouseButtons.Right)
+                {
+                    ShowMeniqContextMenu(e.Location);
+                }
+                else
+                {
+                    HidePopup();
+                    IslandMainForm.OpenSettingsWindow();
+                }
+                return;
+            }
+
             if (item.NativeTray != null)
             {
-                bool rightClick = e.Button == MouseButtons.Right;
+                if (e.Button == MouseButtons.Right)
+                {
+                    ShowNativeTrayContextMenu(item, e.Location, screenPt);
+                    return;
+                }
                 HidePopup();
-                TrayIcons.InvokeClick(item.NativeTray, rightClick, screenPt.X, screenPt.Y);
+                TrayIcons.InvokeClick(item.NativeTray, false, screenPt.X, screenPt.Y);
                 return;
             }
 
@@ -533,10 +599,65 @@ namespace OpenPixel.UI
             ActivateProcessApp(item);
         }
 
+        private bool IsTrayAppPinned(string name)
+        {
+            var list = _state?.Settings?.PinnedTrayAppNames;
+            if (list == null || list.Count == 0 || string.IsNullOrWhiteSpace(name)) return false;
+            string key = BottomTaskbarForm.NormalizeTrayPinKey(name);
+            return list.Any(p => string.Equals(BottomTaskbarForm.NormalizeTrayPinKey(p), key, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private void TogglePinTrayApp(string name)
+        {
+            if (_state?.Settings == null || string.IsNullOrWhiteSpace(name)) return;
+            _state.Settings.PinnedTrayAppNames ??= new List<string>();
+            string key = BottomTaskbarForm.NormalizeTrayPinKey(name);
+            int idx = _state.Settings.PinnedTrayAppNames.FindIndex(p => string.Equals(BottomTaskbarForm.NormalizeTrayPinKey(p), key, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                _state.Settings.PinnedTrayAppNames.RemoveAt(idx);
+            }
+            else
+            {
+                _state.Settings.PinnedTrayAppNames.Add(key);
+                if (_state.Settings.TaskbarInlineTrayLimit == 0)
+                    _state.Settings.TaskbarInlineTrayLimit = -1;
+            }
+            ConfigManager.SaveAtomic(_state);
+            AuxiliaryWindows.UpdateBottomTaskbar(_state);
+            HidePopup();
+        }
+
+        private void ShowMeniqContextMenu(Point clientPt)
+        {
+            var cms = new ContextMenuStrip();
+            cms.Items.Add("Open meniq Settings", null, (_, _) => { HidePopup(); IslandMainForm.OpenSettingsWindow(); });
+            cms.Items.Add("Restart meniq", null, (_, _) => { HidePopup(); IslandMainForm.RequestRestart(); });
+            cms.Items.Add(new ToolStripSeparator());
+            cms.Items.Add("Exit meniq", null, (_, _) => { HidePopup(); IslandMainForm.RequestCleanExit(); });
+            _contextMenuOpen = true;
+            cms.Closed += (_, _) => _contextMenuOpen = false;
+            cms.Show(this, clientPt);
+        }
+
+        private void ShowNativeTrayContextMenu(OverflowItem item, Point clientPt, Point screenPt)
+        {
+            var cms = new ContextMenuStrip();
+            cms.Items.Add($"Open {item.Name}", null, (_, _) => { HidePopup(); TrayIcons.InvokeClick(item.NativeTray, false, screenPt.X, screenPt.Y); });
+            cms.Items.Add("Tray context menu", null, (_, _) => { HidePopup(); TrayIcons.InvokeClick(item.NativeTray, true, screenPt.X, screenPt.Y); });
+            bool pinned = IsTrayAppPinned(item.Name);
+            cms.Items.Add(pinned ? "Unpin from taskbar tray" : "Pin to taskbar tray", null, (_, _) => TogglePinTrayApp(item.Name));
+            _contextMenuOpen = true;
+            cms.Closed += (_, _) => _contextMenuOpen = false;
+            cms.Show(this, clientPt);
+        }
+
         private void ShowProcessContextMenu(OverflowItem item, Point clientPt)
         {
             var cms = new ContextMenuStrip();
             cms.Items.Add($"Open {item.Name}", null, (_, _) => { HidePopup(); ActivateProcessApp(item); });
+            bool pinned = IsTrayAppPinned(item.Name);
+            cms.Items.Add(pinned ? "Unpin from taskbar tray" : "Pin to taskbar tray", null, (_, _) => TogglePinTrayApp(item.Name));
             cms.Items.Add($"Quit {item.Name}", null, (_, _) =>
             {
                 try
@@ -547,6 +668,8 @@ namespace OpenPixel.UI
                 catch { }
                 HidePopup();
             });
+            _contextMenuOpen = true;
+            cms.Closed += (_, _) => _contextMenuOpen = false;
             cms.Show(this, clientPt);
         }
 
@@ -572,8 +695,10 @@ namespace OpenPixel.UI
 
         private int HitIndex(Point pt)
         {
+            float dpi = Math.Clamp(_dpiScale, 1.0f, 2.5f);
+            var logPt = new Point((int)MathF.Round(pt.X / dpi), (int)MathF.Round(pt.Y / dpi));
             for (int i = 0; i < _cellRects.Count; ++i)
-                if (_cellRects[i].Contains(pt)) return i;
+                if (_cellRects[i].Contains(logPt)) return i;
             return -1;
         }
 
@@ -586,14 +711,15 @@ namespace OpenPixel.UI
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            // Ignore spurious deactivation while the taskbar click that opened us is still completing
-            if (Environment.TickCount64 - _shownAtMs < 320) return;
+            // Ignore spurious deactivation while the taskbar click or right-click menu is open
+            if (_contextMenuOpen || Environment.TickCount64 - _shownAtMs < 320) return;
             HidePopup();
         }
 
         public void HidePopup()
         {
             _openAnimTimer.Stop();
+            _contextMenuOpen = false;
             if (Visible) Hide();
             ClearItems();
             LastHiddenMs = Environment.TickCount64;
@@ -606,6 +732,8 @@ namespace OpenPixel.UI
             {
                 _openAnimTimer.Dispose();
                 ClearItems();
+                _meniqTileBmp?.Dispose();
+                _meniqTileBmp = null;
                 foreach (var v in _exeIconCache.Values) v?.Dispose();
                 _exeIconCache.Clear();
                 _tooltip.Dispose();

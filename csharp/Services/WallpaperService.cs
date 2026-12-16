@@ -319,16 +319,22 @@ namespace OpenPixel.Services
                         }
                     }
                 }
-                return File.Exists(jpgOut) ? jpgOut : imagePath;
+                bool hasValidJpg = File.Exists(jpgOut) && new FileInfo(jpgOut).Length > 2048;
+                if (!hasValidJpg)
+                {
+                    try { if (File.Exists(jpgOut)) File.Delete(jpgOut); } catch { }
+                    return "";
+                }
+                return jpgOut;
             }
-            catch { return imagePath; }
+            catch { return ""; }
         }
 
         public static string GetTempWallpaperDir() => Path.Combine(Path.GetTempPath(), "meniq");
 
         public static string SaveAsRotatingTempWallpaperJpg(byte[] rawBytes, string templateId)
         {
-            if (rawBytes == null || rawBytes.Length < 256) return "";
+            if (rawBytes == null || rawBytes.Length < 512) return "";
             try
             {
                 string dir = GetTempWallpaperDir();
@@ -355,14 +361,38 @@ namespace OpenPixel.Services
                             encoded = true;
                         }
                     }
+                    else
+                    {
+                        // WIC fallback (handles HEIC/AVIF/progressive formats SKImage may reject)
+                        string probeTmp = Path.Combine(dir, $"probe_{Guid.NewGuid():N}.img");
+                        try
+                        {
+                            File.WriteAllBytes(probeTmp, rawBytes);
+                            using var wicBmp = ShelfThumbCacheService.TryDecodeWithWicAsync(probeTmp, 3840).GetAwaiter().GetResult();
+                            if (wicBmp != null)
+                            {
+                                using var wicImg = SKImage.FromBitmap(wicBmp);
+                                using SKData jpg = wicImg?.Encode(SKEncodedImageFormat.Jpeg, 96);
+                                if (jpg != null)
+                                {
+                                    using var fs = File.Create(outPath);
+                                    jpg.SaveTo(fs);
+                                    fs.Flush(true);
+                                    encoded = true;
+                                }
+                            }
+                        }
+                        finally { try { if (File.Exists(probeTmp)) File.Delete(probeTmp); } catch { } }
+                    }
                 }
                 catch { encoded = false; }
 
-                if (!encoded)
+                if (!encoded || !File.Exists(outPath) || new FileInfo(outPath).Length <= 2048)
                 {
-                    File.WriteAllBytes(outPath, rawBytes);
+                    try { if (File.Exists(outPath)) File.Delete(outPath); } catch { }
+                    return "";
                 }
-                return File.Exists(outPath) ? outPath : "";
+                return outPath;
             }
             catch { return ""; }
         }
@@ -435,6 +465,11 @@ namespace OpenPixel.Services
             try
             {
                 string resolved = EnsureNativeWallpaperFormat(imagePath);
+                if (string.IsNullOrWhiteSpace(resolved) || !File.Exists(resolved))
+                {
+                    lock (state.SyncRoot) { state.WallpaperError = "Wallpaper file could not be decoded."; }
+                    return false;
+                }
 
                 ApplyStyle(string.IsNullOrWhiteSpace(state.Settings.WallpaperFit) ? "fill" : state.Settings.WallpaperFit);
                 bool appliedCom = false;

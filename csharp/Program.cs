@@ -42,6 +42,64 @@ namespace OpenPixel
             catch (InvalidOperationException) { }
         }
 
+        public static void RequestCleanExit()
+        {
+            InvokeOnUiThread(() =>
+            {
+                try
+                {
+                    if (ActiveInstance != null && !ActiveInstance.IsDisposed)
+                        ActiveInstance.Close();
+                    else
+                        Application.Exit();
+                }
+                catch { Application.Exit(); }
+            });
+        }
+
+        public static void OpenSettingsWindow()
+        {
+            InvokeOnUiThread(() =>
+            {
+                try
+                {
+                    var inst = ActiveInstance;
+                    if (inst != null && !inst.IsDisposed)
+                    {
+                        var sw = inst.EnsureSettingsWindow();
+                        if (!sw.Visible) sw.ToggleVisibility();
+                        else { sw.Activate(); sw.BringToFront(); }
+                    }
+                }
+                catch { }
+            });
+        }
+
+        public static void RequestRestart()
+        {
+            try
+            {
+                string exe = Environment.ProcessPath;
+                if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
+                {
+                    string escaped = exe.Replace("'", "''");
+                    var psi = new ProcessStartInfo("powershell.exe")
+                    {
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    };
+                    psi.ArgumentList.Add("-NoProfile");
+                    psi.ArgumentList.Add("-WindowStyle");
+                    psi.ArgumentList.Add("Hidden");
+                    psi.ArgumentList.Add("-Command");
+                    psi.ArgumentList.Add($"Start-Sleep -Milliseconds 500; Start-Process -FilePath '{escaped}'");
+                    Process.Start(psi);
+                }
+            }
+            catch { }
+            RequestCleanExit();
+        }
+
         private readonly GlobalAppState _state = GlobalAppState.Instance;
         private readonly LiquidGlassRenderer _renderer = new();
         private readonly DwmGlassBackingForm _dwmBacking = new();
@@ -981,11 +1039,12 @@ namespace OpenPixel
                 _state.HoverBloomSpring.SetTarget(wantHoverBloom ? 100.0f : 0.0f, red);
                 moving |= _state.HoverBloomSpring.Step(dt, in SpringPresets.Bloom, speed, red);
 
-                // Fade outgoing tab cleanly to zero before swapping ShownPanel so previous content never flashes behind the next tab.
-                if (_state.ActivePanel != _state.ShownPanel && _state.PanelSpring.Value <= 6.0f)
+                // Immediately swap ShownPanel on the very first frame (interruptible glide+fade)
+                // so rapid tab clicks or wheel scrolls respond with zero lag.
+                if (_state.ActivePanel != _state.ShownPanel)
                 {
                     _state.ShownPanel = _state.ActivePanel;
-                    _state.PanelSpring.Snap(0.0f);
+                    _state.PanelSpring.Snap(35.0f);
                     IslandTabsRenderer.GetTargetCardSize(_state, _state.ShownPanel, out float targetW, out float targetH);
                     _state.CardWidthSpring.SetTarget(targetW, red);
                     _state.CardHeightSpring.SetTarget(targetH, red);
@@ -1184,7 +1243,10 @@ namespace OpenPixel
                 }
                 else if (needsPassiveAmbient)
                 {
-                    wantedInterval = 80; // ~12.5 FPS light playback wave/marquee (zero DwmFlush / timeBeginPeriod)
+                    bool compOn = NotchCompanionRenderer.IsPetBoostActive ||
+                                  (!_state.IslandOpen && _state.SlimIdleSpring.Value < 15.0f && !_state.IsForegroundMaximized &&
+                                   !string.Equals(_state.Settings.NotchCompanionId, "off", StringComparison.OrdinalIgnoreCase));
+                    wantedInterval = compOn ? 50 : 80; // ~20 FPS animated companion or ~12.5 FPS ambient wave (zero DwmFlush)
                 }
                 else if (waitingForToastExpiry)
                 {
@@ -1257,6 +1319,8 @@ namespace OpenPixel
             if (_state.IsRecordingScreen || _state.ObsRecordingActive) return true;
             if (_state.Media.HasSession && _state.Media.IsPlaying && !_state.MasterOutputMuted) return true;
             if (_state.Media.LyricsFetching || _state.WebDrawerVisible) return true;
+            if (!_state.IslandOpen && !_state.ToastActive && _state.SlimIdleSpring.Value < 15.0f && !_state.IsForegroundMaximized &&
+                !string.Equals(s.NotchCompanionId, "off", StringComparison.OrdinalIgnoreCase)) return true;
             return _state.IsThemeBlending;
         }
 
@@ -1280,6 +1344,8 @@ namespace OpenPixel
             if (s.ShowActiveCallIndicator && _state.Sensors.MicActive && !_state.GlobalMicMuted &&
                 (!_state.IslandOpen || _state.ShownPanel == PanelId.Calls || _state.ShownPanel == PanelId.Music)) return true;
             if (_state.Media.LyricsFetching || _state.WebDrawerVisible) return true;
+            if (!_state.IslandOpen && !_state.ToastActive && _state.SlimIdleSpring.Value < 15.0f && !_state.IsForegroundMaximized &&
+                !string.Equals(s.NotchCompanionId, "off", StringComparison.OrdinalIgnoreCase)) return true;
             return false;
         }
 
@@ -2033,7 +2099,9 @@ namespace OpenPixel
             }
             if (!_state.IslandOpen && !_state.ToastIsReminder)
             {
-                if (string.Equals(_renderer.HoverId(e.X, e.Y), "pill-mic-dismiss", StringComparison.Ordinal))
+                string pillHit = _renderer.HoverId(e.X, e.Y) ?? "";
+                if (string.Equals(pillHit, "pill-mic-dismiss", StringComparison.Ordinal) ||
+                    string.Equals(pillHit, "notch-companion", StringComparison.Ordinal))
                 {
                     _renderer.DispatchClick(e.X, e.Y);
                     StartAnimTimer();
@@ -2064,7 +2132,8 @@ namespace OpenPixel
                 }
                 WindowsSystemHooks.SyncSystemTogglesIfChanged(_state);
                 StartAnimTimer();
-                StepSpringsAndRender();
+                if (!clickedId.StartsWith("nav-", StringComparison.Ordinal))
+                    StepSpringsAndRender();
             }
         }
 
@@ -2144,7 +2213,6 @@ namespace OpenPixel
                 }
             }
             StartAnimTimer();
-            StepSpringsAndRender();
             return true;
         }
 

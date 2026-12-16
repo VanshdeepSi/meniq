@@ -485,6 +485,11 @@ namespace OpenPixel.UI
                 m.Result = IntPtr.Zero;
                 return;
             }
+            const int WM_WINDOWPOSCHANGED = 0x0047;
+            if (m.Msg == WM_WINDOWPOSCHANGED && IsHandleCreated && Visible)
+            {
+                _dwmBacking?.SyncBehindPositionOnly(Handle, Bounds);
+            }
             const int WM_DISPLAYCHANGE = 0x007E;
             const int WM_DPICHANGED = 0x02E0;
             const int WM_POWERBROADCAST = 0x0218;
@@ -1750,7 +1755,7 @@ namespace OpenPixel.UI
                             });
 
                         Section("PLACEMENT & IDLE DISPLAY", paneX, ref py, contentTheme);
-                        float placementH = CardHeight(SegH, SegH, ToggleRowH, SliderH, SliderH, ToggleRowH, ToggleRowH, ToggleRowH);
+                        float placementH = CardHeight(SegH, SegH, SegH, ToggleRowH, SliderH, SliderH, ToggleRowH, ToggleRowH, ToggleRowH);
                         Card(py, placementH, paneX, paneW, cardBg, hairline);
                         float cy = py + 14.0f;
                         Segmented("Edge", "Top centre or a side edge", paneX + 16, ref cy, paneW - 32,
@@ -1787,6 +1792,16 @@ namespace OpenPixel.UI
                                     // Always-On resting notch must be enabled for live resting lyrics
                                     s.NotchAutoHide = false;
                                 }
+                                NotifyChanged();
+                            });
+                        string normComp = NotchCompanionRenderer.NormalizeId(s.NotchCompanionId);
+                        int compIdx = Array.FindIndex(NotchCompanionRenderer.Choices, c => c.Id == normComp);
+                        if (compIdx < 0) compIdx = 1;
+                        Segmented("Notch companion", "Animated desk companion on the resting desktop notch (click to pet, 0% GPU when covered)",
+                            paneX + 16, ref cy, paneW - 32,
+                            new[] { "Off", "Cat", "Dog", "Bunny", "Fox", "Bot" }, compIdx, "notchcompanion", contentTheme, idx =>
+                            {
+                                s.NotchCompanionId = NotchCompanionRenderer.Choices[Math.Clamp(idx, 0, NotchCompanionRenderer.Choices.Length - 1)].Id;
                                 NotifyChanged();
                             });
                         py += placementH + 20.0f;
@@ -2361,6 +2376,21 @@ namespace OpenPixel.UI
                                 s.TaskbarWinNumberHotkeys = !s.TaskbarWinNumberHotkeys;
                                 NotifyChanged();
                             });
+
+                        int trayLimitIdx = s.TaskbarInlineTrayLimit == 0 ? 0 : (s.TaskbarInlineTrayLimit < 0 ? 1 : 2);
+                        Segmented(
+                            "Taskbar inline tray icons",
+                            "Keep mini-tray icons tucked cleanly inside the ^ drawer (None) or show pinned/up to 3 inline",
+                            paneX, ref py, paneW,
+                            new[] { "None", "Pinned", "Up to 3" },
+                            trayLimitIdx,
+                            "tb-inline-tray", contentTheme, idx =>
+                            {
+                                s.TaskbarInlineTrayLimit = idx == 0 ? 0 : (idx == 1 ? -1 : 3);
+                                AuxiliaryWindows.UpdateBottomTaskbar(_state);
+                                NotifyChanged();
+                            });
+                        py += 6.0f;
 
                         Section("BATTERY & CLOCK", paneX, ref py, contentTheme);
                         FlatToggleRow(
@@ -4532,7 +4562,12 @@ namespace OpenPixel.UI
                     return;
                 }
                 Point pt = Cursor.Position;
-                Location = new Point(pt.X - _dragOffX, pt.Y - _dragOffY);
+                int nx = pt.X - _dragOffX;
+                int ny = pt.Y - _dragOffY;
+                if (_dwmBacking != null && !_dwmBacking.IsDisposed)
+                    _dwmBacking.SyncPositionAtomic(Handle, nx, ny, Width, Height);
+                else
+                    Location = new Point(nx, ny);
                 return;
             }
             long now = Environment.TickCount64;

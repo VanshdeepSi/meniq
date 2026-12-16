@@ -24,8 +24,6 @@
     <!-- The brand mark on the taskbar, window and Explorer icon. Without this the
          app inherits the generic .NET icon, which shows as a blank white square. -->
     <ApplicationIcon>assets\brand\meniq.ico</ApplicationIcon>
-    <!-- Keep JIT execution identical between dev builds and single-file self-contained releases -->
-    <PublishReadyToRun>false</PublishReadyToRun>
     <!-- Return freed heap segments promptly to Windows so idle RAM stays low -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>

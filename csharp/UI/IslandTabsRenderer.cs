@@ -1668,21 +1668,48 @@ namespace OpenPixel.UI
             // 5. iOS-style Privacy Guard Dots (Orange = Mic, Green = Camera) + Keep Awake sun dot
             {
                 float dotX = left + width - 48.0f;
+                bool hasAnyPrivacyDot = false;
                 if (state.Sensors.CamActive || state.Sensors.ScreenActive)
                 {
                     Color camCol = state.Sensors.CamActive ? Color.FromArgb(255, 48, 209, 88) : Color.FromArgb(255, 56, 200, 244);
                     r.FillCircle(dotX, cy, 3.8f, camCol);
                     dotX -= 11.0f;
+                    hasAnyPrivacyDot = true;
                 }
                 if (state.Sensors.MicActive)
                 {
                     Color micDot = state.GlobalMicMuted ? Color.FromArgb(255, 255, 69, 58) : Color.FromArgb(255, 255, 159, 10);
                     r.FillCircle(dotX, cy, 3.8f, micDot);
                     dotX -= 11.0f;
+                    hasAnyPrivacyDot = true;
                 }
                 if (FileMagicService.IsKeepAwakeActive)
                 {
                     r.FillCircle(dotX, cy, 3.6f, Color.FromArgb(255, 255, 214, 10));
+                    dotX -= 11.0f;
+                    hasAnyPrivacyDot = true;
+                }
+
+                // 5b. Interactive Idle Notch Companion (Cat, Dog, Bunny, Fox, Mini-Bot) — desktop idle only, click to pet!
+                string compId = NotchCompanionRenderer.NormalizeId(s.NotchCompanionId);
+                if (!state.IslandOpen && !state.ToastActive && state.SlimIdleSpring.Value < 15.0f &&
+                    height >= 20.0f && compId != "off")
+                {
+                    bool hasMediaClock = state.Media.HasSession &&
+                        (s.RestingMode == RestingInfoMode.MediaOnly || state.Media.IsPlaying) &&
+                        s.ShowSongTitleInClosedPill && s.ShowIdleClock;
+                    float compRight = hasAnyPrivacyDot
+                        ? (dotX - 2.0f)
+                        : (hasMediaClock ? left + width - 82.0f : left + width - 38.0f);
+                    float compW = 24.0f;
+                    float compLeft = compRight - compW;
+                    if (compLeft > left + 62.0f)
+                    {
+                        var compRect = new RectangleF(compLeft, top + 1.0f, compW, height - 2.0f);
+                        bool musicMoving = (state.Media.HasSession && state.Media.IsPlaying) || state.AudioPeakSmoothed > 0.014f;
+                        NotchCompanionRenderer.DrawCompanion(r, compRect, compId, timeSec, musicMoving, theme.Accent, theme.IsLight);
+                        r.AddHitRegion("notch-companion", compRect, () => NotchCompanionRenderer.Pet());
+                    }
                 }
             }
 

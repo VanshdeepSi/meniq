@@ -789,7 +789,28 @@ namespace OpenPixel.Services
             return await ResolveRemoteWallpaperAndApplyAsync(state, chosen, ct).ConfigureAwait(false);
         }
 
-        private static async System.Threading.Tasks.Task<byte[]> DownloadUrlFromHubCandidatesAsync(string rawRef, string hubRoot, System.Threading.CancellationToken ct, int timeoutSec = 14)
+        private static bool HasValidMediaMagicBytes(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length < 12) return false;
+            // JPEG: FF D8 FF
+            if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) return true;
+            // PNG: 89 50 4E 47
+            if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) return true;
+            // WebP: RIFF....WEBP
+            if (bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+                bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50) return true;
+            // BMP: 42 4D
+            if (bytes[0] == 0x42 && bytes[1] == 0x4D) return true;
+            // GIF: 47 49 46
+            if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46) return true;
+            // MP4/MOV/HEIC ISOBMFF box: ....ftyp
+            if (bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70) return true;
+            // WebM/MKV EBML: 1A 45 DF A3
+            if (bytes[0] == 0x1A && bytes[1] == 0x45 && bytes[2] == 0xDF && bytes[3] == 0xA3) return true;
+            return false;
+        }
+
+        private static async System.Threading.Tasks.Task<byte[]> DownloadUrlFromHubCandidatesAsync(string rawRef, string hubRoot, System.Threading.CancellationToken ct, int timeoutSec = 30)
         {
             if (string.IsNullOrWhiteSpace(rawRef)) return null;
             string r = rawRef.Trim();
@@ -803,18 +824,38 @@ namespace OpenPixel.Services
                 : new[] { resolvedUrl };
             foreach (string u in urls)
             {
-                try
+                for (int attempt = 0; attempt < 2; attempt++)
                 {
-                    using var wpHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(timeoutSec) };
-                    wpHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "meniq/1.0");
-                    byte[] bytes = await wpHttp.GetByteArrayAsync(u, ct).ConfigureAwait(false);
-                    if (bytes != null && bytes.Length > 1024)
+                    try
                     {
-                        LogTemplateApply($"Downloaded {bytes.Length} bytes from {u}");
-                        return bytes;
+                        using var wpHttp = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(Math.Max(20, timeoutSec)) };
+                        wpHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "meniq/2.0");
+                        using var resp = await wpHttp.GetAsync(u, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                        if (!resp.IsSuccessStatusCode)
+                        {
+                            LogTemplateApply($"HTTP {(int)resp.StatusCode} from {u}");
+                            continue;
+                        }
+                        string mediaType = resp.Content.Headers.ContentType?.MediaType ?? "";
+                        if (mediaType.StartsWith("text/", StringComparison.OrdinalIgnoreCase) ||
+                            mediaType.Contains("json", StringComparison.OrdinalIgnoreCase) ||
+                            mediaType.Contains("html", StringComparison.OrdinalIgnoreCase) ||
+                            mediaType.Contains("javascript", StringComparison.OrdinalIgnoreCase))
+                        {
+                            LogTemplateApply($"Rejected non-media Content-Type '{mediaType}' from {u}");
+                            break;
+                        }
+                        byte[] bytes = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+                        if (bytes != null && bytes.Length > 1024 && HasValidMediaMagicBytes(bytes))
+                        {
+                            LogTemplateApply($"Downloaded {bytes.Length} valid media bytes from {u}");
+                            return bytes;
+                        }
+                        LogTemplateApply($"Rejected invalid/corrupt payload ({bytes?.Length ?? 0} bytes) from {u}");
+                        break;
                     }
+                    catch (Exception ex) { LogTemplateApply($"Download attempt {attempt + 1} failed ({u}): {ex.Message}"); }
                 }
-                catch (Exception ex) { LogTemplateApply($"Download attempt failed ({u}): {ex.Message}"); }
             }
             return null;
         }
@@ -822,11 +863,16 @@ namespace OpenPixel.Services
         private static async System.Threading.Tasks.Task<bool> ResolveRemoteWallpaperAndApplyAsync(GlobalAppState state, DesktopTemplateSpec chosen, System.Threading.CancellationToken ct = default)
         {
             string hubRoot = ResolveHubUrl(state);
+            bool posterDownloadFailed = false;
             if (chosen.Wallpaper != null && chosen.Wallpaper.ProceduralTheme <= 0)
             {
-                if (!string.IsNullOrWhiteSpace(chosen.Wallpaper.CustomWallpaperPath) && !File.Exists(chosen.Wallpaper.CustomWallpaperPath))
+                string origPoster = chosen.Wallpaper.CustomWallpaperPath ?? "";
+                bool looksRemotePoster = origPoster.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                                         origPoster.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                                         origPoster.StartsWith("/", StringComparison.Ordinal);
+                if (!string.IsNullOrWhiteSpace(origPoster) && !File.Exists(origPoster))
                 {
-                    byte[] posterBytes = await DownloadUrlFromHubCandidatesAsync(chosen.Wallpaper.CustomWallpaperPath, hubRoot, ct, 14).ConfigureAwait(false);
+                    byte[] posterBytes = await DownloadUrlFromHubCandidatesAsync(origPoster, hubRoot, ct, 30).ConfigureAwait(false);
                     if (posterBytes != null)
                     {
                         string tempWall = WallpaperService.SaveAsRotatingTempWallpaperJpg(posterBytes, chosen.Id);
@@ -835,12 +881,22 @@ namespace OpenPixel.Services
                             chosen.Wallpaper.CustomWallpaperPath = tempWall;
                             LogTemplateApply($"Prepared unique rotating temp wallpaper: {tempWall}");
                         }
+                        else if (looksRemotePoster)
+                        {
+                            chosen.Wallpaper.CustomWallpaperPath = "";
+                            posterDownloadFailed = true;
+                        }
+                    }
+                    else if (looksRemotePoster)
+                    {
+                        chosen.Wallpaper.CustomWallpaperPath = "";
+                        posterDownloadFailed = true;
                     }
                 }
                 string vidRef = chosen.Wallpaper.LiveVideoUrl ?? "";
                 if (!string.IsNullOrWhiteSpace(vidRef) && !File.Exists(vidRef))
                 {
-                    byte[] vidBytes = await DownloadUrlFromHubCandidatesAsync(vidRef, hubRoot, ct, 30).ConfigureAwait(false);
+                    byte[] vidBytes = await DownloadUrlFromHubCandidatesAsync(vidRef, hubRoot, ct, 45).ConfigureAwait(false);
                     if (vidBytes != null)
                     {
                         string ext = vidRef.Contains(".webm", StringComparison.OrdinalIgnoreCase) ? ".webm" : ".mp4";
@@ -854,8 +910,23 @@ namespace OpenPixel.Services
                 }
             }
             ApplyTemplate(state, chosen, recordUndo: true);
+            if (posterDownloadFailed)
+            {
+                long nowMs = ConfigManager.GetTickMs();
+                lock (state.SyncRoot)
+                {
+                    state.ToastPopupType = TopPopupType.Notice;
+                    state.ToastTitle = $"Applied \"{chosen.Name}\" widgets";
+                    state.ToastSubtitle = "Wallpaper download failed · kept existing desktop wallpaper";
+                    state.ToastAccent = Color.FromArgb(255, 251, 146, 60);
+                    state.ToastStartMs = nowMs;
+                    state.ToastExpireMs = nowMs + 4200;
+                    state.ToastActive = true;
+                }
+                WindowsSystemHooks.RequestUiWake();
+            }
             MeniqLinkProtocol.BroadcastSnapshot(state, "template");
-            LogTemplateApply($"Completed apply id={chosen.Id}");
+            LogTemplateApply($"Completed apply id={chosen.Id} (posterFailed={posterDownloadFailed})");
             return true;
         }
 
