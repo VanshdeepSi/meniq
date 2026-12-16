@@ -341,8 +341,7 @@ namespace OpenPixel.UI
                 // Left active status summary
                 string wallLabel = s.LiveVideoWallpaperEnabled && !string.IsNullOrWhiteSpace(s.LiveVideoWallpaperPath)
                     ? $"Video: {Path.GetFileName(s.LiveVideoWallpaperPath)}"
-                    : (!string.IsNullOrWhiteSpace(s.LiveShaderId) ? $"Shader: {s.LiveShaderId}"
-                    : (!string.IsNullOrWhiteSpace(s.ActiveDesktopTemplateId) ? $"Template: {s.ActiveDesktopTemplateId}" : "System Wallpaper"));
+                    : (!string.IsNullOrWhiteSpace(s.ActiveDesktopTemplateId) ? $"Template: {s.ActiveDesktopTemplateId}" : "System Wallpaper");
 
                 _renderer.DrawTextStr("ACTIVE STUDIO PROFILE", new RectangleF(paneX + 16, py + 12, paneW - 200, 14), 8.0f, true, theme.Accent, mono: true);
                 _renderer.DrawTextStr(wallLabel, new RectangleF(paneX + 16, py + 28, paneW - 190, 22), 12.2f, true, theme.TextPrimary);
@@ -556,91 +555,6 @@ namespace OpenPixel.UI
                     }
                 }
                 py += rows * (cardH + gap) + 10.0f;
-            }
-
-            // Built-In Interactive Live Shaders Gallery (2-column visual cards)
-            Section("BUILT-IN INTERACTIVE LIVE SHADERS (0 KB)", paneX, ref py, theme);
-            {
-                const float gap = 10.0f;
-                float cardW = (paneW - gap) * 0.5f;
-                const float cardH = 68.0f;
-                var presets = LiveWallpaperShaders.Presets;
-                int rows = (presets.Length + 1) / 2;
-                for (int i = 0; i < presets.Length; i++)
-                {
-                    var lp = presets[i];
-                    int col = i % 2, row = i / 2;
-                    float cx = paneX + col * (cardW + gap);
-                    float cy = py + row * (cardH + gap);
-                    var rc = new RectangleF(cx, cy, cardW, cardH);
-                    if (IsRowVisible(cy, cardH))
-                    {
-                        bool act = string.Equals(s.LiveShaderId, lp.Id, StringComparison.OrdinalIgnoreCase) && !s.LiveVideoWallpaperEnabled;
-                        float hov = GetHover($"lw-sh-card-{lp.Id}", _renderer.IsHovered(rc, _mouseX, _mouseY));
-                        _renderer.FillRoundedRect(rc, 12.0f, Color.FromArgb(255, 16, 17, 21));
-
-                        var swatch = new RectangleF(rc.X + 8, rc.Y + 11, 46, cardH - 22);
-                        Bitmap shThumb = TryGetOrBakeShaderThumb(lp);
-                        using (var gp = CreateRoundedPath(swatch, 8.0f))
-                        {
-                            if (shThumb != null)
-                            {
-                                var prevClip = _renderer.G.Clip;
-                                _renderer.G.SetClip(gp, CombineMode.Intersect);
-                                _renderer.G.DrawImage(shThumb, swatch);
-                                _renderer.G.Clip = prevClip;
-                            }
-                            else
-                            {
-                                Color cA = ColorTranslator.FromHtml(string.IsNullOrWhiteSpace(lp.AccentA) ? "#3B82F6" : lp.AccentA);
-                                Color cB = ColorTranslator.FromHtml(string.IsNullOrWhiteSpace(lp.AccentB) ? "#818CF8" : lp.AccentB);
-                                using var br = new LinearGradientBrush(swatch, cA, cB, 45.0f);
-                                _renderer.G.FillPath(br, gp);
-                            }
-                        }
-                        _renderer.DrawRoundedRect(swatch, 8.0f, Color.FromArgb(40, 255, 255, 255), 0.8f);
-
-                        var applyR = new RectangleF(rc.Right - 56, rc.Y + (cardH - 24) * 0.5f, 48, 24);
-                        float textX = swatch.Right + 8;
-                        float textW = Math.Max(60.0f, applyR.X - textX - 6);
-                        _renderer.DrawTextStr(lp.Name, new RectangleF(textX, rc.Y + 13, textW, 18), 9.0f, true, act ? theme.Accent : theme.TextPrimary);
-                        _renderer.DrawTextStr($"Shader \u00B7 {lp.DefaultSpeed:0.0}x", new RectangleF(textX, rc.Y + 33, textW, 18), 7.8f, false, theme.TextMuted);
-
-                        _renderer.FillRoundedRect(applyR, 7.0f, act ? theme.Accent : Color.FromArgb((int)(24 + 18 * hov), 255, 255, 255));
-                        _renderer.DrawTextStr(act ? "Active" : "Apply", applyR, 8.2f, true, act ? ThemeSpec.AdaptiveInkForBackground(theme.Accent) : theme.TextPrimary, hAlign: StringAlignment.Center);
-
-                        _renderer.DrawRoundedRect(rc, 12.0f, act ? theme.Accent : Color.FromArgb((int)(26 + 38 * hov), 255, 255, 255), act ? 1.4f : 1.0f);
-                        if (ControlVisible(rc))
-                        {
-                            var capLp = lp;
-                            _renderer.AddHitRegion($"lw-sh-card-{lp.Id}", rc, () =>
-                            {
-                                s.LiveVideoWallpaperEnabled = false;
-                                s.ProceduralWallpaperTheme = 0;
-                                s.LiveShaderId = capLp.Id;
-                                s.LiveShaderAccentA = capLp.AccentA;
-                                s.LiveShaderAccentB = capLp.AccentB;
-                                s.LiveShaderSpeed = capLp.DefaultSpeed;
-                                s.ActiveBuiltInWallpaper = "";
-                                AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
-                                AuxiliaryWindows.UpdateProceduralWallpaper(_state);
-                                NotifyChanged();
-                            });
-                        }
-                    }
-                }
-                py += rows * (cardH + gap) + 6.0f;
-
-                SmallButton("Turn Off Live Shader", paneX, py, 148, theme, () =>
-                {
-                    s.LiveShaderId = "";
-                    s.ProceduralWallpaperTheme = 0;
-                    s.LiveVideoWallpaperEnabled = false;
-                    AuxiliaryWindows.UpdateLiveVideoWallpaper(_state);
-                    AuxiliaryWindows.UpdateProceduralWallpaper(_state);
-                    NotifyChanged();
-                });
-                py += 38.0f;
             }
 
             // Clean secondary action bar & Built-in / Online Templates below

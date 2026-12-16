@@ -460,33 +460,16 @@ namespace OpenPixel.Services
                         }
                         else if (isShaderMode)
                         {
-                            // Set static poster underneath FIRST (never black when occluded or on battery saver)
-                            if (!string.IsNullOrWhiteSpace(spec.Wallpaper.CustomWallpaperPath) && File.Exists(spec.Wallpaper.CustomWallpaperPath))
-                            {
-                                WallpaperService.ApplyImageFile(state, spec.Wallpaper.CustomWallpaperPath, clearLiveModes: false);
-                            }
+                            // Built-in CPU shaders are disabled; apply the template's crisp static poster cleanly
+                            s.LiveShaderId = "";
+                            s.ProceduralWallpaperTheme = 0;
                             s.LiveVideoWallpaperEnabled = false;
-                            s.ActiveBuiltInWallpaper = "";
-                            if (!string.IsNullOrWhiteSpace(spec.Wallpaper.ShaderId))
-                            {
-                                string normId = LiveWallpaperShaders.NormalizeId(spec.Wallpaper.ShaderId);
-                                var u = spec.Wallpaper.ShaderUniforms ?? new ShaderUniformSpec();
-                                s.LiveShaderId = normId;
-                                s.ProceduralWallpaperTheme = 0;
-                                s.LiveShaderSpeed = Math.Clamp(u.Speed > 0.05f ? u.Speed : 1.0f, 0.25f, 2.0f);
-                                s.LiveShaderAccentA = string.IsNullOrWhiteSpace(u.AccentA) ? "#60A5FA" : u.AccentA;
-                                s.LiveShaderAccentB = string.IsNullOrWhiteSpace(u.AccentB) ? "#818CF8" : u.AccentB;
-                                s.LiveShaderIntensity = Math.Clamp(u.Intensity > 0.05f ? u.Intensity : 1.0f, 0.35f, 1.8f);
-                                s.LiveWallpaperMouseReactive = u.MouseReactive;
-                                s.LiveWallpaperAudioReactive = u.AudioReactive;
-                            }
-                            else
-                            {
-                                s.LiveShaderId = "";
-                                s.ProceduralWallpaperTheme = spec.Wallpaper.ProceduralTheme;
-                            }
                             AuxiliaryWindows.UpdateLiveVideoWallpaper(state);
                             AuxiliaryWindows.UpdateProceduralWallpaper(state);
+                            if (!string.IsNullOrWhiteSpace(spec.Wallpaper.CustomWallpaperPath) && File.Exists(spec.Wallpaper.CustomWallpaperPath))
+                            {
+                                WallpaperService.ApplyImageFile(state, spec.Wallpaper.CustomWallpaperPath);
+                            }
                         }
                         else
                         {

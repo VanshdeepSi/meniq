@@ -557,11 +557,12 @@ namespace OpenPixel.UI
                 {
                     var kb = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
 
-                    // Never intercept synthetic/injected events (including our own 0xFF dummy chord key)
-                    if ((kb.flags & LLKHF_INJECTED) != 0 || kb.dwExtraInfo == MeniqExtraInfo)
+                    // Ignore our own synthetic dummy 0xFF keystrokes only (allow Precision Touchpad
+                    // injected Win+S chords to be intercepted below).
+                    if (kb.dwExtraInfo == MeniqExtraInfo)
                         return CallNextHookEx(_hookId, nCode, wParam, lParam);
 
-                    // Standalone Windows key tap -> meniq Start Menu (keeps Win+<key> combos 100% native)
+                    bool isInjected = (kb.flags & LLKHF_INJECTED) != 0;
                     var settings = _state?.Settings;
                     if (settings != null && settings.BottomTaskbarEnabled && settings.UseMeniqStartMenu)
                     {
@@ -579,7 +580,7 @@ namespace OpenPixel.UI
                             }
                             else if (isUp && _winKeyDownVk == kb.vkCode)
                             {
-                                bool openMeniq = !_winComboUsed && (Environment.TickCount64 - _winDownTickMs) < 600;
+                                bool openMeniq = !isInjected && !_winComboUsed && (Environment.TickCount64 - _winDownTickMs) < 600;
                                 _winKeyDownVk = 0;
                                 _winComboUsed = false;
                                 if (openMeniq)
@@ -597,6 +598,24 @@ namespace OpenPixel.UI
                                 }
                             }
                         }
+                        else if (isDown && (kb.vkCode == (uint)Keys.S || kb.vkCode == (uint)Keys.Q))
+                        {
+                            bool winDown = _winKeyDownVk != 0
+                                        || (GetAsyncKeyState((int)VK_LWIN) & 0x8000) != 0
+                                        || (GetAsyncKeyState((int)VK_RWIN) & 0x8000) != 0;
+                            bool modOther = (GetAsyncKeyState((int)Keys.ControlKey) & 0x8000) != 0
+                                         || (GetAsyncKeyState((int)Keys.Menu) & 0x8000) != 0
+                                         || (GetAsyncKeyState((int)Keys.ShiftKey) & 0x8000) != 0;
+                            if (winDown && !modOther)
+                            {
+                                _winComboUsed = true;
+                                keybd_event(0xFF, 0, 0, MeniqExtraInfo);
+                                keybd_event(0xFF, 0, KEYEVENTF_KEYUP, MeniqExtraInfo);
+                                MarshalToUi(() => AuxiliaryWindows.ToggleTaskbarSearch(_state));
+                                return (IntPtr)1;
+                            }
+                            if (_winKeyDownVk != 0) _winComboUsed = true;
+                        }
                         else if (_winKeyDownVk != 0 && isDown)
                         {
                             _winComboUsed = true;
@@ -607,6 +626,9 @@ namespace OpenPixel.UI
                         _winKeyDownVk = 0;
                         _winComboUsed = false;
                     }
+
+                    if (isInjected)
+                        return CallNextHookEx(_hookId, nCode, wParam, lParam);
 
                     // macOS Quick Look: Spacebar over a supported file in File Explorer or Desktop
                     // Independent of RadialConverterEnabled, with key-repeat guard so holding Space doesn't flicker!

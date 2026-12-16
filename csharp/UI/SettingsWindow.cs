@@ -377,16 +377,7 @@ namespace OpenPixel.UI
             if (Visible) RequestRender();
         }
 
-        private bool WantsSettingsHardwareDwmGlass(AppSettings s) =>
-            !s.LiveBehindWindowBlur &&
-            Environment.OSVersion.Version.Build >= 22621 &&
-            (s.Theme == SurfaceTheme.LiquidGlass ||
-             s.Theme == SurfaceTheme.CandyGlass ||
-             s.Theme == SurfaceTheme.Acrylic ||
-             s.Theme == SurfaceTheme.Rose ||
-             s.Theme == SurfaceTheme.Lavender ||
-             s.Theme == SurfaceTheme.Peach ||
-             s.Theme == SurfaceTheme.Sakura);
+        private bool WantsSettingsHardwareDwmGlass(AppSettings s) => false;
 
         private static uint GetSettingsDwmTint(AppSettings s) => s.Theme switch
         {
@@ -484,11 +475,6 @@ namespace OpenPixel.UI
                     StepAnimations();
                 m.Result = IntPtr.Zero;
                 return;
-            }
-            const int WM_WINDOWPOSCHANGED = 0x0047;
-            if (m.Msg == WM_WINDOWPOSCHANGED && IsHandleCreated && Visible)
-            {
-                _dwmBacking?.SyncBehindPositionOnly(Handle, Bounds);
             }
             const int WM_DISPLAYCHANGE = 0x007E;
             const int WM_DPICHANGED = 0x02E0;
@@ -1116,7 +1102,7 @@ namespace OpenPixel.UI
                     SurfaceTheme.Lavender => Color.FromArgb(255, 22, 18, 36),
                     SurfaceTheme.Peach => Color.FromArgb(255, 34, 21, 16),
                     SurfaceTheme.Sakura => Color.FromArgb(255, 33, 16, 25),
-                    _ => Color.FromArgb(255, 8, 10, 15)
+                    _ => Color.FromArgb(255, 13, 15, 20)
                 };
                 Color railDivider = theme.IsLight ? Color.FromArgb(255, 224, 224, 226) : Color.FromArgb(32, 255, 255, 255);
                 Color outerEdge = s.Theme == SurfaceTheme.CandyGlass
@@ -1124,10 +1110,8 @@ namespace OpenPixel.UI
                     : (theme.IsLight ? Color.FromArgb(255, 210, 210, 214) : Color.FromArgb(255, 34, 34, 38));
                 long frameStartTs = Stopwatch.GetTimestamp();
                 bool animatingWindow = _swallowing || _windowReveal < 0.99f || _dragModulePid.HasValue;
-                bool wantsHwGlass = !animatingWindow && WantsSettingsHardwareDwmGlass(s);
-                bool wantsSoftBlur = !animatingWindow && !wantsHwGlass &&
-                                     (s.Theme == SurfaceTheme.LiquidGlass || s.Theme == SurfaceTheme.CandyGlass || s.Theme == SurfaceTheme.Acrylic ||
-                                      s.Theme == SurfaceTheme.Rose || s.Theme == SurfaceTheme.Lavender || s.Theme == SurfaceTheme.Peach || s.Theme == SurfaceTheme.Sakura);
+                bool wantsHwGlass = false;
+                bool wantsSoftBlur = false;
 
                 long bgSig = HashCode.Combine(
                     HashCode.Combine(Width, Height, (int)MathF.Round(_uiScale * 100.0f), (int)s.Theme, (int)MathF.Round(s.GlassBlurRadius * 10.0f)),
@@ -4562,12 +4546,7 @@ namespace OpenPixel.UI
                     return;
                 }
                 Point pt = Cursor.Position;
-                int nx = pt.X - _dragOffX;
-                int ny = pt.Y - _dragOffY;
-                if (_dwmBacking != null && !_dwmBacking.IsDisposed)
-                    _dwmBacking.SyncPositionAtomic(Handle, nx, ny, Width, Height);
-                else
-                    Location = new Point(nx, ny);
+                Location = new Point(pt.X - _dragOffX, pt.Y - _dragOffY);
                 return;
             }
             long now = Environment.TickCount64;
