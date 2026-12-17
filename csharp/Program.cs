@@ -612,6 +612,7 @@ namespace OpenPixel
             };
             FormClosing += (_, _) =>
             {
+                try { TrayIcons.Shutdown(); } catch { }
                 try { AuxiliaryWindows.StopLiveVideoWallpaper(); } catch { }
                 try { DesktopLayer.RestoreStaticWallpaper(); } catch { }
                 try { AuxiliaryWindows.RestoreWindowsNativeTaskbar(); } catch { }
@@ -3109,6 +3110,7 @@ namespace OpenPixel
             // external kill - the native taskbar must never stay hidden.
             AppDomain.CurrentDomain.ProcessExit += (_, _) =>
             {
+                try { TrayIcons.Shutdown(); } catch { }
                 try { AuxiliaryWindows.StopLiveVideoWallpaper(); } catch { }
                 try { DesktopLayer.RestoreStaticWallpaper(); } catch { }
                 try { AuxiliaryWindows.RestoreWindowsNativeTaskbar(); } catch { }

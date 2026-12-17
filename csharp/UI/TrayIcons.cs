@@ -121,6 +121,10 @@ namespace OpenPixel.UI
 
         private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern UIntPtr SetTimer(IntPtr hWnd, UIntPtr nIDEvent, uint uElapse, IntPtr lpTimerFunc);
+        [DllImport("user32.dll")] private static extern bool KillTimer(IntPtr hWnd, UIntPtr uIDEvent);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowW(string cls, string name);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, string name);
         [DllImport("user32.dll")] private static extern IntPtr SendMessageW(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
@@ -258,11 +262,6 @@ namespace OpenPixel.UI
         {
             if (_shuttingDown) return Array.Empty<TrayEntry>();
             EnsureWin11ListenerStarted();
-            IntPtr h = _listenerHwnd;
-            if (h != IntPtr.Zero && IsWindow(h))
-            {
-                try { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); } catch { }
-            }
             var classic = ReadClassicToolbar();
             if (classic.Count > 0) return classic;
             var fresh = BuildWin11Snapshot(out long targetGen);
@@ -334,7 +333,13 @@ namespace OpenPixel.UI
             IntPtr hwnd = _listenerHwnd;
             if (hwnd != IntPtr.Zero)
             {
-                try { PostMessageW(hwnd, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero); } catch { }
+                try
+                {
+                    SetWindowPos(hwnd, new IntPtr(-2) /* HWND_NOTOPMOST */, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                    SetWindowPos(hwnd, new IntPtr(1) /* HWND_BOTTOM */, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                    PostMessageW(hwnd, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
+                }
+                catch { }
             }
             lock (Sync)
             {
@@ -409,19 +414,49 @@ namespace OpenPixel.UI
 
                 if (_listenerHwnd == IntPtr.Zero) return;
 
-                // Keep our Shell_TrayWnd proxy at the top of the Z-order so FindWindowW("Shell_TrayWnd")
-                // hits it first and we capture WM_COPYDATA before forwarding unchanged to Explorer.
+                // Temporarily place our Shell_TrayWnd proxy topmost for 900ms while notifying
+                // non-shell tray apps (never Explorer/ShellHost) with TaskbarCreated so they
+                // register their icons, then demote behind Explorer's real Shell_TrayWnd so
+                // Alt+Tab, Start, and Desktop right-click always resolve to Explorer!
                 SetWindowPos(_listenerHwnd, new IntPtr(-1) /* HWND_TOPMOST */, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                SetTimer(_listenerHwnd, new UIntPtr(1), 900, IntPtr.Zero);
 
-                // Ask running tray apps to re-register their icons so we capture existing ones too.
                 uint taskbarCreatedMsg = RegisterWindowMessageW("TaskbarCreated");
                 if (taskbarCreatedMsg != 0)
                 {
-                    SendNotifyMessageW(new IntPtr(0xFFFF /* HWND_BROADCAST */), taskbarCreatedMsg, IntPtr.Zero, IntPtr.Zero);
+                    int selfPid = Environment.ProcessId;
+                    var shellPids = new HashSet<uint>();
+                    foreach (string sname in new[] { "explorer", "ShellHost", "StartMenuExperienceHost", "SearchHost", "ShellExperienceHost", "TextInputHost", "SystemSettings", "RuntimeBroker", "ApplicationFrameHost", "dwm" })
+                    {
+                        try
+                        {
+                            foreach (var sp in System.Diagnostics.Process.GetProcessesByName(sname))
+                            {
+                                shellPids.Add((uint)sp.Id);
+                                sp.Dispose();
+                            }
+                        }
+                        catch { }
+                    }
+                    EnumWindows((w, _) =>
+                    {
+                        if (w == _listenerHwnd || w == _realShellTrayHwnd) return true;
+                        GetWindowThreadProcessId(w, out uint wpid);
+                        if (wpid == 0 || (int)wpid == selfPid || shellPids.Contains(wpid)) return true;
+                        SendNotifyMessageW(w, taskbarCreatedMsg, IntPtr.Zero, IntPtr.Zero);
+                        return true;
+                    }, IntPtr.Zero);
                 }
 
                 while (GetMessageW(out MSG msg, IntPtr.Zero, 0, 0) > 0)
                 {
+                    if (msg.message == 0x0113 /* WM_TIMER */ && msg.wParam == new IntPtr(1) && msg.hwnd == _listenerHwnd)
+                    {
+                        KillTimer(_listenerHwnd, new UIntPtr(1));
+                        SetWindowPos(_listenerHwnd, new IntPtr(-2) /* HWND_NOTOPMOST */, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                        SetWindowPos(_listenerHwnd, new IntPtr(1) /* HWND_BOTTOM */, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                        continue;
+                    }
                     TranslateMessage(ref msg);
                     DispatchMessageW(ref msg);
                 }

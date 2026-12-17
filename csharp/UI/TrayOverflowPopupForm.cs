@@ -68,12 +68,17 @@ namespace OpenPixel.UI
         private float _dpiScale = 1.0f;
         private bool _contextMenuOpen;
         private bool _waitingNativeMenu;
+        private bool _sawNativeMenu;
+        private bool _outsideClickWatch;
+        private bool _prevLeftDown;
+        private bool _prevRightDown;
         private long _nativeMenuOpenedAtMs;
+        private long _ignoreDeactivateUntilMs;
         private uint _nativeMenuOwnerPid;
         private Rectangle _lastNativeMenuRect = Rectangle.Empty;
         private Bitmap _meniqTileBmp;
         private readonly System.Windows.Forms.Timer _openAnimTimer = new() { Interval = 16 };
-        private readonly System.Windows.Forms.Timer _nativeMenuWatchTimer = new() { Interval = 120 };
+        private readonly System.Windows.Forms.Timer _nativeMenuWatchTimer = new() { Interval = 80 };
         public long LastHiddenMs { get; private set; }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -92,6 +97,7 @@ namespace OpenPixel.UI
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT_NATIVE lpRect);
         [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO_NATIVE lpgui);
+        [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vKey);
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
         [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -157,41 +163,73 @@ namespace OpenPixel.UI
 
         private void OnNativeMenuWatchTick()
         {
-            if (IsDisposed || !Visible || !_waitingNativeMenu)
+            if (IsDisposed || !Visible)
             {
                 _nativeMenuWatchTimer.Stop();
                 _waitingNativeMenu = false;
+                _outsideClickWatch = false;
                 return;
             }
-            long elapsed = Environment.TickCount64 - _nativeMenuOpenedAtMs;
-            if (elapsed < 350) return;
-            if (IsNativeMenuCurrentlyOpen() && elapsed < 15000) return;
 
-            _nativeMenuWatchTimer.Stop();
-            _waitingNativeMenu = false;
-
-            // If user clicked far outside both the menu and the tray popup, dismiss cleanly;
-            // otherwise (clicked a menu action like Quit or pressed Esc) keep tray open & refresh!
-            Point pt = Cursor.Position;
-            bool insideTray = Bounds.Contains(pt);
-            bool insideMenu = !_lastNativeMenuRect.IsEmpty && Rectangle.Inflate(_lastNativeMenuRect, 14, 14).Contains(pt);
-            if (!_lastNativeMenuRect.IsEmpty && !insideTray && !insideMenu)
+            if (_waitingNativeMenu)
             {
-                IntPtr fg = GetForegroundWindow();
-                if (fg != IntPtr.Zero && fg != Handle)
+                long elapsed = Environment.TickCount64 - _nativeMenuOpenedAtMs;
+                if (IsNativeMenuCurrentlyOpen())
                 {
-                    GetWindowThreadProcessId(fg, out uint fgPid);
-                    if (fgPid != _nativeMenuOwnerPid)
+                    _sawNativeMenu = true;
+                    return;
+                }
+                if (!_sawNativeMenu && elapsed < 1100) return;
+
+                _waitingNativeMenu = false;
+                _outsideClickWatch = true;
+                _prevLeftDown = (GetAsyncKeyState(0x01) & 0x8000) != 0;
+                _prevRightDown = (GetAsyncKeyState(0x02) & 0x8000) != 0;
+
+                // Refresh items after the native menu closes (e.g. if user clicked Quit in the app's menu)
+                // without stealing foreground focus from any just-opened dialog/menu.
+                RebuildItems();
+                RenderLayered();
+                return;
+            }
+
+            if (_outsideClickWatch)
+            {
+                if (_contextMenuOpen || IsNativeMenuCurrentlyOpen())
+                {
+                    _prevLeftDown = (GetAsyncKeyState(0x01) & 0x8000) != 0;
+                    _prevRightDown = (GetAsyncKeyState(0x02) & 0x8000) != 0;
+                    return;
+                }
+                bool lDown = (GetAsyncKeyState(0x01) & 0x8000) != 0;
+                bool rDown = (GetAsyncKeyState(0x02) & 0x8000) != 0;
+                bool lJustPressed = lDown && !_prevLeftDown;
+                bool rJustPressed = rDown && !_prevRightDown;
+                _prevLeftDown = lDown;
+                _prevRightDown = rDown;
+
+                if (lJustPressed || rJustPressed)
+                {
+                    Point pt = Cursor.Position;
+                    bool inTray = Bounds.Contains(pt);
+                    bool inLastMenu = !_lastNativeMenuRect.IsEmpty && Rectangle.Inflate(_lastNativeMenuRect, 8, 8).Contains(pt);
+                    if (!inTray && !inLastMenu)
                     {
                         HidePopup();
-                        return;
+                    }
+                    else if (inLastMenu)
+                    {
+                        // User clicked inside a still-active custom tray menu -> wait briefly & refresh items
+                        _waitingNativeMenu = true;
+                        _sawNativeMenu = false;
+                        _nativeMenuOpenedAtMs = Environment.TickCount64 - 700;
                     }
                 }
             }
-
-            RebuildItems();
-            RenderLayered();
-            try { SetForegroundWindow(Handle); Activate(); } catch { }
+            else
+            {
+                _nativeMenuWatchTimer.Stop();
+            }
         }
 
         protected override CreateParams CreateParams
@@ -684,7 +722,10 @@ namespace OpenPixel.UI
                     if (item.NativeTray.Hwnd != IntPtr.Zero)
                         GetWindowThreadProcessId(item.NativeTray.Hwnd, out npid);
                     _waitingNativeMenu = true;
+                    _sawNativeMenu = false;
+                    _outsideClickWatch = false;
                     _nativeMenuOpenedAtMs = Environment.TickCount64;
+                    _ignoreDeactivateUntilMs = Environment.TickCount64 + 1500;
                     _nativeMenuOwnerPid = npid;
                     _lastNativeMenuRect = Rectangle.Empty;
                     _nativeMenuWatchTimer.Start();
@@ -743,7 +784,22 @@ namespace OpenPixel.UI
             cms.Items.Add(new ToolStripSeparator());
             cms.Items.Add("Exit meniq", null, (_, _) => { HidePopup(); IslandMainForm.RequestCleanExit(); });
             _contextMenuOpen = true;
-            cms.Closed += (_, _) => _contextMenuOpen = false;
+            cms.Closed += (_, _) =>
+            {
+                _ignoreDeactivateUntilMs = Environment.TickCount64 + 260;
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        _contextMenuOpen = false;
+                        if (!IsDisposed && Visible && Bounds.Contains(Cursor.Position))
+                        {
+                            try { SetForegroundWindow(Handle); Activate(); } catch { }
+                        }
+                    }));
+                }
+                catch { _contextMenuOpen = false; }
+            };
             cms.Show(this, clientPt);
         }
 
@@ -755,7 +811,22 @@ namespace OpenPixel.UI
             bool pinned = IsTrayAppPinned(item.Name);
             cms.Items.Add(pinned ? "Unpin from taskbar tray" : "Pin to taskbar tray", null, (_, _) => TogglePinTrayApp(item.Name));
             _contextMenuOpen = true;
-            cms.Closed += (_, _) => _contextMenuOpen = false;
+            cms.Closed += (_, _) =>
+            {
+                _ignoreDeactivateUntilMs = Environment.TickCount64 + 260;
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        _contextMenuOpen = false;
+                        if (!IsDisposed && Visible && Bounds.Contains(Cursor.Position))
+                        {
+                            try { SetForegroundWindow(Handle); Activate(); } catch { }
+                        }
+                    }));
+                }
+                catch { _contextMenuOpen = false; }
+            };
             cms.Show(this, clientPt);
         }
 
@@ -793,7 +864,22 @@ namespace OpenPixel.UI
                 RenderLayered();
             });
             _contextMenuOpen = true;
-            cms.Closed += (_, _) => _contextMenuOpen = false;
+            cms.Closed += (_, _) =>
+            {
+                _ignoreDeactivateUntilMs = Environment.TickCount64 + 260;
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        _contextMenuOpen = false;
+                        if (!IsDisposed && Visible && Bounds.Contains(Cursor.Position))
+                        {
+                            try { SetForegroundWindow(Handle); Activate(); } catch { }
+                        }
+                    }));
+                }
+                catch { _contextMenuOpen = false; }
+            };
             cms.Show(this, clientPt);
         }
 
@@ -835,8 +921,11 @@ namespace OpenPixel.UI
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            // Ignore spurious deactivation while the taskbar click or right-click menu is open
-            if (_contextMenuOpen || _waitingNativeMenu || Environment.TickCount64 - _shownAtMs < 320) return;
+            // Ignore spurious deactivation while a tray context menu or native popup menu is active
+            long now = Environment.TickCount64;
+            if (_contextMenuOpen || _waitingNativeMenu || _outsideClickWatch ||
+                now < _ignoreDeactivateUntilMs || (now - _shownAtMs < 320))
+                return;
             HidePopup();
         }
 
@@ -845,6 +934,8 @@ namespace OpenPixel.UI
             _openAnimTimer.Stop();
             _nativeMenuWatchTimer.Stop();
             _waitingNativeMenu = false;
+            _sawNativeMenu = false;
+            _outsideClickWatch = false;
             _contextMenuOpen = false;
             if (Visible) Hide();
             ClearItems();
@@ -857,6 +948,7 @@ namespace OpenPixel.UI
             if (disposing)
             {
                 _openAnimTimer.Dispose();
+                _nativeMenuWatchTimer.Dispose();
                 ClearItems();
                 _meniqTileBmp?.Dispose();
                 _meniqTileBmp = null;
