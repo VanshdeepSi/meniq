@@ -1672,7 +1672,7 @@ namespace OpenPixel.UI
             StartPosition = FormStartPosition.Manual;
             Rectangle mon = TargetMonitor().Bounds;
             UpdateCachedMonitorBounds(mon);
-            int initW = 560;
+            int initW = 610;
             Bounds = new Rectangle(mon.Left + (mon.Width - initW) / 2, mon.Bottom - BarHeight - BottomMargin, initW, BarHeight);
 
             _animTimer.Tick += (_, _) => StepTaskbarAnimations();
@@ -2957,7 +2957,7 @@ namespace OpenPixel.UI
 
         private int MeasureFixedWidth(int tray, float batterySlotW, float clockW)
         {
-            int width = FlarePad * 2 + 24;
+            int width = FlarePad * 2 + 34;
             width += 40 + 8;
             bool showUtil = _state?.Settings?.TaskbarShowUtilitySlot ?? true;
             if (showUtil && _state.Media.HasSession) width += 62;
@@ -3226,7 +3226,7 @@ namespace OpenPixel.UI
                 }
                 _parkedHidden = false;
 
-            float tbScale = Math.Clamp(_state.Settings.PillSizePercent / 100.0f, 0.72f, 1.25f);
+            float tbScale = Math.Clamp((_state.Settings.PillSizePercent / 100.0f) * 1.08f, 0.75f, 1.35f);
             _tbScale = tbScale;
 
             Rectangle monitor = TargetMonitor().Bounds;
@@ -3257,19 +3257,19 @@ namespace OpenPixel.UI
             int availAppsW = Math.Max(92, maxLogicalW - fixedW);
             _dockTotalApps = allApps.Count;
 
-            float appStride = 46.0f;
-            float slotW = 42.0f;
-            float iconBase = 27.0f;
+            float appStride = 49.0f;
+            float slotW = 44.0f;
+            float iconBase = 29.0f;
             bool needDockScroll = false;
             int visibleAppCount = allApps.Count;
 
-            if (allApps.Count > 0 && allApps.Count * 46 > availAppsW)
+            if (allApps.Count > 0 && allApps.Count * 49 > availAppsW)
             {
                 if (allApps.Count * 35 <= availAppsW)
                 {
                     appStride = MathF.Floor(availAppsW / (float)allApps.Count);
                     slotW = Math.Max(31.0f, appStride - 3.0f);
-                    iconBase = Math.Clamp(slotW - 10.0f, 22.0f, 27.0f);
+                    iconBase = Math.Clamp(slotW - 10.0f, 22.0f, 29.0f);
                     visibleAppCount = allApps.Count;
                 }
                 else
@@ -3417,7 +3417,7 @@ namespace OpenPixel.UI
             SKColor priInk = ToSk(theme.TextPrimary);
 
             float cy = barRect.Y + barRect.Height * 0.5f;
-            float cursor = FlarePad + 12.0f;
+            float cursor = FlarePad + 17.0f;
 
             // Start button
             var startBtn = new RectangleF(cursor, cy - 20, 40, 40);

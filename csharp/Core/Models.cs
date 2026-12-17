@@ -46,8 +46,8 @@ namespace OpenPixel.Core
             out float pillW, out float pillH,
             out float openW, out float openH)
         {
-            pillW = Math.Clamp(workW * 0.132f, 192.0f, 222.0f);
-            pillH = Math.Clamp(workH * 0.036f, 34.0f, 36.5f);
+            pillW = Math.Clamp(workW * 0.188f, 268.0f, 304.0f);
+            pillH = Math.Clamp(workH * 0.035f, 30.0f, 34.0f);
             openW = Math.Clamp(workW * 0.34f, 480.0f, 540.0f);
             openH = Math.Clamp(workH * 0.24f, 172.0f, 268.0f);
         }
