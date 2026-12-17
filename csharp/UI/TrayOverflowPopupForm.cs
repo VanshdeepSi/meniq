@@ -196,6 +196,10 @@ namespace OpenPixel.UI
             if (newFgHwnd == IntPtr.Zero || newFgHwnd == Handle)
                 return true;
 
+            GetWindowThreadProcessId(newFgHwnd, out uint fgPid);
+            if (fgPid == (uint)Environment.ProcessId)
+                return true;
+
             var sb = new System.Text.StringBuilder(64);
             GetClassNameW(newFgHwnd, sb, sb.Capacity);
             string cls = sb.ToString();
@@ -210,11 +214,10 @@ namespace OpenPixel.UI
             // message-only/tiny tray windows and small owner popups protected.
             GetWindowRect(newFgHwnd, out RECT_NATIVE rc);
             int rw = rc.right - rc.left, rh = rc.bottom - rc.top;
-            GetWindowThreadProcessId(newFgHwnd, out uint fgPid);
             if (_nativeMenuOwnerPid != 0 && fgPid == _nativeMenuOwnerPid)
                 return rw < 480 || rh < 360;
 
-            if (_waitingNativeMenu && (now - _nativeMenuOpenedAtMs) < 900 && (rw < 60 || rh < 60))
+            if ((_waitingNativeMenu || _outsideClickWatch) && (rw < 480 || rh < 360))
                 return true;
 
             return false;
