@@ -329,6 +329,7 @@ namespace OpenPixel
             // to a background thread so cold launch and restarts feel instantaneous.
             _ = Task.Run(async () =>
             {
+                try { DesktopLayer.HideStraySmallWorkerWBoxes(); } catch { }
                 try { WindowsAppInstaller.EnsureRegisteredAsWindowsApp(); } catch { }
                 try { ShellIntegration.EnsureConverterVerb(); } catch { }
                 try { await Task.Delay(900).ConfigureAwait(false); } catch { }

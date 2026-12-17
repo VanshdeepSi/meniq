@@ -275,6 +275,7 @@ namespace OpenPixel.UI
                         _hiddenChildWorkerW = childWorkerW;
                     }
                     Win32Layered.ShowWindow(hwnd, SW_SHOW);
+                    HideStraySmallWorkerWBoxes();
                     ConfigManager.LogDiagnostic(
                         $"live-wallpaper attach (Win11 24H2+ raised): hProgman=0x{progmanHost:X} hShellView=0x{shellDefView:X} childWorkerW=0x{childWorkerW:X} noRedir={hasNoRedirection} client=({pt.x},{pt.y},{scr.Width}x{scr.Height})");
                     return true;
@@ -345,14 +346,46 @@ namespace OpenPixel.UI
                     RedrawWindow(progmanHost, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 | 0x0100);
                 }
 
-                // Also restore any hidden top-level WorkerW sibling (Win10 / Win11 23H2)
+                // Ensure stray helper WorkerW boxes (e.g., 133x38 COM/OLE WorkerW hosts in explorer/RuntimeBroker) stay hidden.
+                HideStraySmallWorkerWBoxes();
+
+                // Restore full-desktop top-level WorkerW sibling only on non-raised (Win10 / Win11 23H2) shells.
+                bool hasProgmanChildWorker = progmanHost != IntPtr.Zero && Win32Layered.FindWindowExW(progmanHost, IntPtr.Zero, "WorkerW", null) != IntPtr.Zero;
+                if (!hasProgmanChildWorker)
+                {
+                    IntPtr topWorker = Win32Layered.FindWindowExW(IntPtr.Zero, IntPtr.Zero, "WorkerW", null);
+                    while (topWorker != IntPtr.Zero)
+                    {
+                        if (!Win32Layered.IsWindowVisible(topWorker) &&
+                            Win32Layered.GetWindowRect(topWorker, out Win32Layered.RECT wr) &&
+                            (wr.right - wr.left) >= 640 && (wr.bottom - wr.top) >= 480)
+                        {
+                            Win32Layered.ShowWindow(topWorker, SW_SHOW);
+                            RedrawWindow(topWorker, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0100);
+                        }
+                        topWorker = Win32Layered.FindWindowExW(IntPtr.Zero, topWorker, "WorkerW", null);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static void HideStraySmallWorkerWBoxes()
+        {
+            try
+            {
                 IntPtr topWorker = Win32Layered.FindWindowExW(IntPtr.Zero, IntPtr.Zero, "WorkerW", null);
                 while (topWorker != IntPtr.Zero)
                 {
-                    if (!Win32Layered.IsWindowVisible(topWorker))
+                    if (Win32Layered.IsWindowVisible(topWorker) &&
+                        Win32Layered.FindWindowExW(topWorker, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero &&
+                        Win32Layered.GetWindowRect(topWorker, out Win32Layered.RECT wr))
                     {
-                        Win32Layered.ShowWindow(topWorker, SW_SHOW);
-                        RedrawWindow(topWorker, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0100);
+                        int w = wr.right - wr.left, h = wr.bottom - wr.top;
+                        if (w <= 360 && h <= 160 && Win32Layered.GetWindowTextLengthW(topWorker) == 0)
+                        {
+                            Win32Layered.ShowWindow(topWorker, 0); // SW_HIDE
+                        }
                     }
                     topWorker = Win32Layered.FindWindowExW(IntPtr.Zero, topWorker, "WorkerW", null);
                 }

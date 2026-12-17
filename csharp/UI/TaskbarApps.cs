@@ -1123,7 +1123,8 @@ namespace OpenPixel.UI
 
                         if (!Win32Layered.GetWindowRect(hwnd, out Win32Layered.RECT rc)) return true;
                         int rw = rc.right - rc.left, rh = rc.bottom - rc.top;
-                        if (rw < 24 || rh < 24 || rc.left <= -3000 || rc.top <= -3000) return true;
+                        bool isMinimized = Win32Layered.IsIconic(hwnd);
+                        if (!isMinimized && (rw < 24 || rh < 24 || rc.left <= -3000 || rc.top <= -3000)) return true;
 
                         var clsBuf = new StringBuilder(96);
                         GetClassNameW(hwnd, clsBuf, clsBuf.Capacity);
