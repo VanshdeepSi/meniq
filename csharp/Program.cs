@@ -609,6 +609,12 @@ namespace OpenPixel
                 ContextMenuStrip = trayMenu,
                 Visible = true
             };
+            FormClosing += (_, _) =>
+            {
+                try { AuxiliaryWindows.StopLiveVideoWallpaper(); } catch { }
+                try { DesktopLayer.RestoreStaticWallpaper(); } catch { }
+                try { AuxiliaryWindows.RestoreWindowsNativeTaskbar(); } catch { }
+            };
             _trayIcon.MouseClick += (_, e) =>
             {
                 if (e.Button == MouseButtons.Left)
@@ -3102,6 +3108,8 @@ namespace OpenPixel
             // external kill - the native taskbar must never stay hidden.
             AppDomain.CurrentDomain.ProcessExit += (_, _) =>
             {
+                try { AuxiliaryWindows.StopLiveVideoWallpaper(); } catch { }
+                try { DesktopLayer.RestoreStaticWallpaper(); } catch { }
                 try { AuxiliaryWindows.RestoreWindowsNativeTaskbar(); } catch { }
                 try { Services.NativeOsd.RestoreAllSystemWide(); } catch { }
             };
@@ -3573,6 +3581,7 @@ namespace OpenPixel
         private static void LogRecoveredException(Exception ex)
         {
             if (ex == null) return;
+            try { DesktopLayer.RestoreStaticWallpaper(); } catch { }
             try { AuxiliaryWindows.RestoreWindowsNativeTaskbar(); } catch { }
             try
             {

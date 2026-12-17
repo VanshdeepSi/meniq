@@ -318,8 +318,44 @@ namespace OpenPixel.UI
                 if (_hiddenChildWorkerW != IntPtr.Zero && Win32Layered.IsWindow(_hiddenChildWorkerW))
                 {
                     Win32Layered.ShowWindow(_hiddenChildWorkerW, SW_SHOW);
+                    Win32Layered.SetWindowPos(_hiddenChildWorkerW, HWND_BOTTOM, 0, 0, 0, 0, SWP_FLAGS | 0x0040);
                 }
                 _hiddenChildWorkerW = IntPtr.Zero;
+
+                // Always scan Progman and top-level WorkerW hosts so recovery works across processes
+                // (e.g. when main app or --watchdog cleans up after --wallpaper exits/is killed).
+                IntPtr progmanHost = Win32Layered.FindWindowW("Progman", null);
+                if (progmanHost != IntPtr.Zero)
+                {
+                    IntPtr child = Win32Layered.FindWindowExW(progmanHost, IntPtr.Zero, "WorkerW", null);
+                    while (child != IntPtr.Zero)
+                    {
+                        Win32Layered.SetWindowPos(child, HWND_BOTTOM, 0, 0, 0, 0, SWP_FLAGS | 0x0040);
+                        Win32Layered.ShowWindow(child, SW_SHOW);
+                        child = Win32Layered.FindWindowExW(progmanHost, child, "WorkerW", null);
+                    }
+
+                    IntPtr shellDefView = Win32Layered.FindWindowExW(progmanHost, IntPtr.Zero, "SHELLDLL_DefView", null);
+                    if (shellDefView != IntPtr.Zero)
+                    {
+                        Win32Layered.ShowWindow(shellDefView, SW_SHOW);
+                        Win32Layered.SetWindowPos(shellDefView, HWND_TOP, 0, 0, 0, 0, SWP_FLAGS | 0x0040);
+                    }
+
+                    RedrawWindow(progmanHost, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 | 0x0100);
+                }
+
+                // Also restore any hidden top-level WorkerW sibling (Win10 / Win11 23H2)
+                IntPtr topWorker = Win32Layered.FindWindowExW(IntPtr.Zero, IntPtr.Zero, "WorkerW", null);
+                while (topWorker != IntPtr.Zero)
+                {
+                    if (!Win32Layered.IsWindowVisible(topWorker))
+                    {
+                        Win32Layered.ShowWindow(topWorker, SW_SHOW);
+                        RedrawWindow(topWorker, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0100);
+                    }
+                    topWorker = Win32Layered.FindWindowExW(IntPtr.Zero, topWorker, "WorkerW", null);
+                }
             }
             catch { }
         }

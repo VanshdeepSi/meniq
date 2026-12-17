@@ -194,9 +194,9 @@ namespace OpenPixel.Core
         public bool DayClockShowDate { get; set; } = true;
         public bool DayClockShowTime { get; set; } = true;
         public bool DayClockShowDashes { get; set; } = true;
-        public bool DayClockShowNowPlaying { get; set; } = true;
-        public bool DayClockShowWeather { get; set; } = true;
-        public bool DayClockShowRecycleBin { get; set; } = true;
+        public bool DayClockShowNowPlaying { get; set; } = false;
+        public bool DayClockShowWeather { get; set; } = false;
+        public bool DayClockShowRecycleBin { get; set; } = false;
         public int DayClockLetterSpacing { get; set; } = 16;
 
         // 6. Calls & Voice

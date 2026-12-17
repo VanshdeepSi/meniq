@@ -788,8 +788,12 @@ namespace OpenPixel.UI
                 {
                     if (!proc.HasExited)
                     {
-                        proc.Kill();
-                        proc.WaitForExit(800);
+                        try { proc.CloseMainWindow(); } catch { }
+                        if (!proc.WaitForExit(350))
+                        {
+                            proc.Kill();
+                            proc.WaitForExit(800);
+                        }
                     }
                     proc.Dispose();
                 }
@@ -5819,8 +5823,8 @@ namespace OpenPixel.UI
     // ========================================================================
     public sealed class StartMenuForm : Form
     {
-        private const float StartW = 796.0f;
-        private const float StartH = 612.0f;
+        private const float StartW = 640.0f;
+        private const float StartH = 640.0f;
         private const float SearchW = 796.0f;
         private const float SearchH = 540.0f;
 
@@ -5887,6 +5891,7 @@ namespace OpenPixel.UI
         private float _mouseY = -1000.0f;
         private bool _powerMenuOpen = false;
         private bool _contextMenuOpen = false;
+        private bool _showAllAppsView = false;
         private int _iconBatchQueued = 0;
         private int _filesScanQueued = 0;
         private TaskbarContextMenuForm _ctxMenu;
@@ -5971,6 +5976,7 @@ namespace OpenPixel.UI
             _timer.Stop();
             _powerMenuOpen = false;
             _contextMenuOpen = false;
+            _showAllAppsView = false;
             _mouseX = -1000.0f;
             _mouseY = -1000.0f;
             _lastHoverHitKey = "";
@@ -6119,8 +6125,8 @@ namespace OpenPixel.UI
                             if (IsSearchMode || !string.IsNullOrEmpty(_searchQuery))
                             {
                                 ApplyFilter();
-                                if (Visible) RenderNow();
                             }
+                            if (Visible) RenderNow();
                         }));
                     }
                     catch { }
@@ -6266,10 +6272,10 @@ namespace OpenPixel.UI
             string q = _searchQuery.Trim();
             _calcResult = TryEvaluateMath(q, out string res) ? res : "";
 
-            // Populate Start mode Pinned (up to 12) + clean All Apps grid
+            // Populate Start mode Pinned (up to 18) + clean All Apps grid
             foreach (var app in _allApps)
             {
-                if (app.IsPinnedOrRunning && _startPinned.Count < 12)
+                if (app.IsPinnedOrRunning && _startPinned.Count < 18)
                     _startPinned.Add(app);
                 else if (!IsDefaultHiddenUtility(app.Name))
                     _startGridApps.Add(app);
@@ -6501,6 +6507,7 @@ namespace OpenPixel.UI
             _selectedIdx = 0;
             _powerMenuOpen = false;
             _contextMenuOpen = false;
+            _showAllAppsView = false;
             _mouseX = -1000.0f;
             _mouseY = -1000.0f;
             _lastHoverHitKey = "";
@@ -6626,33 +6633,31 @@ namespace OpenPixel.UI
                     Math.Max(16, (int)MathF.Round((logW - 8) * dpi)),
                     Math.Max(16, (int)MathF.Round((logH - 12) * dpi)));
                 uint dTint = theme.IsLight
-                    ? DwmGlassBackingForm.PackAbgr(212, 244, 246, 250)
-                    : DwmGlassBackingForm.PackAbgr(232, 12, 14, 20);
-                _dwmBacking.SyncBehindRounded(Handle, dRect, 20.0f * dpi, dTint, _state.Settings.HideFromScreenshots);
-                _renderer.FillRoundedRect(panel, 20, Color.FromArgb(theme.IsLight ? 205 : 196, theme.IsLight ? 246 : 13, theme.IsLight ? 248 : 15, theme.IsLight ? 250 : 21));
+                    ? DwmGlassBackingForm.PackAbgr(150, 244, 246, 250)
+                    : DwmGlassBackingForm.PackAbgr(118, 12, 14, 20);
+                _dwmBacking.SyncBehindRounded(Handle, dRect, 18.0f * dpi, dTint, _state.Settings.HideFromScreenshots);
+                _renderer.FillRoundedRect(panel, 18, Color.FromArgb(theme.IsLight ? 115 : 42, theme.IsLight ? 246 : 12, theme.IsLight ? 248 : 14, theme.IsLight ? 250 : 20));
             }
             else
             {
                 _dwmBacking.HideBacking();
-                _renderer.FillRoundedRect(panel, 20, theme.IsGlass ? Color.FromArgb(245, 13, 15, 20) : theme.Fill);
+                _renderer.FillRoundedRect(panel, 18, theme.IsGlass ? Color.FromArgb(245, 13, 15, 20) : theme.Fill);
             }
-            _renderer.DrawRoundedRect(panel, 20, Color.FromArgb(theme.IsLight ? 40 : 48, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
+            _renderer.DrawRoundedRect(panel, 18, Color.FromArgb(theme.IsLight ? 52 : 68, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
 
-            // Top Spotlight Search Bar
-            var searchBox = new RectangleF(24, offsetY + 18, logW - 48, 42);
-            _renderer.FillRoundedRect(searchBox, 12, _querySelectedAll && !string.IsNullOrEmpty(_searchQuery)
+            // Top Windows 11 Search Pill
+            var searchBox = new RectangleF(28, offsetY + 22, logW - 56, 38);
+            _renderer.FillRoundedRect(searchBox, 19, _querySelectedAll && !string.IsNullOrEmpty(_searchQuery)
                 ? Color.FromArgb(52, theme.Accent.R, theme.Accent.G, theme.Accent.B)
-                : Color.FromArgb(theme.IsLight ? 16 : 20, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255));
-            _renderer.DrawRoundedRect(searchBox, 12, Color.FromArgb(theme.IsLight ? 36 : 40, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
-            _renderer.DrawLucideIcon("search", searchBox.X + 20, searchBox.Y + 21, 15, fx.TextMuted);
+                : Color.FromArgb(theme.IsLight ? 18 : 26, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255));
+            _renderer.DrawRoundedRect(searchBox, 19, Color.FromArgb(theme.IsLight ? 36 : 44, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
+            _renderer.DrawLucideIcon("search", searchBox.X + 20, searchBox.Y + 19, 14.5f, fx.TextMuted);
 
             bool hasQuery = !string.IsNullOrEmpty(_searchQuery);
-            string searchPlaceholder = IsSearchMode
-                ? $"Search {_allApps.Count} apps, files, settings, or calculate (= 42 * 1.5)"
-                : $"Type to search {_allApps.Count} apps, files, or = calculate";
+            string searchPlaceholder = "Search apps, settings and files";
             _renderer.DrawTextStr(hasQuery ? _searchQuery + "|" : searchPlaceholder,
-                new RectangleF(searchBox.X + 40, searchBox.Y + 9, searchBox.Width - 140, 24),
-                11.6f, false, hasQuery ? fx.TextPrimary : fx.TextFaint);
+                new RectangleF(searchBox.X + 40, searchBox.Y + 7, searchBox.Width - 76, 24),
+                10.6f, false, hasQuery ? fx.TextPrimary : fx.TextMuted);
 
             _renderer.AddHitRegion("sm-searchbox", searchBox, () =>
             {
@@ -6663,22 +6668,17 @@ namespace OpenPixel.UI
 
             if (hasQuery)
             {
-                var clrBtn = new RectangleF(searchBox.Right - 36, searchBox.Y + 7, 28, 28);
+                var clrBtn = new RectangleF(searchBox.Right - 34, searchBox.Y + 5, 28, 28);
                 float cHov = Hover("sm-clr", _renderer.IsHovered(clrBtn, _mouseX, _mouseY));
                 if (cHov > 0.01f)
-                    _renderer.FillRoundedRect(clrBtn, 8, Color.FromArgb((int)(28 * cHov), 255, 255, 255));
+                    _renderer.FillRoundedRect(clrBtn, 14, Color.FromArgb((int)(28 * cHov), 255, 255, 255));
                 _renderer.DrawLucideIcon("x", clrBtn.X + 14, clrBtn.Y + 14, 12, fx.TextMuted);
                 _renderer.AddHitRegion("sm-clr", clrBtn, () => { _searchQuery = ""; _querySelectedAll = false; ApplyFilter(); RenderNow(); });
             }
-            else
-            {
-                _renderer.DrawTextStr(IsSearchMode ? "Esc to close" : "Win+S \u00B7 3-Tap",
-                    new RectangleF(searchBox.Right - 118, searchBox.Y + 11, 104, 20), 8.6f, false, fx.TextFaint, hAlign: StringAlignment.Far);
-            }
 
             _tileHits.Clear();
-            float contentTop = offsetY + 72.0f;
-            float footerTop = logH - 50.0f;
+            float contentTop = offsetY + 78.0f;
+            float footerTop = logH - 56.0f;
             float contentBottom = footerTop - 8.0f;
 
             if (!hasQuery && !IsSearchMode)
@@ -6690,52 +6690,39 @@ namespace OpenPixel.UI
                 RenderSpotlightContent(logW, contentTop, contentBottom, theme, fx, hasQuery);
             }
 
-            // Footer Rail: User badge + Downloads + Settings + Power Menu
-            _renderer.DrawLine(20, footerTop - 2, logW - 20, footerTop - 2, Color.FromArgb(24, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
+            // Footer Rail: User avatar + username on left; Folder, Settings, Power icons on right
+            _renderer.DrawLine(20, footerTop - 2, logW - 20, footerTop - 2, Color.FromArgb(26, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
             string userName = string.IsNullOrWhiteSpace(Environment.UserName) ? "User" : Environment.UserName;
             string userInit = userName.Substring(0, 1).ToUpperInvariant();
-            _renderer.FillCircle(38, footerTop + 20, 12, Color.FromArgb(40, theme.Accent.R, theme.Accent.G, theme.Accent.B));
-            _renderer.DrawTextStr(userInit, new RectangleF(26, footerTop + 10, 24, 20), 10.0f, true, fx.TextPrimary, hAlign: StringAlignment.Center);
-            _renderer.DrawTextStr(userName, new RectangleF(56, footerTop + 11, 160, 18), 9.8f, true, fx.TextPrimary);
+            _renderer.FillCircle(42, footerTop + 23, 13, Color.FromArgb(46, 255, 255, 255));
+            _renderer.DrawTextStr(userInit, new RectangleF(29, footerTop + 13, 26, 20), 10.0f, true, fx.TextPrimary, hAlign: StringAlignment.Center);
+            _renderer.DrawTextStr(userName, new RectangleF(62, footerTop + 14, 160, 18), 9.8f, false, fx.TextPrimary);
 
-            if (!hasQuery)
-            {
-                var modeBtn = new RectangleF(220, footerTop + 6, 118, 30);
-                float mH = Hover("sm-mode", _renderer.IsHovered(modeBtn, _mouseX, _mouseY));
-                _renderer.FillRoundedRect(modeBtn, 8, Color.FromArgb((int)(14 + 22 * mH), 255, 255, 255));
-                _renderer.DrawTextStr(IsSearchMode ? "All Apps" : "Spotlight Search", modeBtn, 9.0f, false, fx.TextMuted, hAlign: StringAlignment.Center);
-                _renderer.AddHitRegion("sm-mode", modeBtn, () =>
-                {
-                    if (IsSearchMode) ShowStart(Screen.FromPoint(Location).Bounds, 0);
-                    else ShowSearch(Screen.FromPoint(Location).Bounds);
-                });
-            }
-
-            var dlBtn = new RectangleF(logW - 200, footerTop + 6, 92, 30);
+            var dlBtn = new RectangleF(logW - 142, footerTop + 8, 34, 30);
             float dlH = Hover("sm-downloads", _renderer.IsHovered(dlBtn, _mouseX, _mouseY));
-            _renderer.FillRoundedRect(dlBtn, 8, Color.FromArgb((int)(14 + 22 * dlH), 255, 255, 255));
-            _renderer.DrawLucideIcon("folder", dlBtn.X + 16, dlBtn.Y + 15, 13, fx.TextMuted);
-            _renderer.DrawTextStr("Downloads", new RectangleF(dlBtn.X + 26, dlBtn.Y + 5, 62, 20), 8.8f, false, fx.TextMuted);
+            if (dlH > 0.01f) _renderer.FillRoundedRect(dlBtn, 8, Color.FromArgb((int)(28 * dlH), 255, 255, 255));
+            _renderer.DrawLucideIcon("folder", dlBtn.X + 17, dlBtn.Y + 15, 14.5f, fx.TextPrimary);
             _renderer.AddHitRegion("sm-downloads", dlBtn, () =>
             {
                 HideMenu();
                 try { Process.Start("explorer.exe", ConfigManager.GetWindowsDownloadsDirectory()); } catch { }
             });
 
-            var setBtn = new RectangleF(logW - 102, footerTop + 6, 34, 30);
+            var setBtn = new RectangleF(logW - 102, footerTop + 8, 34, 30);
             float setH = Hover("sm-settings", _renderer.IsHovered(setBtn, _mouseX, _mouseY));
-            _renderer.FillRoundedRect(setBtn, 8, Color.FromArgb((int)(16 + 24 * setH), 255, 255, 255));
-            _renderer.DrawLucideIcon("settings", setBtn.X + 17, setBtn.Y + 15, 14, fx.TextPrimary);
+            if (setH > 0.01f) _renderer.FillRoundedRect(setBtn, 8, Color.FromArgb((int)(28 * setH), 255, 255, 255));
+            _renderer.DrawLucideIcon("settings", setBtn.X + 17, setBtn.Y + 15, 14.5f, fx.TextPrimary);
             _renderer.AddHitRegion("sm-settings", setBtn, () =>
             {
                 HideMenu();
                 try { _onOpenSettings?.Invoke(); } catch { }
             });
 
-            var pwrBtn = new RectangleF(logW - 62, footerTop + 6, 38, 30);
+            var pwrBtn = new RectangleF(logW - 62, footerTop + 8, 34, 30);
             float pwrH = Hover("sm-power", _renderer.IsHovered(pwrBtn, _mouseX, _mouseY));
-            _renderer.FillRoundedRect(pwrBtn, 8, Color.FromArgb((int)(_powerMenuOpen ? 44 : 16 + 24 * pwrH), 255, 255, 255));
-            _renderer.DrawLucideIcon("power", pwrBtn.X + 19, pwrBtn.Y + 15, 14, fx.TextPrimary);
+            if (_powerMenuOpen || pwrH > 0.01f)
+                _renderer.FillRoundedRect(pwrBtn, 8, Color.FromArgb((int)(_powerMenuOpen ? 44 : 28 * pwrH), 255, 255, 255));
+            _renderer.DrawLucideIcon("power", pwrBtn.X + 17, pwrBtn.Y + 15, 14.5f, fx.TextPrimary);
             _renderer.AddHitRegion("sm-power", pwrBtn, () =>
             {
                 _powerMenuOpen = !_powerMenuOpen;
@@ -6775,60 +6762,113 @@ namespace OpenPixel.UI
             float y = topY;
             const int cols = 6;
             const float gap = 8.0f;
-            float tileW = (logW - 56.0f - (cols - 1) * gap) / cols;
+            float tileW = (logW - 64.0f - (cols - 1) * gap) / cols;
             const float tileH = 74.0f;
 
-            // Pinned section (borderless, up to 2 rows = 12 apps)
-            _renderer.DrawTextStr("Pinned", new RectangleF(28, y, 200, 18), 10.6f, true, fx.TextMuted);
-            _renderer.DrawTextStr("Right-click to pin  \u00B7  Start typing to search",
-                new RectangleF(logW - 310, y + 1, 282, 16), 8.6f, false, fx.TextFaint, hAlign: StringAlignment.Far);
-            y += 24.0f;
+            if (_showAllAppsView)
+            {
+                _renderer.DrawTextStr($"All apps ({_startGridApps.Count})", new RectangleF(32, y + 2, 200, 20), 10.6f, true, fx.TextPrimary);
+                var backBtn = new RectangleF(logW - 104, y, 72, 24);
+                float bHov = Hover("sm-back-pins", _renderer.IsHovered(backBtn, _mouseX, _mouseY));
+                _renderer.FillRoundedRect(backBtn, 12, Color.FromArgb((int)(22 + 24 * bHov), 255, 255, 255));
+                _renderer.DrawTextStr("< Back", backBtn, 8.8f, false, fx.TextPrimary, hAlign: StringAlignment.Center);
+                _renderer.AddHitRegion("sm-back-pins", backBtn, () => { _showAllAppsView = false; _scrollY = 0; RenderNow(); });
+                y += 30.0f;
 
-            int pinCount = Math.Min(12, _startPinned.Count);
-            int totalSelectable = pinCount + _startGridApps.Count;
-            if (totalSelectable > 0) _selectedIdx = Math.Clamp(_selectedIdx, 0, totalSelectable - 1);
+                float gridTop = y;
+                float gridH = Math.Max(70.0f, bottomY - gridTop);
+                int allRows = (_startGridApps.Count + cols - 1) / cols;
+                float contentH = allRows * (tileH + gap);
+                float maxScroll = Math.Max(0.0f, contentH - gridH);
+                _scrollY = Math.Clamp(_scrollY, 0.0f, maxScroll);
+
+                Region prevClip = _renderer.G.Clip;
+                _renderer.G.SetClip(new RectangleF(28, gridTop, logW - 52, gridH), CombineMode.Replace);
+                for (int i = 0; i < _startGridApps.Count; ++i)
+                {
+                    int col = i % cols, row = i / cols;
+                    float tx = 32 + col * (tileW + gap);
+                    float ty = gridTop + row * (tileH + gap) - _scrollY;
+                    if (ty + tileH < gridTop - 4 || ty > bottomY + 4) continue;
+                    DrawBorderlessAppTile(i, _startGridApps[i], new RectangleF(tx, ty, tileW, tileH), theme, fx);
+                }
+                _renderer.G.Clip = prevClip;
+
+                if (maxScroll > 1.0f)
+                {
+                    float barH = Math.Max(28.0f, gridH * (gridH / contentH));
+                    float barY = gridTop + (_scrollY / maxScroll) * (gridH - barH);
+                    _renderer.FillRoundedRect(new RectangleF(logW - 14, barY, 4, barH), 2, Color.FromArgb(88, 255, 255, 255));
+                }
+                return;
+            }
+
+            // Windows 11 Start view: Pinned + All apps pill button
+            _renderer.DrawTextStr("Pinned", new RectangleF(32, y + 2, 160, 20), 10.6f, true, fx.TextPrimary);
+            var allBtn = new RectangleF(logW - 108, y, 76, 24);
+            float aHov = Hover("sm-all-apps", _renderer.IsHovered(allBtn, _mouseX, _mouseY));
+            _renderer.FillRoundedRect(allBtn, 12, Color.FromArgb((int)(22 + 24 * aHov), 255, 255, 255));
+            _renderer.DrawTextStr("All apps", allBtn, 8.8f, false, fx.TextPrimary, hAlign: StringAlignment.Center);
+            _renderer.AddHitRegion("sm-all-apps", allBtn, () => { _showAllAppsView = true; _scrollY = 0; RenderNow(); });
+            y += 30.0f;
+
+            int pinCount = Math.Min(18, _startPinned.Count);
+            if (pinCount > 0) _selectedIdx = Math.Clamp(_selectedIdx, 0, pinCount - 1);
 
             for (int i = 0; i < pinCount; ++i)
             {
                 int col = i % cols, row = i / cols;
-                float tx = 28 + col * (tileW + gap);
+                float tx = 32 + col * (tileW + gap);
                 float ty = y + row * (tileH + gap);
                 DrawBorderlessAppTile(i, _startPinned[i], new RectangleF(tx, ty, tileW, tileH), theme, fx);
             }
-            int pinRows = Math.Max(1, (pinCount + cols - 1) / cols);
-            y += pinRows * (tileH + gap) + 6.0f;
 
-            _renderer.DrawLine(28, y, logW - 28, y, Color.FromArgb(24, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
-            y += 10.0f;
-
-            _renderer.DrawTextStr($"All Apps ({_startGridApps.Count})", new RectangleF(28, y, 200, 18), 10.6f, true, fx.TextMuted);
-            y += 24.0f;
-
-            float gridTop = y;
-            float gridH = Math.Max(70.0f, bottomY - gridTop);
-            int allRows = (_startGridApps.Count + cols - 1) / cols;
-            float contentH = allRows * (tileH + gap);
-            float maxScroll = Math.Max(0.0f, contentH - gridH);
-            _scrollY = Math.Clamp(_scrollY, 0.0f, maxScroll);
-
-            Region prevClip = _renderer.G.Clip;
-            _renderer.G.SetClip(new RectangleF(24, gridTop, logW - 44, gridH), CombineMode.Replace);
-            for (int i = 0; i < _startGridApps.Count; ++i)
+            // Recommended section (2 columns x 3 rows = up to 6 recent files)
+            float recHeaderY = Math.Max(y + 3 * (tileH + gap) + 6.0f, bottomY - 196.0f);
+            if (recHeaderY + 66.0f < bottomY)
             {
-                int col = i % cols, row = i / cols;
-                float tx = 28 + col * (tileW + gap);
-                float ty = gridTop + row * (tileH + gap) - _scrollY;
-                if (ty + tileH < gridTop - 4 || ty > bottomY + 4) continue;
-                DrawBorderlessAppTile(pinCount + i, _startGridApps[i], new RectangleF(tx, ty, tileW, tileH), theme, fx);
-            }
-            _renderer.G.Clip = prevClip;
+                _renderer.DrawTextStr("Recommended", new RectangleF(32, recHeaderY, 200, 20), 10.6f, true, fx.TextPrimary);
+                float recY = recHeaderY + 28.0f;
+                float recColW = (logW - 76.0f) * 0.5f;
+                const float recRowH = 46.0f;
+                int maxRec = Math.Min(6, _recentFiles.Count);
+                for (int ri = 0; ri < maxRec; ++ri)
+                {
+                    int rCol = ri % 2, rRow = ri / 2;
+                    float rx = 32 + rCol * (recColW + 12.0f);
+                    float ry = recY + rRow * (recRowH + 4.0f);
+                    if (ry + recRowH > bottomY) break;
 
-            if (maxScroll > 1.0f)
-            {
-                float barH = Math.Max(28.0f, gridH * (gridH / contentH));
-                float barY = gridTop + (_scrollY / maxScroll) * (gridH - barH);
-                _renderer.FillRoundedRect(new RectangleF(logW - 14, barY, 4, barH), 2, Color.FromArgb(88, 255, 255, 255));
+                    var rf = _recentFiles[ri];
+                    var recR = new RectangleF(rx, ry, recColW, recRowH);
+                    float rHov = Hover($"sm-rec-{ri}", _renderer.IsHovered(recR, _mouseX, _mouseY));
+                    if (rHov > 0.01f)
+                        _renderer.FillRoundedRect(recR, 10, Color.FromArgb((int)(24 * rHov), 255, 255, 255));
+
+                    _renderer.FillRoundedRect(new RectangleF(rx + 8, ry + 9, 26, 28), 6, Color.FromArgb(32, theme.Accent.R, theme.Accent.G, theme.Accent.B));
+                    _renderer.DrawLucideIcon("file", rx + 21, ry + 23, 14, theme.Accent);
+
+                    string ago = FormatRelativeTimeUtc(rf.ModifiedUtc);
+                    _renderer.DrawTextStr(rf.Name, new RectangleF(rx + 44, ry + 6, recColW - 52, 18), 9.2f, false, fx.TextPrimary);
+                    _renderer.DrawTextStr(ago, new RectangleF(rx + 44, ry + 24, recColW - 52, 14), 8.0f, false, fx.TextMuted);
+
+                    string fPath = rf.FullPath;
+                    _renderer.AddHitRegion($"sm-rec-{ri}", recR, () =>
+                    {
+                        HideMenu();
+                        try { Process.Start(new ProcessStartInfo(fPath) { UseShellExecute = true }); } catch { }
+                    });
+                }
             }
+        }
+
+        private static string FormatRelativeTimeUtc(DateTime utc)
+        {
+            TimeSpan diff = DateTime.UtcNow - utc;
+            if (diff.TotalMinutes < 2) return "Just now";
+            if (diff.TotalMinutes < 60) return $"{(int)diff.TotalMinutes} min ago";
+            if (diff.TotalHours < 24) return $"{(int)diff.TotalHours} h ago";
+            return $"{(int)diff.TotalDays} d ago";
         }
 
         private void DrawBorderlessAppTile(int globalIdx, StartAppEntry entry, RectangleF tile, ThemeSpec theme, ThemeSpec fx)
@@ -7183,23 +7223,21 @@ namespace OpenPixel.UI
                 return;
             }
 
-            int pinCount = Math.Min(12, _startPinned.Count);
-            if (_selectedIdx < pinCount)
+            if (_showAllAppsView)
             {
-                _scrollY = 0.0f;
+                const int cols = 6;
+                const float tileH = 74.0f, gap = 8.0f;
+                float gridTop = 80.0f + 30.0f;
+                float gridH = Math.Max(70.0f, bottomY - gridTop);
+                int row = Math.Max(0, _selectedIdx) / cols;
+                float rTop = row * (tileH + gap);
+                float rBot = rTop + tileH;
+                if (rTop < _scrollY) _scrollY = rTop;
+                else if (rBot > _scrollY + gridH) _scrollY = rBot - gridH;
                 return;
             }
-            int idxInAll = _selectedIdx - pinCount;
-            const int cols = 6;
-            const float tileH = 74.0f, gap = 8.0f;
-            int pinRows = Math.Max(1, (pinCount + cols - 1) / cols);
-            float gridTop = 72.0f + 24.0f + pinRows * (tileH + gap) + 16.0f + 24.0f;
-            float gridH = Math.Max(70.0f, bottomY - gridTop);
-            int row = idxInAll / cols;
-            float rTop = row * (tileH + gap);
-            float rBot = rTop + tileH;
-            if (rTop < _scrollY) _scrollY = rTop;
-            else if (rBot > _scrollY + gridH) _scrollY = rBot - gridH;
+
+            _scrollY = 0.0f;
         }
 
         protected override bool IsInputKey(Keys keyData)
@@ -7270,7 +7308,9 @@ namespace OpenPixel.UI
                 return;
             }
             bool spotlightActive = IsSearchMode || !string.IsNullOrEmpty(_searchQuery);
-            int totalNavCount = spotlightActive ? _searchResults.Count : (Math.Min(12, _startPinned.Count) + _startGridApps.Count);
+            int totalNavCount = spotlightActive
+                ? _searchResults.Count
+                : (_showAllAppsView ? _startGridApps.Count : Math.Min(18, _startPinned.Count));
             if ((e.KeyCode == Keys.Left || e.KeyCode == Keys.Right || e.KeyCode == Keys.Up || e.KeyCode == Keys.Down) && totalNavCount > 0)
             {
                 int delta = spotlightActive
@@ -7299,9 +7339,8 @@ namespace OpenPixel.UI
                 }
                 else if (!spotlightActive && totalNavCount > 0)
                 {
-                    int pinCount = Math.Min(12, _startPinned.Count);
                     int idx = Math.Clamp(_selectedIdx, 0, totalNavCount - 1);
-                    var entry = idx < pinCount ? _startPinned[idx] : _startGridApps[idx - pinCount];
+                    var entry = _showAllAppsView ? _startGridApps[idx] : _startPinned[idx];
                     LaunchEntry(entry);
                     HideMenu();
                 }
