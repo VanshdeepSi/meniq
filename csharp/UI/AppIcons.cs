@@ -483,6 +483,33 @@ namespace OpenPixel.UI
             return null;
         }
 
+        public static Bitmap ForAppsFolderId(string appsFolderId, string fallbackPath = "")
+        {
+            if (string.IsNullOrWhiteSpace(appsFolderId))
+                return string.IsNullOrWhiteSpace(fallbackPath) ? null : ForShortcut(fallbackPath);
+
+            string id = appsFolderId.Trim();
+            string cacheKey = "appsf:" + id.ToLowerInvariant();
+            lock (Sync)
+            {
+                if (TryGetCachedLocked(cacheKey, out Bitmap cached)) return cached;
+            }
+
+            Bitmap bmp = ExtractViaShellImageFactory("shell:AppsFolder\\" + id, iconOnly: false);
+            if (bmp == null && id.Contains('!'))
+                bmp = TryExtractAppxLogoFromAumid(id);
+            if (bmp == null && File.Exists(id))
+                bmp = ExtractFromShell(id);
+            if (bmp == null && !string.IsNullOrWhiteSpace(fallbackPath))
+                bmp = ExtractFromShell(fallbackPath);
+
+            lock (Sync)
+            {
+                PutCacheLocked(cacheKey, bmp);
+            }
+            return bmp;
+        }
+
         public static Bitmap ForAumid(string aumid, string exePath = "")
         {
             if (string.IsNullOrWhiteSpace(aumid)) return null;
@@ -849,6 +876,14 @@ namespace OpenPixel.UI
                     string target = (string)sc.TargetPath;
                     if (!string.IsNullOrWhiteSpace(target) && File.Exists(target))
                         return target;
+                    string iconLoc = (string)sc.IconLocation;
+                    if (!string.IsNullOrWhiteSpace(iconLoc))
+                    {
+                        int comma = iconLoc.LastIndexOf(',');
+                        string iconFile = comma > 0 ? iconLoc.Substring(0, comma).Trim() : iconLoc.Trim();
+                        if (!string.IsNullOrWhiteSpace(iconFile) && File.Exists(iconFile))
+                            return iconFile;
+                    }
                 }
                 finally
                 {

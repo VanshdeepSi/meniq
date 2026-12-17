@@ -260,6 +260,7 @@ namespace OpenPixel.Core
         public bool UseMeniqStartMenu { get; set; } = true;
         public int TaskbarInlineTrayLimit { get; set; } = 0; // 0 = None (all in ^ drawer), -1 = Pinned only, 3 = Up to 3
         public List<string> PinnedTrayAppNames { get; set; } = new();
+        public List<string> PinnedStartAppNames { get; set; } = new();
         public bool TaskbarDockMagnification { get; set; } = true;
         public bool TaskbarLiveHoverPreviews { get; set; } = true;
         public bool TaskbarWinNumberHotkeys { get; set; } = true;

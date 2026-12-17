@@ -5824,16 +5824,19 @@ namespace OpenPixel.UI
     public sealed class StartMenuForm : Form
     {
         private const float StartW = 640.0f;
-        private const float StartH = 640.0f;
-        private const float SearchW = 796.0f;
-        private const float SearchH = 540.0f;
+        private const float StartH = 665.0f;
+        private const float SearchW = 780.0f;
+        private const float SearchH = 560.0f;
+        private const string WindowsSettingsAppsFolderId = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
 
-        private enum SearchResultKind { App, File, Command, Web }
+        private enum SearchResultKind { App, Settings, File, Command, Web }
 
         private sealed class StartAppEntry
         {
             public string Name = "";
             public string LaunchPath = "";
+            public string AppsFolderId = "";
+            public bool IsStoreApp;
             public TaskbarApp RunningApp;
             public bool IsPinnedOrRunning;
             public Color Accent = Color.FromArgb(255, 10, 132, 255);
@@ -5842,6 +5845,7 @@ namespace OpenPixel.UI
         private sealed class SearchResultItem
         {
             public SearchResultKind Kind;
+            public string Section = "";
             public string Title = "";
             public string Subtitle = "";
             public string Category = "";
@@ -5849,6 +5853,7 @@ namespace OpenPixel.UI
             public StartAppEntry App;
             public string FilePath = "";
             public string WebUrl = "";
+            public string SettingsUri = "";
             public Action CustomRun;
             public Color Accent = Color.FromArgb(255, 10, 132, 255);
             public int Score;
@@ -5858,7 +5863,8 @@ namespace OpenPixel.UI
         private static List<StartAppEntry> _cachedInstalledApps;
         private static long _appsCacheTicks;
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Bitmap> _shortcutIconCache = new(StringComparer.OrdinalIgnoreCase);
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _shortcutIconQueued = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _shortcutIconEnqueued = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly System.Collections.Concurrent.ConcurrentQueue<(string CacheKey, string AppsFolderId, string Path)> _iconWorkQueue = new();
 
         private readonly GlobalAppState _state;
         private readonly Action _onOpenSettings;
@@ -6033,13 +6039,30 @@ namespace OpenPixel.UI
 
             if (needRefresh)
             {
-                _ = System.Threading.Tasks.Task.Run(() =>
+                RunOnStaThread(() =>
                 {
                     var scanned = ScanStartMenuShortcuts();
                     lock (_appsCacheLock)
                     {
                         _cachedInstalledApps = scanned;
                         _appsCacheTicks = Environment.TickCount64;
+                    }
+                    // Pre-warm top icons on the STA thread before notifying UI so Start/Search opens crisp
+                    for (int i = 0; i < Math.Min(24, scanned.Count); ++i)
+                    {
+                        var e = scanned[i];
+                        string ik = GetEntryIconKey(e);
+                        if (!string.IsNullOrEmpty(ik) && !_shortcutIconCache.ContainsKey(ik))
+                        {
+                            try
+                            {
+                                Bitmap bmp = !string.IsNullOrEmpty(e.AppsFolderId)
+                                    ? AppIcons.ForAppsFolderId(e.AppsFolderId, e.LaunchPath)
+                                    : AppIcons.ForPinnedShortcut(e.LaunchPath, IntPtr.Zero);
+                                if (bmp != null) _shortcutIconCache[ik] = bmp;
+                            }
+                            catch { }
+                        }
                     }
                     if (!IsDisposed && IsHandleCreated)
                     {
@@ -6055,13 +6078,28 @@ namespace OpenPixel.UI
                                 {
                                     if (curSeen.Add(entry.Name)) { _allApps.Add(entry); added = true; }
                                 }
-                                if (added) { ApplyFilter(); if (Visible) RenderNow(); }
+                                if (added) ApplyFilter();
+                                if (Visible) RenderNow();
                             }));
                         }
                         catch { }
                     }
-                });
+                }, "meniq-start-scan");
             }
+        }
+
+        private static void RunOnStaThread(Action work, string threadName)
+        {
+            var th = new System.Threading.Thread(() =>
+            {
+                try { work?.Invoke(); } catch { }
+            })
+            {
+                IsBackground = true,
+                Name = threadName
+            };
+            try { th.SetApartmentState(System.Threading.ApartmentState.STA); } catch { }
+            th.Start();
         }
 
         private void RefreshRecentFilesAsync()
@@ -6168,52 +6206,76 @@ namespace OpenPixel.UI
             return false;
         }
 
-        private void QueueShortcutIconBatch(string path)
+        private static string GetEntryIconKey(StartAppEntry entry)
         {
-            if (string.IsNullOrWhiteSpace(path)) return;
-            if (_shortcutIconCache.ContainsKey(path)) return;
-            if (!_shortcutIconQueued.TryAdd(path, 1)) return;
+            if (entry == null) return "";
+            if (!string.IsNullOrWhiteSpace(entry.AppsFolderId)) return "appsf:" + entry.AppsFolderId;
+            if (!string.IsNullOrWhiteSpace(entry.LaunchPath)) return "path:" + entry.LaunchPath;
+            return "";
+        }
+
+        private void EnqueueIconLoad(string cacheKey, string appsFolderId, string path)
+        {
+            if (string.IsNullOrWhiteSpace(cacheKey)) return;
+            if (_shortcutIconCache.ContainsKey(cacheKey)) return;
+            if (!_shortcutIconEnqueued.TryAdd(cacheKey, 1)) return;
+            _iconWorkQueue.Enqueue((cacheKey, appsFolderId ?? "", path ?? ""));
+            TriggerStaIconWorker();
+        }
+
+        private void TriggerStaIconWorker()
+        {
             if (System.Threading.Interlocked.Exchange(ref _iconBatchQueued, 1) == 1) return;
 
-            _ = System.Threading.Tasks.Task.Run(() =>
+            RunOnStaThread(() =>
             {
                 try
                 {
                     int loaded = 0;
-                    foreach (string key in _shortcutIconQueued.Keys)
+                    while (true)
                     {
-                        if (_shortcutIconQueued.TryRemove(key, out _) && !_shortcutIconCache.ContainsKey(key))
+                        while (_iconWorkQueue.TryDequeue(out var job))
                         {
+                            _shortcutIconEnqueued.TryRemove(job.CacheKey, out _);
+                            if (_shortcutIconCache.ContainsKey(job.CacheKey)) continue;
                             try
                             {
-                                Bitmap bmp = AppIcons.ForPinnedShortcut(key, IntPtr.Zero);
-                                _shortcutIconCache[key] = bmp;
-                                if (bmp != null) loaded++;
+                                Bitmap bmp = !string.IsNullOrEmpty(job.AppsFolderId)
+                                    ? AppIcons.ForAppsFolderId(job.AppsFolderId, job.Path)
+                                    : AppIcons.ForPinnedShortcut(job.Path, IntPtr.Zero);
+                                _shortcutIconCache[job.CacheKey] = bmp;
+                                if (bmp != null)
+                                {
+                                    loaded++;
+                                    if (loaded % 8 == 0 && !IsDisposed && IsHandleCreated)
+                                    {
+                                        try { BeginInvoke(new Action(() => { if (!IsDisposed && Visible) RenderNow(); })); } catch { }
+                                    }
+                                }
                             }
-                            catch { _shortcutIconCache[key] = null; }
+                            catch { _shortcutIconCache[job.CacheKey] = null; }
                         }
+
+                        System.Threading.Interlocked.Exchange(ref _iconBatchQueued, 0);
+                        if (_iconWorkQueue.IsEmpty || System.Threading.Interlocked.Exchange(ref _iconBatchQueued, 1) == 1)
+                            break;
                     }
                     if (loaded > 0 && !IsDisposed && IsHandleCreated)
                     {
                         try { BeginInvoke(new Action(() => { if (!IsDisposed && Visible) RenderNow(); })); } catch { }
                     }
                 }
-                finally
+                catch
                 {
                     System.Threading.Interlocked.Exchange(ref _iconBatchQueued, 0);
                 }
-            });
+            }, "meniq-icon-sta");
         }
 
         private static List<StartAppEntry> ScanStartMenuShortcuts()
         {
             var installed = new List<StartAppEntry>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            string[] roots =
-            {
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Programs"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs")
-            };
             Color[] palette =
             {
                 Color.FromArgb(255, 10, 132, 255), Color.FromArgb(255, 48, 209, 88),
@@ -6221,6 +6283,67 @@ namespace OpenPixel.UI
                 Color.FromArgb(255, 255, 69, 58),  Color.FromArgb(255, 100, 210, 255)
             };
 
+            // 1. Enumerate shell:AppsFolder on STA thread to capture all Store/UWP/PWA + Win32 apps
+            try
+            {
+                Type shellType = Type.GetTypeFromProgID("Shell.Application");
+                if (shellType != null)
+                {
+                    dynamic shell = Activator.CreateInstance(shellType);
+                    dynamic folder = null;
+                    dynamic items = null;
+                    try
+                    {
+                        folder = shell.NameSpace("shell:AppsFolder");
+                        if (folder != null)
+                        {
+                            items = folder.Items();
+                            foreach (dynamic item in items)
+                            {
+                                try
+                                {
+                                    string name = (string)item.Name;
+                                    string appId = (string)item.Path;
+                                    if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(appId)) continue;
+                                    if (appId.StartsWith("Microsoft.AutoGenerated.", StringComparison.OrdinalIgnoreCase)) continue;
+                                    if (IsClutterShortcut(name)) continue;
+                                    if (!seen.Add(name)) continue;
+
+                                    bool isFile = appId.Contains('\\') && File.Exists(appId);
+                                    installed.Add(new StartAppEntry
+                                    {
+                                        Name = name,
+                                        LaunchPath = isFile ? appId : "",
+                                        AppsFolderId = appId,
+                                        IsStoreApp = appId.Contains('!'),
+                                        IsPinnedOrRunning = false,
+                                        Accent = palette[Math.Abs(name.GetHashCode()) % palette.Length]
+                                    });
+                                }
+                                catch { }
+                                finally
+                                {
+                                    try { if (item != null) Marshal.ReleaseComObject(item); } catch { }
+                                }
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        if (items != null) try { Marshal.ReleaseComObject(items); } catch { }
+                        if (folder != null) try { Marshal.ReleaseComObject(folder); } catch { }
+                        if (shell != null) try { Marshal.ReleaseComObject(shell); } catch { }
+                    }
+                }
+            }
+            catch { }
+
+            // 2. Supplement with Start Menu *.lnk shortcuts for any remaining desktop entries
+            string[] roots =
+            {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Programs"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs")
+            };
             foreach (string root in roots)
             {
                 if (!Directory.Exists(root)) continue;
@@ -6263,6 +6386,64 @@ namespace OpenPixel.UI
             };
         }
 
+        private static readonly (string Title, string Uri)[] WindowsSettingsCatalog =
+        {
+            ("Printers & scanners", "ms-settings:printers"),
+            ("Primary mouse button", "ms-settings:mousetouchpad"),
+            ("Mouse settings", "ms-settings:mousetouchpad"),
+            ("Touchpad settings", "ms-settings:devices-touchpad"),
+            ("Task privacy settings", "ms-settings:privacy-tasks"),
+            ("Calls privacy settings", "ms-settings:privacy-phonecalls"),
+            ("Email privacy settings", "ms-settings:privacy-email"),
+            ("Privacy & security", "ms-settings:privacy"),
+            ("Bluetooth & devices", "ms-settings:bluetooth"),
+            ("Wi-Fi settings", "ms-settings:network-wifi"),
+            ("Network & internet", "ms-settings:network-status"),
+            ("Sound settings", "ms-settings:sound"),
+            ("Display settings", "ms-settings:display"),
+            ("Personalization", "ms-settings:personalization"),
+            ("Background settings", "ms-settings:personalization-background"),
+            ("Taskbar settings", "ms-settings:taskbar"),
+            ("Apps & features", "ms-settings:appsfeatures"),
+            ("Installed apps", "ms-settings:appsfeatures"),
+            ("Default apps", "ms-settings:defaultapps"),
+            ("Startup apps", "ms-settings:startupapps"),
+            ("Accounts", "ms-settings:yourinfo"),
+            ("Time & language", "ms-settings:dateandtime"),
+            ("Battery & power", "ms-settings:powersleep"),
+            ("Storage settings", "ms-settings:storagesense"),
+            ("Windows Update", "ms-settings:windowsupdate"),
+            ("Notifications", "ms-settings:notifications")
+        };
+
+        private bool IsEntryPinnedToStart(StartAppEntry entry)
+        {
+            if (entry == null) return false;
+            var pins = _state?.Settings?.PinnedStartAppNames;
+            if (pins != null && pins.Count > 0)
+                return pins.Exists(p => string.Equals(p, entry.Name, StringComparison.OrdinalIgnoreCase));
+            return entry.IsPinnedOrRunning;
+        }
+
+        private void TogglePinToStart(StartAppEntry entry)
+        {
+            if (entry == null || _state?.Settings == null) return;
+            var pins = _state.Settings.PinnedStartAppNames ??= new List<string>();
+            if (pins.Count == 0)
+            {
+                foreach (var p in _startPinned)
+                {
+                    if (!pins.Exists(x => string.Equals(x, p.Name, StringComparison.OrdinalIgnoreCase)))
+                        pins.Add(p.Name);
+                }
+            }
+            int existing = pins.FindIndex(x => string.Equals(x, entry.Name, StringComparison.OrdinalIgnoreCase));
+            if (existing >= 0) pins.RemoveAt(existing);
+            else pins.Insert(0, entry.Name);
+            _ = System.Threading.Tasks.Task.Run(() => { try { ConfigManager.SaveAtomic(_state); } catch { } });
+            ApplyFilter();
+        }
+
         private void ApplyFilter()
         {
             _startPinned.Clear();
@@ -6272,80 +6453,151 @@ namespace OpenPixel.UI
             string q = _searchQuery.Trim();
             _calcResult = TryEvaluateMath(q, out string res) ? res : "";
 
-            // Populate Start mode Pinned (up to 18) + clean All Apps grid
+            // Populate Start mode Pinned (up to 18) + clean All Apps list
+            var customPins = _state?.Settings?.PinnedStartAppNames;
+            bool hasCustomPins = customPins != null && customPins.Count > 0;
+            if (hasCustomPins)
+            {
+                foreach (string pinName in customPins)
+                {
+                    var match = _allApps.Find(a => string.Equals(a.Name, pinName, StringComparison.OrdinalIgnoreCase));
+                    if (match != null && _startPinned.Count < 18 && !_startPinned.Contains(match))
+                        _startPinned.Add(match);
+                }
+            }
+
             foreach (var app in _allApps)
             {
-                if (app.IsPinnedOrRunning && _startPinned.Count < 18)
+                if (!hasCustomPins && app.IsPinnedOrRunning && _startPinned.Count < 18 && !_startPinned.Contains(app))
                     _startPinned.Add(app);
-                else if (!IsDefaultHiddenUtility(app.Name))
+                if (!IsDefaultHiddenUtility(app.Name))
                     _startGridApps.Add(app);
             }
-            if (_startPinned.Count < 6)
+            if (!hasCustomPins && _startPinned.Count < 12)
             {
-                for (int i = 0; i < _startGridApps.Count && _startPinned.Count < 6; ++i)
-                    _startPinned.Add(_startGridApps[i]);
+                string[] preferredDefaults = { "Microsoft Store", "Prime Video", "Settings", "Antigravity IDE", "Prism Launcher", "Calculator", "Notepad", "Terminal", "Photos", "Spotify", "Discord" };
+                foreach (string defName in preferredDefaults)
+                {
+                    if (_startPinned.Count >= 18) break;
+                    var m = _allApps.Find(a => string.Equals(a.Name, defName, StringComparison.OrdinalIgnoreCase));
+                    if (m != null && !_startPinned.Contains(m)) _startPinned.Add(m);
+                }
+                for (int i = 0; i < _startGridApps.Count && _startPinned.Count < 12; ++i)
+                {
+                    if (!_startPinned.Contains(_startGridApps[i])) _startPinned.Add(_startGridApps[i]);
+                }
             }
 
             bool spotlightActive = IsSearchMode || !string.IsNullOrEmpty(q);
             if (spotlightActive)
             {
-                var scored = new List<SearchResultItem>();
                 if (string.IsNullOrEmpty(q))
                 {
-                    // Empty Search home: top apps + recent downloads
                     for (int i = 0; i < Math.Min(6, _allApps.Count); ++i)
                     {
                         var app = _allApps[i];
-                        scored.Add(new SearchResultItem
+                        _searchResults.Add(new SearchResultItem
                         {
                             Kind = SearchResultKind.App,
+                            Section = i == 0 ? "Best match" : "Apps",
                             Title = app.Name,
-                            Subtitle = app.RunningApp?.Running == true ? "Running App" : "Pinned App",
+                            Subtitle = "App",
                             Category = "App",
                             App = app,
                             Accent = app.Accent
                         });
                     }
-                    for (int i = 0; i < Math.Min(6, _recentFiles.Count); ++i)
+                    for (int i = 0; i < Math.Min(5, _recentFiles.Count); ++i)
                     {
                         var rf = _recentFiles[i];
-                        scored.Add(new SearchResultItem
+                        _searchResults.Add(new SearchResultItem
                         {
                             Kind = SearchResultKind.File,
+                            Section = "Files",
                             Title = rf.Name,
-                            Subtitle = Path.GetDirectoryName(rf.FullPath) ?? rf.FullPath,
-                            Category = "Recent File",
+                            Subtitle = FormatRelativeTimeUtc(rf.ModifiedUtc),
+                            Category = "File",
                             IconName = "file",
                             FilePath = rf.FullPath
                         });
                     }
-                    _searchResults.AddRange(scored);
                 }
                 else
                 {
+                    var appHits = new List<SearchResultItem>();
+                    var settingHits = new List<SearchResultItem>();
+                    var fileHits = new List<SearchResultItem>();
+                    var cmdHits = new List<SearchResultItem>();
+
                     foreach (var app in _allApps)
                     {
                         int s = FuzzyScore(app.Name, q);
                         if (s > 0)
                         {
-                            scored.Add(new SearchResultItem
+                            appHits.Add(new SearchResultItem
                             {
                                 Kind = SearchResultKind.App,
                                 Title = app.Name,
-                                Subtitle = !string.IsNullOrWhiteSpace(app.LaunchPath) ? Path.GetFileName(app.LaunchPath) : (app.RunningApp?.Running == true ? "Running Window" : "Installed App"),
+                                Subtitle = "App",
                                 Category = "App",
                                 App = app,
                                 Accent = app.Accent,
-                                Score = s + (app.IsPinnedOrRunning ? 16 : 0)
+                                Score = s + (app.IsPinnedOrRunning ? 14 : 0) + (app.IsStoreApp ? 4 : 0)
                             });
                         }
                     }
+                    appHits.Sort((a, b) => b.Score != a.Score ? b.Score.CompareTo(a.Score) : StringComparer.OrdinalIgnoreCase.Compare(a.Title, b.Title));
+
+                    foreach (var ws in WindowsSettingsCatalog)
+                    {
+                        int s = FuzzyScore(ws.Title, q);
+                        if (s > 0)
+                        {
+                            string uri = ws.Uri;
+                            settingHits.Add(new SearchResultItem
+                            {
+                                Kind = SearchResultKind.Settings,
+                                Title = ws.Title,
+                                Subtitle = "System settings",
+                                Category = "Settings",
+                                IconName = "settings",
+                                SettingsUri = uri,
+                                CustomRun = () =>
+                                {
+                                    HideMenu();
+                                    try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); } catch { }
+                                },
+                                Score = s
+                            });
+                        }
+                    }
+                    foreach (var cmd in BuildQuickCommands())
+                    {
+                        int s = FuzzyScore(cmd.Title, q);
+                        if (s > 0)
+                        {
+                            bool isSettingCmd = cmd.Title.Contains("Settings", StringComparison.OrdinalIgnoreCase) || cmd.Title.Contains("Studio", StringComparison.OrdinalIgnoreCase);
+                            var targetList = isSettingCmd ? settingHits : cmdHits;
+                            targetList.Add(new SearchResultItem
+                            {
+                                Kind = isSettingCmd ? SearchResultKind.Settings : SearchResultKind.Command,
+                                Title = cmd.Title,
+                                Subtitle = isSettingCmd ? "meniq settings" : cmd.Subtitle,
+                                Category = isSettingCmd ? "Settings" : "Command",
+                                IconName = cmd.Icon,
+                                CustomRun = cmd.Act,
+                                Score = s - 2
+                            });
+                        }
+                    }
+                    settingHits.Sort((a, b) => b.Score != a.Score ? b.Score.CompareTo(a.Score) : StringComparer.OrdinalIgnoreCase.Compare(a.Title, b.Title));
+
                     foreach (var rf in _recentFiles)
                     {
                         int s = FuzzyScore(rf.Name, q);
                         if (s > 0)
                         {
-                            scored.Add(new SearchResultItem
+                            fileHits.Add(new SearchResultItem
                             {
                                 Kind = SearchResultKind.File,
                                 Title = rf.Name,
@@ -6357,40 +6609,68 @@ namespace OpenPixel.UI
                             });
                         }
                     }
-                    foreach (var cmd in BuildQuickCommands())
+                    fileHits.Sort((a, b) => b.Score != a.Score ? b.Score.CompareTo(a.Score) : StringComparer.OrdinalIgnoreCase.Compare(a.Title, b.Title));
+
+                    // Pick single highest-scoring match across all categories for "Best match"
+                    SearchResultItem best = null;
+                    foreach (var candidate in new[] { appHits.Count > 0 ? appHits[0] : null, settingHits.Count > 0 ? settingHits[0] : null, fileHits.Count > 0 ? fileHits[0] : null, cmdHits.Count > 0 ? cmdHits[0] : null })
                     {
-                        int s = FuzzyScore(cmd.Title, q);
-                        if (s > 0)
-                        {
-                            scored.Add(new SearchResultItem
-                            {
-                                Kind = SearchResultKind.Command,
-                                Title = cmd.Title,
-                                Subtitle = cmd.Subtitle,
-                                Category = "Command",
-                                IconName = cmd.Icon,
-                                CustomRun = cmd.Act,
-                                Score = s - 2
-                            });
-                        }
+                        if (candidate != null && (best == null || candidate.Score > best.Score))
+                            best = candidate;
                     }
-                    scored.Sort((a, b) =>
+                    if (best != null)
                     {
-                        int c = b.Score.CompareTo(a.Score);
-                        return c != 0 ? c : StringComparer.OrdinalIgnoreCase.Compare(a.Title, b.Title);
-                    });
-                    if (scored.Count > 30) scored.RemoveRange(30, scored.Count - 30);
-                    scored.Add(new SearchResultItem
+                        appHits.Remove(best);
+                        settingHits.Remove(best);
+                        fileHits.Remove(best);
+                        cmdHits.Remove(best);
+                        best.Section = "Best match";
+                        _searchResults.Add(best);
+                    }
+
+                    for (int i = 0; i < Math.Min(4, appHits.Count); ++i)
+                    {
+                        appHits[i].Section = "Apps";
+                        _searchResults.Add(appHits[i]);
+                    }
+                    for (int i = 0; i < Math.Min(5, settingHits.Count); ++i)
+                    {
+                        settingHits[i].Section = "Settings";
+                        _searchResults.Add(settingHits[i]);
+                    }
+                    for (int i = 0; i < Math.Min(4, fileHits.Count); ++i)
+                    {
+                        fileHits[i].Section = "Documents";
+                        _searchResults.Add(fileHits[i]);
+                    }
+                    for (int i = 0; i < Math.Min(2, cmdHits.Count); ++i)
+                    {
+                        cmdHits[i].Section = "Commands";
+                        _searchResults.Add(cmdHits[i]);
+                    }
+
+                    _searchResults.Add(new SearchResultItem
                     {
                         Kind = SearchResultKind.Web,
-                        Title = $"Search Google for \"{q}\"",
-                        Subtitle = "Open default browser search",
-                        Category = "Web",
+                        Section = "Search",
+                        Title = $"Search the web for \"{q}\"",
+                        Subtitle = "Web search",
+                        Category = "Search",
                         IconName = "globe",
                         WebUrl = "https://www.google.com/search?q=" + Uri.EscapeDataString(q),
                         Score = 1
                     });
-                    _searchResults.AddRange(scored);
+                    _searchResults.Add(new SearchResultItem
+                    {
+                        Kind = SearchResultKind.Web,
+                        Section = "Search",
+                        Title = $"Search files for \"{q}\"",
+                        Subtitle = "File Explorer search",
+                        Category = "Search",
+                        IconName = "folder",
+                        WebUrl = "search-ms:displayname=Search%20Results&crumb=System.Generic.String%3A" + Uri.EscapeDataString(q),
+                        Score = 0
+                    });
                 }
             }
 
@@ -6587,13 +6867,65 @@ namespace OpenPixel.UI
         private Bitmap ResolveEntryIcon(StartAppEntry entry)
         {
             if (entry == null) return null;
-            if (entry.RunningApp != null) return AppIcons.ForTaskbarApp(entry.RunningApp);
-            if (!string.IsNullOrWhiteSpace(entry.LaunchPath))
+            if (entry.RunningApp != null)
             {
-                if (_shortcutIconCache.TryGetValue(entry.LaunchPath, out var bmp)) return bmp;
-                QueueShortcutIconBatch(entry.LaunchPath);
+                Bitmap live = AppIcons.ForTaskbarApp(entry.RunningApp);
+                if (live != null) return live;
+            }
+            string ik = GetEntryIconKey(entry);
+            if (!string.IsNullOrEmpty(ik))
+            {
+                if (_shortcutIconCache.TryGetValue(ik, out var bmp) && bmp != null) return bmp;
+                if (!_shortcutIconCache.ContainsKey(ik))
+                    EnqueueIconLoad(ik, entry.AppsFolderId, entry.LaunchPath);
             }
             return null;
+        }
+
+        private Bitmap ResolveFileIcon(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath)) return null;
+            string ik = "file:" + filePath;
+            if (_shortcutIconCache.TryGetValue(ik, out var bmp) && bmp != null) return bmp;
+            if (!_shortcutIconCache.ContainsKey(ik))
+                EnqueueIconLoad(ik, "", filePath);
+            return null;
+        }
+
+        private Bitmap ResolveSettingsIcon()
+        {
+            string ik = "appsf:" + WindowsSettingsAppsFolderId;
+            if (_shortcutIconCache.TryGetValue(ik, out var bmp) && bmp != null) return bmp;
+            if (!_shortcutIconCache.ContainsKey(ik))
+                EnqueueIconLoad(ik, WindowsSettingsAppsFolderId, "");
+            return null;
+        }
+
+        private void DrawSearchItemIcon(SearchResultItem item, RectangleF box, float lucideSize, ThemeSpec theme)
+        {
+            if (item == null) return;
+            Bitmap icon = null;
+            if (item.App != null) icon = ResolveEntryIcon(item.App);
+            else if (item.Kind == SearchResultKind.Settings) icon = ResolveSettingsIcon();
+            else if (item.Kind == SearchResultKind.File && !string.IsNullOrWhiteSpace(item.FilePath)) icon = ResolveFileIcon(item.FilePath);
+
+            if (icon != null)
+            {
+                _renderer.G.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                _renderer.G.DrawImage(icon, box);
+                return;
+            }
+
+            string glyph = item.Kind switch
+            {
+                SearchResultKind.Settings => "settings",
+                SearchResultKind.File => "file",
+                SearchResultKind.Web => string.IsNullOrEmpty(item.IconName) ? "globe" : item.IconName,
+                SearchResultKind.Command => string.IsNullOrEmpty(item.IconName) ? "terminal" : item.IconName,
+                _ => "app-window"
+            };
+            Color col = item.Kind == SearchResultKind.App ? Color.FromArgb(205, 220, 232, 248) : Color.FromArgb(225, 232, 236, 244);
+            _renderer.DrawLucideIcon(glyph, box.X + box.Width * 0.5f, box.Y + box.Height * 0.5f, lucideSize, col);
         }
 
         public void RenderNow()
@@ -6633,17 +6965,17 @@ namespace OpenPixel.UI
                     Math.Max(16, (int)MathF.Round((logW - 8) * dpi)),
                     Math.Max(16, (int)MathF.Round((logH - 12) * dpi)));
                 uint dTint = theme.IsLight
-                    ? DwmGlassBackingForm.PackAbgr(150, 244, 246, 250)
-                    : DwmGlassBackingForm.PackAbgr(118, 12, 14, 20);
-                _dwmBacking.SyncBehindRounded(Handle, dRect, 18.0f * dpi, dTint, _state.Settings.HideFromScreenshots);
-                _renderer.FillRoundedRect(panel, 18, Color.FromArgb(theme.IsLight ? 115 : 42, theme.IsLight ? 246 : 12, theme.IsLight ? 248 : 14, theme.IsLight ? 250 : 20));
+                    ? DwmGlassBackingForm.PackAbgr(175, 244, 246, 250)
+                    : DwmGlassBackingForm.PackAbgr(182, 26, 28, 32);
+                _dwmBacking.SyncBehindRounded(Handle, dRect, 12.0f * dpi, dTint, _state.Settings.HideFromScreenshots);
+                _renderer.FillRoundedRect(panel, 12, Color.FromArgb(theme.IsLight ? 125 : 88, theme.IsLight ? 246 : 24, theme.IsLight ? 248 : 26, theme.IsLight ? 250 : 30));
             }
             else
             {
                 _dwmBacking.HideBacking();
-                _renderer.FillRoundedRect(panel, 18, theme.IsGlass ? Color.FromArgb(245, 13, 15, 20) : theme.Fill);
+                _renderer.FillRoundedRect(panel, 12, theme.IsGlass ? Color.FromArgb(245, 24, 26, 30) : theme.Fill);
             }
-            _renderer.DrawRoundedRect(panel, 18, Color.FromArgb(theme.IsLight ? 52 : 68, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
+            _renderer.DrawRoundedRect(panel, 12, Color.FromArgb(theme.IsLight ? 48 : 34, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
 
             // Top Windows 11 Search Pill
             var searchBox = new RectangleF(28, offsetY + 22, logW - 56, 38);
@@ -6823,7 +7155,7 @@ namespace OpenPixel.UI
                 DrawBorderlessAppTile(i, _startPinned[i], new RectangleF(tx, ty, tileW, tileH), theme, fx);
             }
 
-            // Recommended section (2 columns x 3 rows = up to 6 recent files)
+            // Recommended section (2 columns x 3 rows = recent apps + recent files with real icons)
             float recHeaderY = Math.Max(y + 3 * (tileH + gap) + 6.0f, bottomY - 196.0f);
             if (recHeaderY + 66.0f < bottomY)
             {
@@ -6831,32 +7163,55 @@ namespace OpenPixel.UI
                 float recY = recHeaderY + 28.0f;
                 float recColW = (logW - 76.0f) * 0.5f;
                 const float recRowH = 46.0f;
-                int maxRec = Math.Min(6, _recentFiles.Count);
-                for (int ri = 0; ri < maxRec; ++ri)
+
+                var recItems = new List<(string Name, string Sub, StartAppEntry App, string FilePath)>();
+                foreach (var a in _allApps)
+                {
+                    if (recItems.Count >= 2) break;
+                    if (a.RunningApp != null || a.IsStoreApp)
+                        recItems.Add((a.Name, "Recently opened", a, ""));
+                }
+                foreach (var rf in _recentFiles)
+                {
+                    if (recItems.Count >= 6) break;
+                    recItems.Add((rf.Name, FormatRelativeTimeUtc(rf.ModifiedUtc), null, rf.FullPath));
+                }
+
+                for (int ri = 0; ri < recItems.Count; ++ri)
                 {
                     int rCol = ri % 2, rRow = ri / 2;
                     float rx = 32 + rCol * (recColW + 12.0f);
                     float ry = recY + rRow * (recRowH + 4.0f);
                     if (ry + recRowH > bottomY) break;
 
-                    var rf = _recentFiles[ri];
+                    var rec = recItems[ri];
                     var recR = new RectangleF(rx, ry, recColW, recRowH);
                     float rHov = Hover($"sm-rec-{ri}", _renderer.IsHovered(recR, _mouseX, _mouseY));
                     if (rHov > 0.01f)
-                        _renderer.FillRoundedRect(recR, 10, Color.FromArgb((int)(24 * rHov), 255, 255, 255));
+                        _renderer.FillRoundedRect(recR, 8, Color.FromArgb((int)(22 * rHov), 255, 255, 255));
 
-                    _renderer.FillRoundedRect(new RectangleF(rx + 8, ry + 9, 26, 28), 6, Color.FromArgb(32, theme.Accent.R, theme.Accent.G, theme.Accent.B));
-                    _renderer.DrawLucideIcon("file", rx + 21, ry + 23, 14, theme.Accent);
+                    Bitmap rBmp = rec.App != null ? ResolveEntryIcon(rec.App) : ResolveFileIcon(rec.FilePath);
+                    if (rBmp != null)
+                    {
+                        _renderer.G.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        _renderer.G.DrawImage(rBmp, rx + 8, ry + 8, 28, 28);
+                    }
+                    else
+                    {
+                        _renderer.FillRoundedRect(new RectangleF(rx + 8, ry + 9, 26, 26), 6, Color.FromArgb(24, 255, 255, 255));
+                        _renderer.DrawLucideIcon(rec.App != null ? "app-window" : "file", rx + 21, ry + 22, 14, fx.TextMuted);
+                    }
 
-                    string ago = FormatRelativeTimeUtc(rf.ModifiedUtc);
-                    _renderer.DrawTextStr(rf.Name, new RectangleF(rx + 44, ry + 6, recColW - 52, 18), 9.2f, false, fx.TextPrimary);
-                    _renderer.DrawTextStr(ago, new RectangleF(rx + 44, ry + 24, recColW - 52, 14), 8.0f, false, fx.TextMuted);
+                    _renderer.DrawTextStr(rec.Name, new RectangleF(rx + 44, ry + 6, recColW - 52, 18), 9.2f, false, fx.TextPrimary);
+                    _renderer.DrawTextStr(rec.Sub, new RectangleF(rx + 44, ry + 24, recColW - 52, 14), 8.0f, false, fx.TextMuted);
 
-                    string fPath = rf.FullPath;
+                    StartAppEntry capApp = rec.App;
+                    string fPath = rec.FilePath;
                     _renderer.AddHitRegion($"sm-rec-{ri}", recR, () =>
                     {
+                        if (capApp != null) LaunchEntry(capApp);
+                        else { try { Process.Start(new ProcessStartInfo(fPath) { UseShellExecute = true }); } catch { } }
                         HideMenu();
-                        try { Process.Start(new ProcessStartInfo(fPath) { UseShellExecute = true }); } catch { }
                     });
                 }
             }
@@ -6890,13 +7245,12 @@ namespace OpenPixel.UI
             if (icon != null)
             {
                 _renderer.G.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                _renderer.G.DrawImage(icon, tile.X + (tile.Width - 34) * 0.5f, tile.Y + 8, 34, 34);
+                _renderer.G.DrawImage(icon, tile.X + (tile.Width - 36) * 0.5f, tile.Y + 7, 36, 36);
             }
             else
             {
-                _renderer.FillCircle(tile.X + tile.Width * 0.5f, tile.Y + 25, 15, entry.Accent);
-                string ini = entry.Name.Length > 0 ? entry.Name.Substring(0, 1).ToUpperInvariant() : "?";
-                _renderer.DrawTextStr(ini, new RectangleF(tile.X + tile.Width * 0.5f - 15, tile.Y + 13, 30, 24), 12.0f, true, Color.White, hAlign: StringAlignment.Center);
+                _renderer.FillRoundedRect(new RectangleF(tile.X + (tile.Width - 34) * 0.5f, tile.Y + 8, 34, 34), 8, Color.FromArgb(24, 255, 255, 255));
+                _renderer.DrawLucideIcon("app-window", tile.X + tile.Width * 0.5f, tile.Y + 25, 17, fx.TextMuted);
             }
 
             if (entry.RunningApp?.Running == true)
@@ -6915,8 +7269,8 @@ namespace OpenPixel.UI
 
         private void RenderSpotlightContent(float logW, float topY, float bottomY, ThemeSpec theme, ThemeSpec fx, bool hasQuery)
         {
-            float splitX = logW * 0.56f;
-            float leftW = splitX - 36.0f;
+            float splitX = logW * 0.55f;
+            float leftW = splitX - 32.0f;
             float y = topY;
 
             if (!string.IsNullOrEmpty(_calcResult))
@@ -6938,16 +7292,14 @@ namespace OpenPixel.UI
 
             if (!hasQuery)
             {
-                // Empty Search home: Left = Recent Apps & Files, Right = Quick Actions
-                _renderer.DrawTextStr("Top Apps & Recent Files", new RectangleF(24, y, leftW, 18), 10.4f, true, fx.TextMuted);
-                _renderer.DrawTextStr("Quick Actions", new RectangleF(splitX + 14, y, logW - splitX - 38, 18), 10.4f, true, fx.TextMuted);
-                _renderer.DrawLine(splitX, y, splitX, bottomY - 4, Color.FromArgb(22, 255, 255, 255), 1.0f);
-                y += 24.0f;
+                _renderer.DrawTextStr("Top apps", new RectangleF(24, y, leftW, 18), 10.2f, true, fx.TextPrimary);
+                _renderer.DrawTextStr("Quick settings", new RectangleF(splitX + 14, y, logW - splitX - 38, 18), 10.2f, true, fx.TextPrimary);
+                y += 26.0f;
 
                 if (_searchResults.Count > 0) _selectedIdx = Math.Clamp(_selectedIdx, 0, _searchResults.Count - 1);
                 float listH = Math.Max(60.0f, bottomY - y);
-                float rowH = 36.0f;
-                float contentH = _searchResults.Count * (rowH + 4);
+                float rowH = 38.0f;
+                float contentH = _searchResults.Count * (rowH + 3);
                 float maxScroll = Math.Max(0.0f, contentH - listH);
                 _scrollY = Math.Clamp(_scrollY, 0.0f, maxScroll);
 
@@ -6955,7 +7307,7 @@ namespace OpenPixel.UI
                 _renderer.G.SetClip(new RectangleF(22, y, leftW + 4, listH), CombineMode.Replace);
                 for (int i = 0; i < _searchResults.Count; ++i)
                 {
-                    float ry = y + i * (rowH + 4) - _scrollY;
+                    float ry = y + i * (rowH + 3) - _scrollY;
                     if (ry + rowH < y - 4 || ry > bottomY + 4) continue;
                     var item = _searchResults[i];
                     var rowR = new RectangleF(24, ry, leftW, rowH);
@@ -6972,8 +7324,8 @@ namespace OpenPixel.UI
                     var cmd = cmds[qi];
                     var cr = new RectangleF(splitX + 14, qy, logW - splitX - 38, 34);
                     float cH = Hover($"sqa-{qi}", _renderer.IsHovered(cr, _mouseX, _mouseY));
-                    _renderer.FillRoundedRect(cr, 9, Color.FromArgb((int)(10 + 22 * cH), 255, 255, 255));
-                    _renderer.DrawLucideIcon(cmd.Icon, cr.X + 18, cr.Y + 17, 14, theme.Accent);
+                    _renderer.FillRoundedRect(cr, 8, Color.FromArgb((int)(10 + 22 * cH), 255, 255, 255));
+                    _renderer.DrawLucideIcon(cmd.Icon, cr.X + 18, cr.Y + 17, 14, fx.TextPrimary);
                     _renderer.DrawTextStr(cmd.Title, new RectangleF(cr.X + 36, cr.Y + 7, cr.Width - 46, 20), 9.6f, false, fx.TextPrimary);
                     Action capAct = cmd.Act;
                     _renderer.AddHitRegion($"sqa-{qi}", cr, capAct);
@@ -6982,33 +7334,58 @@ namespace OpenPixel.UI
                 return;
             }
 
-            // Active query: Split 2-column Spotlight Search + Right Preview Inspector
-            _renderer.DrawTextStr($"Results ({_searchResults.Count})", new RectangleF(24, y, leftW, 18), 10.2f, true, fx.TextMuted);
-            _renderer.DrawLine(splitX, y, splitX, bottomY - 4, Color.FromArgb(24, 255, 255, 255), 1.0f);
-            float listTop = y + 24.0f;
-            float availH = Math.Max(60.0f, bottomY - listTop);
-            float itemH = 40.0f;
-            float totalH = _searchResults.Count * (itemH + 4);
-            float maxSc = Math.Max(0.0f, totalH - availH);
-            _scrollY = Math.Clamp(_scrollY, 0.0f, maxSc);
+            // Categorized Windows 11 Search results on left + floating detail card on right
             if (_searchResults.Count > 0) _selectedIdx = Math.Clamp(_selectedIdx, 0, _searchResults.Count - 1);
 
-            Region clipPrev = _renderer.G.Clip;
-            _renderer.G.SetClip(new RectangleF(22, listTop, leftW + 4, availH), CombineMode.Replace);
+            var layoutRows = new List<(bool IsHeader, string Header, int Index, float RelY, float RowH)>();
+            float curRelY = 0.0f;
+            string activeSection = null;
             for (int i = 0; i < _searchResults.Count; ++i)
             {
-                float ry = listTop + i * (itemH + 4) - _scrollY;
-                if (ry + itemH < listTop - 4 || ry > bottomY + 4) continue;
-                var item = _searchResults[i];
-                var rowR = new RectangleF(24, ry, leftW, itemH);
-                if (item.App != null) _tileHits.Add((rowR, item.App));
-                DrawSpotlightRow(i, item, rowR, theme, fx, isBest: i == 0 && item.Kind != SearchResultKind.Web);
+                string sec = string.IsNullOrEmpty(_searchResults[i].Section) ? _searchResults[i].Category : _searchResults[i].Section;
+                if (!string.Equals(sec, activeSection, StringComparison.Ordinal))
+                {
+                    if (activeSection != null) curRelY += 8.0f;
+                    activeSection = sec;
+                    layoutRows.Add((true, sec, -1, curRelY, 24.0f));
+                    curRelY += 26.0f;
+                }
+                bool isBestRow = string.Equals(sec, "Best match", StringComparison.Ordinal);
+                float rH = isBestRow ? 54.0f : 34.0f;
+                layoutRows.Add((false, sec, i, curRelY, rH));
+                curRelY += rH + 2.0f;
+            }
+
+            float availH = Math.Max(60.0f, bottomY - y);
+            float maxSc = Math.Max(0.0f, curRelY - availH);
+            _scrollY = Math.Clamp(_scrollY, 0.0f, maxSc);
+
+            Region clipPrev = _renderer.G.Clip;
+            _renderer.G.SetClip(new RectangleF(20, y, leftW + 8, availH), CombineMode.Replace);
+            foreach (var entry in layoutRows)
+            {
+                float ry = y + entry.RelY - _scrollY;
+                if (ry + entry.RowH < y - 4 || ry > bottomY + 4) continue;
+                if (entry.IsHeader)
+                {
+                    _renderer.DrawTextStr(entry.Header, new RectangleF(26, ry + 2, leftW - 6, 20), 9.8f, true, fx.TextPrimary);
+                }
+                else
+                {
+                    var item = _searchResults[entry.Index];
+                    var rowR = new RectangleF(24, ry, leftW, entry.RowH);
+                    if (item.App != null) _tileHits.Add((rowR, item.App));
+                    bool isBestRow = string.Equals(entry.Header, "Best match", StringComparison.Ordinal);
+                    DrawSpotlightRow(entry.Index, item, rowR, theme, fx, isBest: isBestRow);
+                }
             }
             _renderer.G.Clip = clipPrev;
 
             if (_searchResults.Count > 0)
             {
-                DrawSpotlightInspector(_searchResults[_selectedIdx], new RectangleF(splitX + 16, y, logW - splitX - 40, bottomY - y), theme, fx);
+                float cardW = logW - splitX - 36.0f;
+                float cardH = Math.Min(316.0f, Math.Max(220.0f, bottomY - y - 10.0f));
+                DrawSpotlightInspector(_searchResults[_selectedIdx], new RectangleF(splitX + 12, y + 6, cardW, cardH), theme, fx);
             }
         }
 
@@ -7016,37 +7393,27 @@ namespace OpenPixel.UI
         {
             bool isSel = idx == _selectedIdx;
             float hover = Hover($"sr-{idx}", _renderer.IsHovered(rowR, _mouseX, _mouseY));
-            if (isSel || hover > 0.01f)
+            if (isBest || isSel || hover > 0.01f)
             {
-                _renderer.FillRoundedRect(rowR, 9, isSel
-                    ? Color.FromArgb((int)(34 + 14 * hover), theme.Accent.R, theme.Accent.G, theme.Accent.B)
-                    : Color.FromArgb((int)(20 * hover), 255, 255, 255));
-                if (isSel)
-                    _renderer.DrawRoundedRect(rowR, 9, Color.FromArgb(135, theme.Accent.R, theme.Accent.G, theme.Accent.B), 1.0f);
+                int bgAlpha = isSel ? (int)(30 + 10 * hover) : (isBest ? (int)(18 + 12 * hover) : (int)(18 * hover));
+                _renderer.FillRoundedRect(rowR, 8, Color.FromArgb(bgAlpha, 255, 255, 255));
+                if (isSel && !isBest)
+                    _renderer.DrawRoundedRect(rowR, 8, Color.FromArgb(52, 255, 255, 255), 1.0f);
+                else if (isBest)
+                    _renderer.DrawRoundedRect(rowR, 8, Color.FromArgb(isSel ? 54 : 26, 255, 255, 255), 1.0f);
             }
 
-            Bitmap icon = item.App != null ? ResolveEntryIcon(item.App) : null;
-            if (icon != null)
+            if (isBest)
             {
-                _renderer.G.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                _renderer.G.DrawImage(icon, rowR.X + 8, rowR.Y + (rowR.Height - 24) * 0.5f, 24, 24);
-            }
-            else if (item.App != null)
-            {
-                _renderer.FillCircle(rowR.X + 20, rowR.Y + rowR.Height * 0.5f, 11, item.Accent);
-                string ini = item.Title.Length > 0 ? item.Title.Substring(0, 1).ToUpperInvariant() : "?";
-                _renderer.DrawTextStr(ini, new RectangleF(rowR.X + 9, rowR.Y + (rowR.Height - 18) * 0.5f, 22, 18), 9.8f, true, Color.White, hAlign: StringAlignment.Center);
+                DrawSearchItemIcon(item, new RectangleF(rowR.X + 12, rowR.Y + 11, 32, 32), 18.0f, theme);
+                _renderer.DrawTextStr(item.Title, new RectangleF(rowR.X + 54, rowR.Y + 9, rowR.Width - 64, 19), 10.2f, true, fx.TextPrimary);
+                _renderer.DrawTextStr(item.Subtitle, new RectangleF(rowR.X + 54, rowR.Y + 29, rowR.Width - 64, 15), 8.4f, false, fx.TextMuted);
             }
             else
             {
-                _renderer.DrawLucideIcon(item.IconName, rowR.X + 20, rowR.Y + rowR.Height * 0.5f, 15, theme.Accent);
+                DrawSearchItemIcon(item, new RectangleF(rowR.X + 10, rowR.Y + (rowR.Height - 20) * 0.5f, 20, 20), 14.0f, theme);
+                _renderer.DrawTextStr(item.Title, new RectangleF(rowR.X + 38, rowR.Y + (rowR.Height - 18) * 0.5f, rowR.Width - 46, 18), 9.4f, isSel, fx.TextPrimary);
             }
-
-            float badgeW = isBest ? 68.0f : 56.0f;
-            _renderer.DrawTextStr(item.Title, new RectangleF(rowR.X + 40, rowR.Y + 4, rowR.Width - 46 - badgeW, 18), 9.8f, isSel || isBest, fx.TextPrimary);
-            _renderer.DrawTextStr(item.Subtitle, new RectangleF(rowR.X + 40, rowR.Y + 21, rowR.Width - 46 - badgeW, 14), 7.8f, false, fx.TextFaint);
-            _renderer.DrawTextStr(isBest ? "Best match" : item.Category,
-                new RectangleF(rowR.Right - badgeW - 6, rowR.Y + (rowR.Height - 16) * 0.5f, badgeW, 16), 7.8f, isBest, isBest ? theme.Accent : fx.TextFaint, hAlign: StringAlignment.Far);
 
             SearchResultItem capItem = item;
             _renderer.AddHitRegion($"sr-{idx}", rowR, () =>
@@ -7055,91 +7422,91 @@ namespace OpenPixel.UI
             });
         }
 
-        private void DrawSpotlightInspector(SearchResultItem item, RectangleF box, ThemeSpec theme, ThemeSpec fx)
+        private void DrawSpotlightInspector(SearchResultItem item, RectangleF card, ThemeSpec theme, ThemeSpec fx)
         {
-            if (item == null || box.Width < 120 || box.Height < 120) return;
-            float cx = box.X + box.Width * 0.5f;
-            float y = box.Y + 18;
+            if (item == null || card.Width < 120 || card.Height < 120) return;
 
-            Bitmap icon = item.App != null ? ResolveEntryIcon(item.App) : null;
-            if (icon != null)
-            {
-                _renderer.G.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                _renderer.G.DrawImage(icon, cx - 26, y, 52, 52);
-            }
-            else if (item.App != null)
-            {
-                _renderer.FillCircle(cx, y + 26, 25, item.Accent);
-                string ini = item.Title.Length > 0 ? item.Title.Substring(0, 1).ToUpperInvariant() : "?";
-                _renderer.DrawTextStr(ini, new RectangleF(cx - 25, y + 10, 50, 32), 18.0f, true, Color.White, hAlign: StringAlignment.Center);
-            }
-            else
-            {
-                _renderer.FillCircle(cx, y + 26, 25, Color.FromArgb(24, theme.Accent.R, theme.Accent.G, theme.Accent.B));
-                _renderer.DrawLucideIcon(item.IconName, cx, y + 26, 24, theme.Accent);
-            }
-            y += 66.0f;
+            _renderer.FillRoundedRect(card, 10, Color.FromArgb(theme.IsLight ? 210 : 170, theme.IsLight ? 250 : 38, theme.IsLight ? 250 : 40, theme.IsLight ? 252 : 45));
+            _renderer.DrawRoundedRect(card, 10, Color.FromArgb(theme.IsLight ? 42 : 28, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
 
-            _renderer.DrawTextStr(item.Title, new RectangleF(box.X + 8, y, box.Width - 16, 42), 13.0f, true, fx.TextPrimary, hAlign: StringAlignment.Center, vAlign: StringAlignment.Near, noWrap: false);
-            y += 44.0f;
-            _renderer.DrawTextStr($"{item.Category}  \u00B7  {item.Subtitle}", new RectangleF(box.X + 10, y, box.Width - 20, 34), 8.6f, false, fx.TextMuted, hAlign: StringAlignment.Center, vAlign: StringAlignment.Near, noWrap: false);
-            y += 42.0f;
+            float cx = card.X + card.Width * 0.5f;
+            float y = card.Y + 22.0f;
 
-            _renderer.DrawLine(box.X + 12, y, box.Right - 12, y, Color.FromArgb(24, 255, 255, 255), 1.0f);
-            y += 14.0f;
+            DrawSearchItemIcon(item, new RectangleF(cx - 26, y, 52, 52), 28.0f, theme);
+            y += 62.0f;
 
-            void ActionBtn(string id, string label, bool primary, Action onClick)
+            _renderer.DrawTextStr(item.Title, new RectangleF(card.X + 14, y, card.Width - 28, 22), 11.8f, true, fx.TextPrimary, hAlign: StringAlignment.Center);
+            y += 22.0f;
+            _renderer.DrawTextStr(item.Subtitle, new RectangleF(card.X + 14, y, card.Width - 28, 18), 8.8f, false, fx.TextMuted, hAlign: StringAlignment.Center);
+            y += 28.0f;
+
+            _renderer.DrawLine(card.X + 16, y, card.Right - 16, y, Color.FromArgb(24, 255, 255, 255), 1.0f);
+            y += 10.0f;
+
+            void ActionRow(string id, string label, Action onClick)
             {
-                if (y + 34 > box.Bottom) return;
-                var br = new RectangleF(box.X + 10, y, box.Width - 20, 32);
+                if (y + 34 > card.Bottom - 6) return;
+                var br = new RectangleF(card.X + 12, y, card.Width - 24, 32);
                 float bh = Hover(id, _renderer.IsHovered(br, _mouseX, _mouseY));
-                Color fill = primary
-                    ? MixColor(theme.Accent, Color.White, bh * 0.2f)
-                    : Color.FromArgb((int)(16 + 22 * bh), 255, 255, 255);
-                _renderer.FillRoundedRect(br, 9, fill);
-                _renderer.DrawTextStr(label, br, 9.6f, primary, primary ? ThemeSpec.AdaptiveInkForBackground(theme.Accent) : fx.TextPrimary, hAlign: StringAlignment.Center);
+                if (bh > 0.01f)
+                    _renderer.FillRoundedRect(br, 6, Color.FromArgb((int)(22 * bh), 255, 255, 255));
+                _renderer.DrawTextStr(label, br, 9.4f, false, fx.TextPrimary, hAlign: StringAlignment.Center);
                 _renderer.AddHitRegion(id, br, onClick);
-                y += 38.0f;
+                y += 34.0f;
             }
 
-            ActionBtn("sp-open", item.Kind == SearchResultKind.Command ? "Run Action  (Enter)" : (item.Kind == SearchResultKind.Web ? "Search Web  (Enter)" : "Open  (Enter)"), true, () => ExecuteSearchResult(item));
+            ActionRow("sp-open", "Open", () => ExecuteSearchResult(item));
 
-            if (item.Kind == SearchResultKind.App && item.App != null && !string.IsNullOrWhiteSpace(item.App.LaunchPath))
+            if (item.Kind == SearchResultKind.App && item.App != null)
             {
-                string lp = item.App.LaunchPath;
-                ActionBtn("sp-admin", "Run as administrator", false, () =>
+                var app = item.App;
+                bool isPinnedStart = IsEntryPinnedToStart(app);
+                ActionRow("sp-pinst", isPinnedStart ? "Unpin from Start" : "Pin to Start", () =>
                 {
-                    try { Process.Start(new ProcessStartInfo(lp) { UseShellExecute = true, Verb = "runas" }); } catch { }
-                    HideMenu();
+                    TogglePinToStart(app);
+                    RenderNow();
                 });
-                ActionBtn("sp-loc", "Open file location", false, () =>
+
+                TaskbarApp pinTarget = app.RunningApp ?? new TaskbarApp
                 {
-                    try { if (File.Exists(lp)) Process.Start("explorer.exe", $"/select,\"{lp}\""); } catch { }
-                    HideMenu();
-                });
-                TaskbarApp pinTarget = item.App.RunningApp ?? new TaskbarApp
-                {
-                    Label = item.App.Name,
-                    LaunchPath = lp,
-                    ExePath = lp,
-                    Accent = item.App.Accent
+                    Label = app.Name,
+                    LaunchPath = app.LaunchPath,
+                    AppUserModelId = app.AppsFolderId,
+                    ExePath = app.LaunchPath,
+                    Accent = app.Accent
                 };
                 if (TaskbarApps.CanPinOrUnpin(pinTarget))
                 {
-                    bool isPinned = TaskbarApps.IsPinnedApp(pinTarget);
-                    ActionBtn("sp-pin", isPinned ? "Unpin from taskbar" : "Pin to taskbar", false, () =>
+                    bool isPinnedTb = TaskbarApps.IsPinnedApp(pinTarget);
+                    ActionRow("sp-pin", isPinnedTb ? "Unpin from taskbar" : "Pin to taskbar", () =>
                     {
-                        if (isPinned) TaskbarApps.UnpinApp(_state, pinTarget);
+                        if (isPinnedTb) TaskbarApps.UnpinApp(_state, pinTarget);
                         else TaskbarApps.PinApp(_state, pinTarget);
                         AuxiliaryWindows.UpdateBottomTaskbar(_state);
                         HideMenu();
                     });
                 }
+
+                if (!string.IsNullOrWhiteSpace(app.LaunchPath) && File.Exists(app.LaunchPath))
+                {
+                    string lp = app.LaunchPath;
+                    ActionRow("sp-admin", "Run as administrator", () =>
+                    {
+                        try { Process.Start(new ProcessStartInfo(lp) { UseShellExecute = true, Verb = "runas" }); } catch { }
+                        HideMenu();
+                    });
+                }
+
+                ActionRow("sp-uninst", "Uninstall", () =>
+                {
+                    HideMenu();
+                    try { Process.Start(new ProcessStartInfo("ms-settings:appsfeatures") { UseShellExecute = true }); } catch { }
+                });
             }
             else if (item.Kind == SearchResultKind.File && !string.IsNullOrWhiteSpace(item.FilePath))
             {
                 string fp = item.FilePath;
-                ActionBtn("sp-floc", "Show in Folder", false, () =>
+                ActionRow("sp-floc", "Open file location", () =>
                 {
                     try { if (File.Exists(fp)) Process.Start("explorer.exe", $"/select,\"{fp}\""); } catch { }
                     HideMenu();
@@ -7169,7 +7536,7 @@ namespace OpenPixel.UI
                 try { Process.Start(new ProcessStartInfo(item.FilePath) { UseShellExecute = true }); } catch { }
                 HideMenu();
             }
-            else if (item.Kind == SearchResultKind.Command)
+            else if (item.Kind == SearchResultKind.Command || item.Kind == SearchResultKind.Settings)
             {
                 item.CustomRun?.Invoke();
             }
@@ -7202,6 +7569,10 @@ namespace OpenPixel.UI
             else if (!string.IsNullOrWhiteSpace(entry.LaunchPath))
             {
                 try { Process.Start(new ProcessStartInfo(entry.LaunchPath) { UseShellExecute = true }); } catch { }
+            }
+            else if (!string.IsNullOrWhiteSpace(entry.AppsFolderId))
+            {
+                try { Process.Start(new ProcessStartInfo("explorer.exe", $"shell:AppsFolder\\{entry.AppsFolderId}") { UseShellExecute = true }); } catch { }
             }
         }
 
@@ -7459,10 +7830,22 @@ namespace OpenPixel.UI
                     }
                 });
             }
+            bool isPinnedStart = IsEntryPinnedToStart(entry);
+            menuItems.Add(new TaskbarMenuItemSpec
+            {
+                Label = isPinnedStart ? "Unpin from Start" : "Pin to Start",
+                Icon = isPinnedStart ? "unpin" : "pin",
+                OnClick = () =>
+                {
+                    TogglePinToStart(entry);
+                    RenderNow();
+                }
+            });
             TaskbarApp pinTarget = entry.RunningApp ?? new TaskbarApp
             {
                 Label = entry.Name,
                 LaunchPath = entry.LaunchPath,
+                AppUserModelId = entry.AppsFolderId,
                 ExePath = entry.LaunchPath,
                 Accent = entry.Accent
             };

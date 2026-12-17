@@ -1078,6 +1078,22 @@ namespace OpenPixel.UI
 
         public static void Refresh(bool force = false) => _ = RefreshWithChangeCheck(force);
 
+        private static readonly HashSet<string> ExcludedProcessNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "RuntimeBroker", "SearchHost", "SearchApp", "StartMenuExperienceHost",
+            "ShellExperienceHost", "SystemSettingsBroker", "TextInputHost", "LockApp",
+            "backgroundTaskHost", "CrossDeviceResume", "CredentialUIBroker", "smartscreen",
+            "WidgetBoard", "Widgets", "ShellHost", "ctfmon", "sihost", "fontdrvhost",
+            "WUDFHost", "PickerHost", "UserOOBEBroker", "SecurityHealthSystray", "NVIDIA Overlay"
+        };
+
+        private static readonly HashSet<string> ExcludedWindowClasses = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+            "Windows.UI.Core.CoreWindow", "ApplicationManager_DesktopShellWindow",
+            "LiveDesktopOverlay", "CEF-OSC-WIDGET"
+        };
+
         public static bool RefreshWithChangeCheck(bool force = false)
         {
             if (!force && Environment.TickCount64 - _lastRefreshMs < 900) return false;
@@ -1105,6 +1121,15 @@ namespace OpenPixel.UI
                         if ((exStyle & 0x08000000L) != 0) return true;  // WS_EX_NOACTIVATE
                         if (!isAppWindow && GetWindow(hwnd, 4 /* GW_OWNER */) != IntPtr.Zero) return true;
 
+                        if (!Win32Layered.GetWindowRect(hwnd, out Win32Layered.RECT rc)) return true;
+                        int rw = rc.right - rc.left, rh = rc.bottom - rc.top;
+                        if (rw < 24 || rh < 24 || rc.left <= -3000 || rc.top <= -3000) return true;
+
+                        var clsBuf = new StringBuilder(96);
+                        GetClassNameW(hwnd, clsBuf, clsBuf.Capacity);
+                        string clsName = clsBuf.ToString();
+                        if (ExcludedWindowClasses.Contains(clsName)) return true;
+
                         Win32Layered.GetWindowThreadProcessId(hwnd, out uint hostPid);
                         if (hostPid == 0 || (int)hostPid == ownPid) return true;
 
@@ -1115,8 +1140,19 @@ namespace OpenPixel.UI
 
                         ResolveRealWindowIdentity(hwnd, hostPid, out uint pid, out string exePath, out string procName, out string aumid);
 
+                        if (!string.IsNullOrEmpty(procName) && ExcludedProcessNames.Contains(procName))
+                        {
+                            // Suppress stray phantom white RuntimeBroker helper boxes on the desktop.
+                            if (procName.Equals("RuntimeBroker", StringComparison.OrdinalIgnoreCase) && rw <= 340 && rh <= 160)
+                            {
+                                try { Win32Layered.ShowWindow(hwnd, 0); } catch { }
+                            }
+                            return true;
+                        }
+
                         // Group key merges multiple windows of the same app cleanly
                         bool isUwpHost = procName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
+                        if (isUwpHost && string.IsNullOrEmpty(aumid)) return true;
                         string groupKey = !string.IsNullOrEmpty(aumid)
                             ? $"aumid:{aumid}"
                             : (isUwpHost
