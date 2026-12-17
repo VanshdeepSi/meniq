@@ -18,6 +18,7 @@ namespace OpenPixel.UI
         public uint Id;
         public uint CallbackMessage;
         public uint Version;
+        public bool Hidden;
     }
 
     // ========================================================================
@@ -125,6 +126,9 @@ namespace OpenPixel.UI
         [DllImport("user32.dll")] private static extern IntPtr SendMessageW(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] private static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeoutMs, out IntPtr result);
         [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern bool SendNotifyMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+        [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int dwProcessId);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessageW(string lpString);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
         [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr hIcon);
@@ -250,30 +254,57 @@ namespace OpenPixel.UI
             }
         }
 
+        public static IReadOnlyList<TrayEntry> GetLiveSnapshotImmediate()
+        {
+            if (_shuttingDown) return Array.Empty<TrayEntry>();
+            EnsureWin11ListenerStarted();
+            IntPtr h = _listenerHwnd;
+            if (h != IntPtr.Zero && IsWindow(h))
+            {
+                try { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); } catch { }
+            }
+            var classic = ReadClassicToolbar();
+            if (classic.Count > 0) return classic;
+            var fresh = BuildWin11Snapshot(out long targetGen);
+            TrayEntry[] arr = fresh.Count == 0 ? Array.Empty<TrayEntry>() : fresh.ToArray();
+            long now = Environment.TickCount64;
+            lock (Sync)
+            {
+                foreach (var old in _cached)
+                    RetireBitmapLocked(old.Icon, now);
+                _cached = arr;
+                _builtWin11Generation = targetGen;
+                DrainRetiredBitmapsLocked(now);
+            }
+            return arr;
+        }
+
         public static void InvokeClick(TrayEntry entry, bool rightClick, int screenX, int screenY)
         {
             if (entry == null || entry.Hwnd == IntPtr.Zero || entry.CallbackMessage < WM_USER) return;
             if (!IsWindow(entry.Hwnd)) return;
             try
             {
+                GetWindowThreadProcessId(entry.Hwnd, out uint targetPid);
+                AllowSetForegroundWindow(targetPid != 0 ? (int)targetPid : -1);
                 SetForegroundWindow(entry.Hwnd);
                 if (entry.Version >= 4)
                 {
-                    IntPtr wParam = new IntPtr(((screenY & 0xFFFF) << 16) | (screenX & 0xFFFF));
+                    IntPtr wParam = unchecked((IntPtr)(((screenY & 0xFFFF) << 16) | (screenX & 0xFFFF)));
                     if (rightClick)
                     {
-                        IntPtr lpDown = new IntPtr(((int)entry.Id << 16) | WM_RBUTTONDOWN);
-                        IntPtr lpUp = new IntPtr(((int)entry.Id << 16) | WM_RBUTTONUP);
-                        IntPtr lpCtx = new IntPtr(((int)entry.Id << 16) | WM_CONTEXTMENU);
+                        IntPtr lpDown = unchecked((IntPtr)(((uint)entry.Id << 16) | WM_RBUTTONDOWN));
+                        IntPtr lpUp = unchecked((IntPtr)(((uint)entry.Id << 16) | WM_RBUTTONUP));
+                        IntPtr lpCtx = unchecked((IntPtr)(((uint)entry.Id << 16) | WM_CONTEXTMENU));
                         PostMessageW(entry.Hwnd, entry.CallbackMessage, wParam, lpDown);
                         PostMessageW(entry.Hwnd, entry.CallbackMessage, wParam, lpUp);
                         PostMessageW(entry.Hwnd, entry.CallbackMessage, wParam, lpCtx);
                     }
                     else
                     {
-                        IntPtr lpDown = new IntPtr(((int)entry.Id << 16) | WM_LBUTTONDOWN);
-                        IntPtr lpUp = new IntPtr(((int)entry.Id << 16) | WM_LBUTTONUP);
-                        IntPtr lpSel = new IntPtr(((int)entry.Id << 16) | NIN_SELECT);
+                        IntPtr lpDown = unchecked((IntPtr)(((uint)entry.Id << 16) | WM_LBUTTONDOWN));
+                        IntPtr lpUp = unchecked((IntPtr)(((uint)entry.Id << 16) | WM_LBUTTONUP));
+                        IntPtr lpSel = unchecked((IntPtr)(((uint)entry.Id << 16) | NIN_SELECT));
                         PostMessageW(entry.Hwnd, entry.CallbackMessage, wParam, lpDown);
                         PostMessageW(entry.Hwnd, entry.CallbackMessage, wParam, lpUp);
                         PostMessageW(entry.Hwnd, entry.CallbackMessage, wParam, lpSel);
@@ -369,20 +400,24 @@ namespace OpenPixel.UI
                 RegisterClassExW(ref wc);
 
                 _listenerHwnd = CreateWindowExW(
-                    0x00000080 /* WS_EX_TOOLWINDOW */,
+                    0x00000088 /* WS_EX_TOOLWINDOW | WS_EX_TOPMOST */,
                     "Shell_TrayWnd",
                     "OpenPixelTrayProxy",
-                    0,
+                    0x80000000 /* WS_POPUP */,
                     0, 0, 0, 0,
                     IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
 
                 if (_listenerHwnd == IntPtr.Zero) return;
 
+                // Keep our Shell_TrayWnd proxy at the top of the Z-order so FindWindowW("Shell_TrayWnd")
+                // hits it first and we capture WM_COPYDATA before forwarding unchanged to Explorer.
+                SetWindowPos(_listenerHwnd, new IntPtr(-1) /* HWND_TOPMOST */, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+
                 // Ask running tray apps to re-register their icons so we capture existing ones too.
                 uint taskbarCreatedMsg = RegisterWindowMessageW("TaskbarCreated");
                 if (taskbarCreatedMsg != 0)
                 {
-                    PostMessageW(new IntPtr(0xFFFF /* HWND_BROADCAST */), taskbarCreatedMsg, IntPtr.Zero, IntPtr.Zero);
+                    SendNotifyMessageW(new IntPtr(0xFFFF /* HWND_BROADCAST */), taskbarCreatedMsg, IntPtr.Zero, IntPtr.Zero);
                 }
 
                 while (GetMessageW(out MSG msg, IntPtr.Zero, 0, 0) > 0)
@@ -507,6 +542,10 @@ namespace OpenPixel.UI
                 if (tip != null)
                     item.Tooltip = tip;
 
+                if (bmp == null && item.Icon == null && ownerPid != 0)
+                {
+                    try { bmp = AppIcons.ForProcessId(ownerPid); } catch { }
+                }
                 if (bmp != null)
                 {
                     RetireBitmapLocked(item.Icon, Environment.TickCount64);
@@ -557,7 +596,7 @@ namespace OpenPixel.UI
                         continue;
                     }
                     var item = kv.Value;
-                    if (item.Hidden || item.Icon == null) continue;
+                    if (item.Icon == null) continue;
                     try
                     {
                         result.Add(new TrayEntry
@@ -567,11 +606,12 @@ namespace OpenPixel.UI
                             Hwnd = item.Hwnd,
                             Id = item.Id,
                             CallbackMessage = item.CallbackMessage,
-                            Version = item.Version
+                            Version = item.Version,
+                            Hidden = item.Hidden
                         });
                     }
                     catch { }
-                    if (result.Count >= 12) break;
+                    if (result.Count >= 36) break;
                 }
                 foreach (var dead in deadKeys)
                 {

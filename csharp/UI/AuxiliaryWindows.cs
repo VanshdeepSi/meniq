@@ -1584,6 +1584,7 @@ namespace OpenPixel.UI
         private readonly List<(string Id, RectangleF Rect, Action OnClick)> _hitRegions = new();
         private readonly List<(RectangleF Rect, TaskbarApp App, bool IsShowDesktop)> _dragZones = new();
         private readonly List<(RectangleF Rect, string Label, TaskbarApp App, bool IsBattery)> _hoverZones = new();
+        private readonly List<(RectangleF Rect, TrayEntry Entry)> _trayHitZones = new();
         private readonly List<(int PinnedIdx, TaskbarApp App, float SlotX, RectangleF Slot)> _pinSlots = new();
 
         private TaskbarApp _dragHoverApp;
@@ -2967,7 +2968,7 @@ namespace OpenPixel.UI
             if (showUtil && _state.Media.HasSession) width += 62;
             if (showUtil && _state.FocusTimerRunning) width += 58;
             width += 8 + 1 + 8;
-            width += tray * 26;
+            width += tray * 22;
             width += 24;
             width += 24 + 24 + (int)MathF.Ceiling(batterySlotW);
             width += 8 + (int)MathF.Ceiling(clockW);
@@ -3124,7 +3125,14 @@ namespace OpenPixel.UI
             }
 
             int cap = Math.Min(tray.Count, Math.Clamp(mode, 1, 3));
-            for (int i = 0; i < cap; ++i) result.Add(tray[i]);
+            for (int i = 0; i < tray.Count && result.Count < cap; ++i)
+            {
+                if (!tray[i].Hidden) result.Add(tray[i]);
+            }
+            for (int i = 0; i < tray.Count && result.Count < cap; ++i)
+            {
+                if (tray[i].Hidden) result.Add(tray[i]);
+            }
             return result;
         }
 
@@ -3327,6 +3335,7 @@ namespace OpenPixel.UI
             _hitRegions.Clear();
             _dragZones.Clear();
             _hoverZones.Clear();
+            _trayHitZones.Clear();
             _pinSlots.Clear();
 
             ThemeSpec theme = ThemeSpec.Get(_state.Settings.Theme);
@@ -3586,11 +3595,11 @@ namespace OpenPixel.UI
             canvas.DrawLine(cursor, cy - 12, cursor, cy + 12, _skStrokePaint);
             cursor += 9;
 
-            // Tray icons + overflow chevron
+            // Tray icons (default Windows 16x16 size) + overflow chevron
             for (int i = 0; i < trayCount; ++i)
             {
                 TrayEntry entry = inlineTray[i];
-                var traySlot = new RectangleF(cursor, cy - 13, 24, 26);
+                var traySlot = new RectangleF(cursor, cy - 12, 20, 24);
                 float tHov = Animate($"tb-tray-{i}", traySlot.Contains(_mouseX, _mouseY) ? 1.0f : 0.0f);
                 if (tHov > 0.01f)
                 {
@@ -3600,16 +3609,17 @@ namespace OpenPixel.UI
                 SKImage skTray = GetTraySkImage(entry.Icon);
                 if (skTray != null)
                 {
-                    canvas.DrawImage(skTray, new SKRect(cursor + 2, cy - 10, cursor + 22, cy + 10), HighSampling, _skImgPaint);
+                    canvas.DrawImage(skTray, new SKRect(cursor + 2, cy - 8, cursor + 18, cy + 8), HighSampling, _skImgPaint);
                 }
                 if (!string.IsNullOrWhiteSpace(entry.Tooltip))
                     _hoverZones.Add((traySlot, entry.Tooltip, null, false));
                 TrayEntry capturedEntry = entry;
                 float clickScreenX = Left + traySlot.X + traySlot.Width * 0.5f;
                 float clickScreenY = Top + traySlot.Y + traySlot.Height * 0.5f;
+                _trayHitZones.Add((traySlot, capturedEntry));
                 _hitRegions.Add(($"tb-tray-{i}", traySlot, () =>
                     TrayIcons.InvokeClick(capturedEntry, rightClick: false, (int)clickScreenX, (int)clickScreenY)));
-                cursor += 26;
+                cursor += 22;
             }
 
             var chevron = new RectangleF(cursor, cy - 12, 22, 24);
@@ -4627,6 +4637,15 @@ namespace OpenPixel.UI
 
             if (e.Button == MouseButtons.Right)
             {
+                for (int i = 0; i < _trayHitZones.Count; ++i)
+                {
+                    if (_trayHitZones[i].Rect.Contains(lx, ly))
+                    {
+                        Point spt = PointToScreen(e.Location);
+                        TrayIcons.InvokeClick(_trayHitZones[i].Entry, rightClick: true, spt.X, spt.Y);
+                        return;
+                    }
+                }
                 ShowGlassContextMenuAt(lx, ly);
                 return;
             }

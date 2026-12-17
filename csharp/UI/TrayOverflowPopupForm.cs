@@ -46,11 +46,11 @@ namespace OpenPixel.UI
             "streamdeck", "elgato", "ghub", "amdsoftware", "radeonsoftware"
         };
 
-        private const int CellSize = 40;
-        private const int CellGap = 6;
-        private const int Pad = 12;
-        private const int HeaderH = 26;
-        private const int MaxCols = 5;
+        private const int CellSize = 32;
+        private const int CellGap = 4;
+        private const int Pad = 8;
+        private const int HeaderH = 0;
+        private const int MaxCols = 4;
 
         private readonly GlobalAppState _state;
         private readonly Action _onClosed;
@@ -75,6 +75,7 @@ namespace OpenPixel.UI
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
         [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, int dwFlags, System.Text.StringBuilder lpExeName, ref int lpdwSize);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr hObject);
@@ -198,11 +199,11 @@ namespace OpenPixel.UI
                     Icon trayIco = BrandLogo.TrayIcon();
                     if (trayIco != null)
                     {
-                        var bmp = new Bitmap(22, 22, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                        var bmp = new Bitmap(32, 32, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
                         using (var g = Graphics.FromImage(bmp))
                         {
                             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                            g.DrawIcon(trayIco, new Rectangle(0, 0, 22, 22));
+                            g.DrawIcon(trayIco, new Rectangle(0, 0, 32, 32));
                         }
                         _meniqTileBmp = bmp;
                     }
@@ -224,12 +225,23 @@ namespace OpenPixel.UI
             catch { }
 
             // 1. Live Shell_NotifyIcon tray entries (real tooltips & native tray click callbacks)
+            var nativePids = new HashSet<int>();
             try
             {
-                var nativeEntries = TrayIcons.SnapshotEntries();
+                var nativeEntries = TrayIcons.GetLiveSnapshotImmediate();
                 foreach (var entry in nativeEntries)
                 {
                     if (entry == null) continue;
+                    if (entry.Hwnd != IntPtr.Zero)
+                    {
+                        GetWindowThreadProcessId(entry.Hwnd, out uint npid);
+                        if (npid != 0)
+                        {
+                            nativePids.Add((int)npid);
+                            string npath = TryGetProcessPathSafe((int)npid);
+                            if (!string.IsNullOrEmpty(npath)) seenPaths.Add(npath);
+                        }
+                    }
                     string label = string.IsNullOrWhiteSpace(entry.Tooltip) ? "Background App" : entry.Tooltip.Trim();
                     int nl = label.IndexOfAny(new[] { '\r', '\n' });
                     if (nl > 0) label = label.Substring(0, nl).Trim();
@@ -305,6 +317,7 @@ namespace OpenPixel.UI
                                 if (!string.IsNullOrEmpty(byName.Path)) exePath = byName.Path;
                             }
                             if (!matched) continue;
+                            if (nativePids.Contains(procInfo.Pid)) continue;
                             if (!seenPaths.Add(exePath)) continue;
 
                             string tip = (sub.GetValue("InitialTooltip") as string ?? "").Trim();
@@ -340,6 +353,7 @@ namespace OpenPixel.UI
                 {
                     string pname = kv.Key;
                     if (!KnownTrayProcesses.Contains(pname)) continue;
+                    if (nativePids.Contains(kv.Value.Pid)) continue;
                     string exePath = kv.Value.Path;
                     if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) continue;
                     if (!seenPaths.Add(exePath)) continue;
@@ -374,11 +388,11 @@ namespace OpenPixel.UI
                     using Icon ico = Icon.ExtractAssociatedIcon(exePath);
                     if (ico != null)
                     {
-                        var bmp = new Bitmap(22, 22, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                        var bmp = new Bitmap(32, 32, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
                         using (var g = Graphics.FromImage(bmp))
                         {
                             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                            g.DrawIcon(ico, new Rectangle(0, 0, 22, 22));
+                            g.DrawIcon(ico, new Rectangle(0, 0, 32, 32));
                         }
                         if (_exeIconCache.Count >= 48)
                         {
@@ -461,11 +475,6 @@ namespace OpenPixel.UI
             if (!drewGlass) _renderer.FillRoundedRect(box, radius, bg);
             _renderer.DrawRoundedRect(box, radius, border, 1.0f);
 
-            string title = _hoverIdx >= 0 && _hoverIdx < _items.Count
-                ? (_items[_hoverIdx].IsMeniqSelf ? "meniq  \u00B7  Right-click for Exit" : _items[_hoverIdx].Name)
-                : "Hidden Icons";
-            _renderer.DrawTextStr(title, new RectangleF(Pad, 9, logW - Pad * 2, 18), 8.8f, true, mutedCol);
-
             _cellRects.Clear();
             if (_items.Count == 0)
             {
@@ -489,27 +498,25 @@ namespace OpenPixel.UI
                 OverflowItem item = _items[i];
                 bool isPinned = !item.IsMeniqSelf && IsTrayAppPinned(item.Name);
                 Color fill = hov
-                    ? (light ? Color.FromArgb(30, 0, 0, 0) : Color.FromArgb(44, 255, 255, 255))
-                    : (light ? Color.FromArgb(12, 0, 0, 0) : Color.FromArgb(16, 255, 255, 255));
-                _renderer.FillRoundedRect(rect, 10.0f, fill);
-                if (hov || item.IsMeniqSelf || isPinned)
-                    _renderer.DrawRoundedRect(rect, 10.0f, item.IsMeniqSelf ? Color.FromArgb(90, theme.Accent.R, theme.Accent.G, theme.Accent.B) : (light ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(72, 255, 255, 255)), 0.9f);
+                    ? (light ? Color.FromArgb(26, 0, 0, 0) : Color.FromArgb(36, 255, 255, 255))
+                    : Color.Transparent;
+                if (fill.A > 0) _renderer.FillRoundedRect(rect, 7.0f, fill);
                 if (isPinned)
-                    _renderer.FillCircle(rect.Right - 6, rect.Y + 6, 2.2f, theme.Accent);
+                    _renderer.FillCircle(rect.Right - 5, rect.Y + 5, 2.0f, theme.Accent);
 
                 if (item.Icon != null)
                 {
                     try
                     {
                         _renderer.G.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        _renderer.G.DrawImage(item.Icon, cx + 9, cy + 9, 22, 22);
+                        _renderer.G.DrawImage(item.Icon, cx + 8, cy + 8, 16, 16);
                     }
                     catch { }
                 }
                 else
                 {
                     string initial = string.IsNullOrEmpty(item.Name) ? "?" : item.Name.Substring(0, 1).ToUpperInvariant();
-                    _renderer.DrawTextStr(initial, rect, 10.5f, true, textCol, hAlign: StringAlignment.Center);
+                    _renderer.DrawTextStr(initial, rect, 9.5f, true, textCol, hAlign: StringAlignment.Center);
                 }
             }
 
@@ -579,13 +586,9 @@ namespace OpenPixel.UI
 
             if (item.NativeTray != null)
             {
-                if (e.Button == MouseButtons.Right)
-                {
-                    ShowNativeTrayContextMenu(item, e.Location, screenPt);
-                    return;
-                }
+                bool right = e.Button == MouseButtons.Right;
                 HidePopup();
-                TrayIcons.InvokeClick(item.NativeTray, false, screenPt.X, screenPt.Y);
+                TrayIcons.InvokeClick(item.NativeTray, right, screenPt.X, screenPt.Y);
                 return;
             }
 
@@ -662,8 +665,24 @@ namespace OpenPixel.UI
             {
                 try
                 {
-                    using var proc = Process.GetProcessById(item.ProcessId);
-                    if (!proc.CloseMainWindow()) proc.Kill();
+                    string procName = "";
+                    using (var proc = Process.GetProcessById(item.ProcessId))
+                    {
+                        procName = proc.ProcessName;
+                        if (!proc.CloseMainWindow()) proc.Kill(entireProcessTree: true);
+                    }
+                    if (!string.IsNullOrEmpty(procName))
+                    {
+                        foreach (var p in Process.GetProcessesByName(procName))
+                        {
+                            try
+                            {
+                                if (p.SessionId != 0 && !p.HasExited) p.Kill();
+                            }
+                            catch { }
+                            finally { p.Dispose(); }
+                        }
+                    }
                 }
                 catch { }
                 HidePopup();
