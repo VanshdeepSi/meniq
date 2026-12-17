@@ -606,6 +606,8 @@ namespace OpenPixel.UI
                         }
                         else if (isDown && (kb.vkCode == (uint)Keys.S || kb.vkCode == (uint)Keys.Q))
                         {
+                            if (_swallowedSearchVk == kb.vkCode)
+                                return (IntPtr)1;
                             bool winDown = _winKeyDownVk != 0
                                         || (GetAsyncKeyState((int)VK_LWIN) & 0x8000) != 0
                                         || (GetAsyncKeyState((int)VK_RWIN) & 0x8000) != 0;

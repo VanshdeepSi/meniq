@@ -886,6 +886,7 @@ namespace OpenPixel.UI
 
         internal static readonly UIntPtr MeniqExtraInfo = new(0x4D454E51);
         private static long _lastSearchHotkeyMs;
+        private static long _lastSyntheticEscMs;
 
         internal static void MarkSearchHotkeyTriggered()
             => System.Threading.Interlocked.Exchange(ref _lastSearchHotkeyMs, Environment.TickCount64);
@@ -893,6 +894,15 @@ namespace OpenPixel.UI
         internal static bool WasSearchHotkeyRecent(long withinMs)
         {
             long prev = System.Threading.Interlocked.Read(ref _lastSearchHotkeyMs);
+            return prev != 0 && (Environment.TickCount64 - prev) <= withinMs;
+        }
+
+        internal static void MarkSyntheticEscSent()
+            => System.Threading.Interlocked.Exchange(ref _lastSyntheticEscMs, Environment.TickCount64);
+
+        internal static bool WasSyntheticEscRecent(long withinMs)
+        {
+            long prev = System.Threading.Interlocked.Read(ref _lastSyntheticEscMs);
             return prev != 0 && (Environment.TickCount64 - prev) <= withinMs;
         }
 
@@ -1813,10 +1823,18 @@ namespace OpenPixel.UI
                                         _lastSearchInterceptMs = nowSc;
                                         try
                                         {
-                                            // Send hardware ESC to dismiss SearchHost across UIPI/AppContainer boundaries
-                                            Win32Layered.keybd_event(0x1B, 0, 0, AuxiliaryWindows.MeniqExtraInfo);
-                                            Win32Layered.keybd_event(0x1B, 0, 2, AuxiliaryWindows.MeniqExtraInfo);
-                                            PostMessageW(hwnd, 0x0006 /* WM_ACTIVATE */, IntPtr.Zero, IntPtr.Zero);
+                                            IntPtr curFg = Win32Layered.GetForegroundWindow();
+                                            IntPtr smHandle = (_startMenuForm != null && !_startMenuForm.IsDisposed && _startMenuForm.IsHandleCreated)
+                                                ? _startMenuForm.Handle
+                                                : IntPtr.Zero;
+                                            if (curFg == hwnd && curFg != smHandle)
+                                            {
+                                                // Send hardware ESC to dismiss SearchHost across UIPI/AppContainer boundaries
+                                                AuxiliaryWindows.MarkSyntheticEscSent();
+                                                Win32Layered.keybd_event(0x1B, 0, 0, AuxiliaryWindows.MeniqExtraInfo);
+                                                Win32Layered.keybd_event(0x1B, 0, 2, AuxiliaryWindows.MeniqExtraInfo);
+                                                PostMessageW(hwnd, 0x0006 /* WM_ACTIVATE */, IntPtr.Zero, IntPtr.Zero);
+                                            }
                                         }
                                         catch { }
 
@@ -1839,6 +1857,11 @@ namespace OpenPixel.UI
                                                                       (nowUi - _startMenuForm.LastHiddenMs) < 350;
                                                     if (_startMenuForm != null && !_startMenuForm.IsDisposed && _startMenuForm.Visible && _startMenuForm.IsSearchMode)
                                                     {
+                                                        if (nowUi - _startMenuForm.OpenedMs < 1200)
+                                                        {
+                                                            _startMenuForm.ForceFocusIfVisible();
+                                                            return;
+                                                        }
                                                         _startMenuForm.HideMenu();
                                                         RenderNow();
                                                         return;
@@ -1855,10 +1878,15 @@ namespace OpenPixel.UI
                                             try
                                             {
                                                 IntPtr fgNow = Win32Layered.GetForegroundWindow();
+                                                IntPtr smNow = (_startMenuForm != null && !_startMenuForm.IsDisposed && _startMenuForm.IsHandleCreated)
+                                                    ? _startMenuForm.Handle
+                                                    : IntPtr.Zero;
                                                 string fgExe = TryGetHwndProcessExeNameNoExt(fgNow);
-                                                if (fgExe.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) ||
-                                                    fgExe.Equals("SearchApp", StringComparison.OrdinalIgnoreCase))
+                                                if (fgNow != IntPtr.Zero && fgNow != smNow &&
+                                                    (fgExe.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) ||
+                                                     fgExe.Equals("SearchApp", StringComparison.OrdinalIgnoreCase)))
                                                 {
+                                                    AuxiliaryWindows.MarkSyntheticEscSent();
                                                     Win32Layered.keybd_event(0x1B, 0, 0, AuxiliaryWindows.MeniqExtraInfo);
                                                     Win32Layered.keybd_event(0x1B, 0, 2, AuxiliaryWindows.MeniqExtraInfo);
                                                     BeginInvoke(new Action(() =>
@@ -5852,6 +5880,7 @@ namespace OpenPixel.UI
         private string _lastHoverHitKey = "";
         private long _openedMs;
         private long _lastMs;
+        public long OpenedMs => _openedMs;
         public long LastHiddenMs { get; private set; }
         public bool IsSearchMode { get; private set; }
         private float _mouseX = -1000.0f;
@@ -5915,6 +5944,7 @@ namespace OpenPixel.UI
                 bool attached = fgTid != 0 && fgTid != myTid && AttachThreadInput(myTid, fgTid, true);
                 try
                 {
+                    Win32Layered.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
                     SetForegroundWindow(Handle);
                     Activate();
                     Focus();
@@ -5922,6 +5952,14 @@ namespace OpenPixel.UI
                 finally
                 {
                     if (attached) AttachThreadInput(myTid, fgTid, false);
+                }
+                if (GetForegroundWindow() != Handle)
+                {
+                    Win32Layered.keybd_event(0xFF, 0, 0, AuxiliaryWindows.MeniqExtraInfo);
+                    Win32Layered.keybd_event(0xFF, 0, 2, AuxiliaryWindows.MeniqExtraInfo);
+                    SetForegroundWindow(Handle);
+                    Activate();
+                    Focus();
                 }
             }
             catch { }
@@ -6616,6 +6654,13 @@ namespace OpenPixel.UI
                 new RectangleF(searchBox.X + 40, searchBox.Y + 9, searchBox.Width - 140, 24),
                 11.6f, false, hasQuery ? fx.TextPrimary : fx.TextFaint);
 
+            _renderer.AddHitRegion("sm-searchbox", searchBox, () =>
+            {
+                _powerMenuOpen = false;
+                _querySelectedAll = false;
+                ForceForegroundFocus();
+            });
+
             if (hasQuery)
             {
                 var clrBtn = new RectangleF(searchBox.Right - 36, searchBox.Y + 7, 28, 28);
@@ -7102,7 +7147,7 @@ namespace OpenPixel.UI
             get
             {
                 var cp = base.CreateParams;
-                cp.ExStyle |= 0x00080000; // WS_EX_LAYERED
+                cp.ExStyle |= 0x00080000 | 0x00000080; // WS_EX_LAYERED | WS_EX_TOOLWINDOW
                 return cp;
             }
         }
@@ -7170,6 +7215,11 @@ namespace OpenPixel.UI
             base.OnKeyDown(e);
             if (e.KeyCode == Keys.Escape)
             {
+                if (AuxiliaryWindows.WasSyntheticEscRecent(400) || (Environment.TickCount64 - _openedMs < 350))
+                {
+                    e.Handled = true;
+                    return;
+                }
                 if (!string.IsNullOrEmpty(_searchQuery))
                 {
                     _searchQuery = "";
@@ -7311,8 +7361,18 @@ namespace OpenPixel.UI
             }
             bool handled = false;
             try { handled = _renderer.DispatchClick(_mouseX, _mouseY); } catch { }
-            if (!handled) HideMenu();
-            else if (!IsDisposed && Visible) RenderNow();
+            if (handled)
+            {
+                if (!IsDisposed && Visible) RenderNow();
+            }
+            else
+            {
+                bool changed = _powerMenuOpen || _querySelectedAll;
+                _powerMenuOpen = false;
+                _querySelectedAll = false;
+                ForceForegroundFocus();
+                if (changed && !IsDisposed && Visible) RenderNow();
+            }
         }
 
         private void ShowStartAppContextMenu(StartAppEntry entry, Point screenPt)
@@ -7390,7 +7450,22 @@ namespace OpenPixel.UI
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            if (_contextMenuOpen || Environment.TickCount64 - _openedMs < 180) return;
+            if (_contextMenuOpen || IsDisposed || !Visible) return;
+            IntPtr fg = GetForegroundWindow();
+            if (fg == Handle || (_dwmBacking.IsHandleCreated && fg == _dwmBacking.Handle) ||
+                (_ctxMenu != null && !_ctxMenu.IsDisposed && _ctxMenu.IsHandleCreated && fg == _ctxMenu.Handle))
+                return;
+            long ageMs = Environment.TickCount64 - _openedMs;
+            if (ageMs < 550)
+            {
+                bool clickedOutside = (Control.MouseButtons & (MouseButtons.Left | MouseButtons.Right)) != 0
+                                      && !Bounds.Contains(Cursor.Position);
+                if (!clickedOutside || ageMs < 180)
+                {
+                    try { BeginInvoke(new Action(() => { if (!IsDisposed && Visible) ForceForegroundFocus(); })); } catch { }
+                    return;
+                }
+            }
             HideMenu();
         }
 
