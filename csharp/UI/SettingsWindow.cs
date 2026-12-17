@@ -121,6 +121,10 @@ namespace OpenPixel.UI
         private float _contentFade = 1.0f;
         private float _windowReveal = 1.0f;
         private float _scrollBarFade = 0.0f;
+        private bool _draggingScrollbar;
+        private float _scrollBarDragOffsetY;
+        private RectangleF _scrollTrackRect;
+        private RectangleF _scrollThumbRect;
         private bool _searchFocused;
         private long _lastSearchPaintMs;
         private long _lastSearchKeystrokeMs;
@@ -411,6 +415,7 @@ namespace OpenPixel.UI
             FlushPendingSave();
             _langDropdownOpen = false;
             _draggingTitlebar = false;
+            _draggingScrollbar = false;
             _draggingWheel = false;
             _draggingValBar = false;
             _dragModulePid = null;
@@ -496,6 +501,7 @@ namespace OpenPixel.UI
             {
                 _swallowing = false;
                 _draggingTitlebar = false;
+                _draggingScrollbar = false;
                 _draggingWheel = false;
                 _draggingValBar = false;
                 _dragModulePid = null;
@@ -532,6 +538,7 @@ namespace OpenPixel.UI
         {
             base.OnMouseCaptureChanged(e);
             _draggingTitlebar = false;
+            _draggingScrollbar = false;
             _draggingWheel = false;
             _draggingValBar = false;
             if (_dragModulePid.HasValue)
@@ -550,6 +557,7 @@ namespace OpenPixel.UI
             _searchFocused = false;
             _langDropdownOpen = false;
             _draggingTitlebar = false;
+            _draggingScrollbar = false;
             _draggingWheel = false;
             _draggingValBar = false;
             _renderer.ClearActiveDrag();
@@ -3023,15 +3031,26 @@ namespace OpenPixel.UI
                 if (_scrollTarget > _maxScroll) { _scrollTarget = _maxScroll; _scrollSpring.SetTarget(_maxScroll, _state.Settings.ReduceMotion); }
                 _renderer.G.Restore(clipState);
 
-                // Slim scroll indicator
+                // Slim interactive scrollbar (click track to jump, drag thumb smoothly)
                 if (_maxScroll > 1.0f)
                 {
                     float trackTop = viewTop + 2.0f;
                     float trackH = viewH - 4.0f;
                     float thumbH = Math.Max(36.0f, trackH * (viewH / (viewH + _maxScroll)));
                     float thumbY = trackTop + (trackH - thumbH) * (_maxScroll <= 0.0f ? 0.0f : Math.Clamp(_scrollShown / _maxScroll, 0.0f, 1.0f));
-                    _renderer.FillRoundedRect(new RectangleF(LW - 12, thumbY, 3.0f, thumbH), 1.5f,
-                        Color.FromArgb((int)(90 * Math.Max(_scrollBarFade, 0.35f)), 255, 255, 255));
+                    _scrollTrackRect = new RectangleF(LW - 20.0f, trackTop, 18.0f, trackH);
+                    _scrollThumbRect = new RectangleF(LW - 14.0f, thumbY, 6.0f, thumbH);
+                    bool sbHot = _draggingScrollbar || _scrollTrackRect.Contains(_mouseX, _mouseY);
+                    float drawW = sbHot ? 5.0f : 3.0f;
+                    float drawX = sbHot ? (LW - 13.0f) : (LW - 12.0f);
+                    int sbAlpha = sbHot ? 180 : (int)(90 * Math.Max(_scrollBarFade, 0.35f));
+                    _renderer.FillRoundedRect(new RectangleF(drawX, thumbY, drawW, thumbH), drawW * 0.5f,
+                        Color.FromArgb(sbAlpha, 255, 255, 255));
+                }
+                else
+                {
+                    _scrollTrackRect = RectangleF.Empty;
+                    _scrollThumbRect = RectangleF.Empty;
                 }
 
                 // Floating language dropdown menu (rendered above clip)
@@ -4448,6 +4467,27 @@ namespace OpenPixel.UI
                     return;
                 }
             }
+            if (e.Button == MouseButtons.Left && _maxScroll > 1.0f && !_scrollTrackRect.IsEmpty && _scrollTrackRect.Contains(lx, ly))
+            {
+                if (ly >= _scrollThumbRect.Top - 4.0f && ly <= _scrollThumbRect.Bottom + 4.0f)
+                {
+                    _draggingScrollbar = true;
+                    _scrollBarDragOffsetY = ly - _scrollThumbRect.Top;
+                }
+                else
+                {
+                    float availTrack = Math.Max(1.0f, _scrollTrackRect.Height - _scrollThumbRect.Height);
+                    float ratio = Math.Clamp((ly - _scrollTrackRect.Top - _scrollThumbRect.Height * 0.5f) / availTrack, 0.0f, 1.0f);
+                    _scrollTarget = ratio * _maxScroll;
+                    _scrollShown = _scrollTarget;
+                    _scrollSpring.Snap(_scrollShown);
+                    _draggingScrollbar = true;
+                    _scrollBarDragOffsetY = _scrollThumbRect.Height * 0.5f;
+                }
+                Capture = true;
+                RenderNow();
+                return;
+            }
             if (e.Button == MouseButtons.Left && _state.ActiveSettingsCat == SettingsCategory.Widgets)
             {
                 if (!_wheelRect.IsEmpty)
@@ -4550,6 +4590,23 @@ namespace OpenPixel.UI
                 return;
             }
             long now = Environment.TickCount64;
+            if (_draggingScrollbar)
+            {
+                if ((e.Button & MouseButtons.Left) == 0 || (Control.MouseButtons & MouseButtons.Left) == 0 || _maxScroll <= 1.0f)
+                {
+                    _draggingScrollbar = false;
+                    if (Capture) Capture = false;
+                    return;
+                }
+                float availTrack = Math.Max(1.0f, _scrollTrackRect.Height - _scrollThumbRect.Height);
+                float ratio = Math.Clamp((ly - _scrollTrackRect.Top - _scrollBarDragOffsetY) / availTrack, 0.0f, 1.0f);
+                _scrollTarget = ratio * _maxScroll;
+                _scrollShown = _scrollTarget;
+                _scrollSpring.Snap(_scrollShown);
+                _scrollBarFade = 1.0f;
+                if (now - _lastHoverPaintMs >= 12) { _lastHoverPaintMs = now; RenderNow(); }
+                return;
+            }
             if (_draggingWheel)
             {
                 if ((e.Button & MouseButtons.Left) == 0 || (Control.MouseButtons & MouseButtons.Left) == 0)
@@ -4653,6 +4710,7 @@ namespace OpenPixel.UI
             bool wasDraggingTitle = _draggingTitlebar;
             bool wasDraggingMod = _dragModulePid.HasValue;
             _draggingTitlebar = false;
+            _draggingScrollbar = false;
             _draggingWheel = false;
             _draggingValBar = false;
             _dragModulePid = null;
