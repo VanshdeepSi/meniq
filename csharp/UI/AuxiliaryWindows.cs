@@ -6834,9 +6834,9 @@ namespace OpenPixel.UI
             _openedMs = Environment.TickCount64;
             _lastMs = 0;
             SkiaLiquidGlass.NotifySceneChanged();
+            RenderNow();
             if (!Visible) Show();
             if (!_timer.Enabled) _timer.Start();
-            RenderNow();
             ForceForegroundFocus();
             try
             {
@@ -6974,27 +6974,44 @@ namespace OpenPixel.UI
             };
             ThemeSpec fx = ThemeSpec.Lerp(bgView, theme, t);
 
+            _dwmBacking.HideBacking();
             var panel = new RectangleF(4, offsetY + 4, logW - 8, logH - 12);
-            bool useDwm = !_state.Settings.DrawWithProcessor && theme.IsGlass && Visible;
-            if (useDwm)
+            float panelRad = Math.Clamp(16.0f * Math.Clamp(_state.Settings.CornerRadiusScale, 0.4f, 1.4f), 8.0f, 22.0f);
+            bool drewGlass = false;
+            if (!_state.Settings.DrawWithProcessor && theme.IsGlass)
             {
-                var dRect = new Rectangle(
-                    Left + (int)MathF.Round(4 * dpi),
-                    Top + (int)MathF.Round((offsetY + 4) * dpi),
-                    Math.Max(16, (int)MathF.Round((logW - 8) * dpi)),
-                    Math.Max(16, (int)MathF.Round((logH - 12) * dpi)));
-                uint dTint = theme.IsLight
-                    ? DwmGlassBackingForm.PackAbgr(175, 244, 246, 250)
-                    : DwmGlassBackingForm.PackAbgr(182, 26, 28, 32);
-                _dwmBacking.SyncBehindRounded(Handle, dRect, 12.0f * dpi, dTint, _state.Settings.HideFromScreenshots);
-                _renderer.FillRoundedRect(panel, 12, Color.FromArgb(theme.IsLight ? 125 : 88, theme.IsLight ? 246 : 24, theme.IsLight ? 248 : 26, theme.IsLight ? 250 : 30));
+                using var gp = new GraphicsPath();
+                float d = panelRad * 2.0f;
+                gp.AddArc(panel.X, panel.Y, d, d, 180, 90);
+                gp.AddArc(panel.Right - d, panel.Y, d, d, 270, 90);
+                gp.AddArc(panel.Right - d, panel.Bottom - d, d, d, 0, 90);
+                gp.AddArc(panel.X, panel.Bottom - d, d, d, 90, 90);
+                gp.CloseFigure();
+                Region prevClip = _renderer.G.Clip;
+                _renderer.G.SetClip(gp, CombineMode.Replace);
+                drewGlass = _renderer.RenderLiquidGlassBackdrop(
+                    new Rectangle(
+                        Left + (int)MathF.Round(panel.X * dpi),
+                        Top + (int)MathF.Round(panel.Y * dpi),
+                        Math.Max(16, (int)MathF.Round(panel.Width * dpi)),
+                        Math.Max(16, (int)MathF.Round(panel.Height * dpi))),
+                    panel.X, panel.Y, panel.Width, panel.Height,
+                    Math.Clamp(_state.Settings.GlassBlurRadius, 10.0f, 36.0f),
+                    _state.Settings.Theme,
+                    cornerRadiusPx: panelRad,
+                    cornerSheen: 0.7f,
+                    reuseWithoutCaptureMs: 60000.0f);
+                if (drewGlass && !theme.IsLight)
+                    _renderer.ApplyAdaptiveGlassLegibilityScrim(panel, panelRad, _state.Settings.Theme, minAlpha: 34, maxAlpha: 148);
+                else if (drewGlass && theme.IsLight)
+                    _renderer.FillRoundedRect(panel, panelRad, Color.FromArgb(132, 244, 246, 250));
+                _renderer.G.Clip = prevClip;
             }
-            else
+            if (!drewGlass)
             {
-                _dwmBacking.HideBacking();
-                _renderer.FillRoundedRect(panel, 12, theme.IsGlass ? Color.FromArgb(245, 24, 26, 30) : theme.Fill);
+                _renderer.FillRoundedRect(panel, panelRad, theme.IsGlass ? Color.FromArgb(228, 16, 18, 24) : theme.Fill);
             }
-            _renderer.DrawRoundedRect(panel, 12, Color.FromArgb(theme.IsLight ? 48 : 34, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
+            _renderer.DrawRoundedRect(panel, panelRad, Color.FromArgb(theme.IsLight ? 52 : 68, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
 
             // Top Windows 11 Search Pill
             var searchBox = new RectangleF(28, offsetY + 22, logW - 56, 38);
@@ -7445,8 +7462,8 @@ namespace OpenPixel.UI
         {
             if (item == null || card.Width < 120 || card.Height < 120) return;
 
-            _renderer.FillRoundedRect(card, 10, Color.FromArgb(theme.IsLight ? 210 : 170, theme.IsLight ? 250 : 38, theme.IsLight ? 250 : 40, theme.IsLight ? 252 : 45));
-            _renderer.DrawRoundedRect(card, 10, Color.FromArgb(theme.IsLight ? 42 : 28, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
+            _renderer.FillRoundedRect(card, 10, Color.FromArgb(theme.IsLight ? 165 : 96, theme.IsLight ? 250 : 255, theme.IsLight ? 250 : 255, theme.IsLight ? 252 : 255));
+            _renderer.DrawRoundedRect(card, 10, Color.FromArgb(theme.IsLight ? 46 : 52, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255, theme.IsLight ? 0 : 255), 1.0f);
 
             float cx = card.X + card.Width * 0.5f;
             float y = card.Y + 22.0f;

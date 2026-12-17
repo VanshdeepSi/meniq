@@ -91,6 +91,7 @@ namespace OpenPixel.UI
             public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret;
             public RECT_NATIVE rcCaret;
         }
+        private delegate bool EnumWindowsProcNative(IntPtr hWnd, IntPtr lParam);
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowW(string cls, string title);
@@ -98,6 +99,10 @@ namespace OpenPixel.UI
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT_NATIVE lpRect);
         [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO_NATIVE lpgui);
         [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vKey);
+        [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point pt);
+        [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProcNative lpEnumFunc, IntPtr lParam);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
         [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -141,22 +146,51 @@ namespace OpenPixel.UI
             var gti = new GUITHREADINFO_NATIVE { cbSize = Marshal.SizeOf<GUITHREADINFO_NATIVE>() };
             if (GetGUIThreadInfo(0, ref gti) && (gti.flags & 0x04 /* GUI_INMENUMODE */) != 0)
                 return true;
+
+            bool foundPopup = false;
             if (_nativeMenuOwnerPid != 0)
             {
-                IntPtr fg = GetForegroundWindow();
-                if (fg != IntPtr.Zero && fg != Handle)
+                EnumWindows((w, _) =>
                 {
-                    GetWindowThreadProcessId(fg, out uint fgPid);
-                    if (fgPid == _nativeMenuOwnerPid && GetWindowRect(fg, out RECT_NATIVE fr))
+                    if (!IsWindowVisible(w) || w == Handle) return true;
+                    GetWindowThreadProcessId(w, out uint wpid);
+                    if (wpid != _nativeMenuOwnerPid) return true;
+                    if (GetWindowRect(w, out RECT_NATIVE fr))
                     {
                         int rw = fr.right - fr.left, rh = fr.bottom - fr.top;
-                        if (rw > 40 && rw <= 460 && rh > 40 && rh <= 680)
+                        if (rw >= 36 && rw <= 600 && rh >= 24 && rh <= 820)
                         {
                             _lastNativeMenuRect = Rectangle.FromLTRB(fr.left, fr.top, fr.right, fr.bottom);
-                            return true;
+                            foundPopup = true;
+                            return false;
                         }
                     }
-                }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            return foundPopup;
+        }
+
+        private bool IsPointInsideMenuOrOwnerPopup(Point pt)
+        {
+            if (!_lastNativeMenuRect.IsEmpty && Rectangle.Inflate(_lastNativeMenuRect, 14, 14).Contains(pt))
+                return true;
+            IntPtr hit = WindowFromPoint(pt);
+            if (hit == IntPtr.Zero) return false;
+            IntPtr root = GetAncestor(hit, 2 /* GA_ROOT */);
+            if (root == IntPtr.Zero) root = hit;
+            if (root == Handle) return true;
+
+            var sb = new System.Text.StringBuilder(64);
+            GetClassNameW(root, sb, sb.Capacity);
+            string cls = sb.ToString();
+            if (cls == "#32768" || cls.Contains("Popup", StringComparison.OrdinalIgnoreCase) || cls.Contains("Menu", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (_nativeMenuOwnerPid != 0)
+            {
+                GetWindowThreadProcessId(root, out uint hitPid);
+                if (hitPid == _nativeMenuOwnerPid) return true;
             }
             return false;
         }
@@ -179,15 +213,13 @@ namespace OpenPixel.UI
                     _sawNativeMenu = true;
                     return;
                 }
-                if (!_sawNativeMenu && elapsed < 1100) return;
+                if (!_sawNativeMenu && elapsed < 1400) return;
 
                 _waitingNativeMenu = false;
                 _outsideClickWatch = true;
                 _prevLeftDown = (GetAsyncKeyState(0x01) & 0x8000) != 0;
                 _prevRightDown = (GetAsyncKeyState(0x02) & 0x8000) != 0;
 
-                // Refresh items after the native menu closes (e.g. if user clicked Quit in the app's menu)
-                // without stealing foreground focus from any just-opened dialog/menu.
                 RebuildItems();
                 RenderLayered();
                 return;
@@ -211,19 +243,17 @@ namespace OpenPixel.UI
                 if (lJustPressed || rJustPressed)
                 {
                     Point pt = Cursor.Position;
-                    bool inTray = Bounds.Contains(pt);
-                    bool inLastMenu = !_lastNativeMenuRect.IsEmpty && Rectangle.Inflate(_lastNativeMenuRect, 8, 8).Contains(pt);
-                    if (!inTray && !inLastMenu)
+                    if (Bounds.Contains(pt)) return;
+                    if (IsPointInsideMenuOrOwnerPopup(pt))
                     {
-                        HidePopup();
-                    }
-                    else if (inLastMenu)
-                    {
-                        // User clicked inside a still-active custom tray menu -> wait briefly & refresh items
                         _waitingNativeMenu = true;
                         _sawNativeMenu = false;
-                        _nativeMenuOpenedAtMs = Environment.TickCount64 - 700;
+                        _nativeMenuOpenedAtMs = Environment.TickCount64 - 800;
+                        return;
                     }
+                    // Only hide if outside both tray & active app menus after right-click grace period
+                    if (Environment.TickCount64 - _nativeMenuOpenedAtMs >= 1600)
+                        HidePopup();
                 }
             }
             else
